@@ -1,0 +1,160 @@
+{
+  "records": [
+    {
+      "name": "Tô Nguyễn Tiến Đạt",
+      "values": {
+        "Họ và tên viết hoa": "TÔ NGUYỄN TIẾN ĐẠT",
+        "Giới tính": "Nam",
+        "Ngày sinh": "25/01/2001",
+        "Nơi sinh": "tỉnh Quảng Ngãi",
+        "Quê quán": "tỉnh Quảng Ngãi",
+        "Quốc tịch": "Việt Nam",
+        "Dân tộc": "Kinh",
+        "Tôn giáo": "Không",
+        "Ngày cấp CCCD": "11/2/2026",
+        "Nơi cấp CCCD": "Bộ Công An",
+        "Trình độ": "12/12",
+        "Nghề nghiệp": "Công an",
+        "Nơi thường trú": "phường Đức Phổ, tỉnh Quảng Ngãi",
+        "Nơi ở hiện nay": "phường Đức Phổ, tỉnh Quảng Ngãi",
+        "Tên gọi khác": "Không",
+        "Họ và tên": "Tô Nguyễn Tiến Đạt",
+        "Loại ma túy sử dụng": "ma túy đá (Methamphetamine) - MET",
+        "Cán bộ": "Nguyễn Trí Lương",
+        "CCCD": "051201012335",
+        "Cha": "Tô Văn Phát",
+        "Mẹ": "Nguyễn Thị Tuyết Hân",
+        "Số điện thoại": "0985071445"
+      }
+    },
+    {
+      "name": "Lê Đắc Khanh",
+      "values": {
+        "Họ và tên viết hoa": "LÊ ĐẮC KHANH",
+        "Họ và tên": "Lê Đắc Khanh",
+        "Tên gọi khác": "Không",
+        "Giới tính": "Nam",
+        "Ngày sinh": "29/03/1965",
+        "Nơi sinh": "tỉnh Khánh Hòa",
+        "Quê quán": "tỉnh Khánh Hòa",
+        "Quốc tịch": "Việt Nam",
+        "Dân tộc": "Kinh",
+        "Tôn giáo": "Công giáo",
+        "Ngày cấp CCCD": "10/02/2025",
+        "Nơi cấp CCCD": "Bộ Công An",
+        "Nơi thường trú": "471/3 Nơ Trang Long, Khu Phố 32, Phường Bình Lợi Trung, Thành phố Hồ Chí Minh",
+        "Nơi ở hiện nay": "Ký túc xá Công ty China Steel, Tổ 02, KP Phú Hà, Phường Phú Mỹ, Thành phố Hồ Chí Minh",
+        "Nghề nghiệp": "Thông dịch viên tiếng Nhật",
+        "Trình độ": "12/12",
+        "Cán bộ": "Trần Tôn Thông",
+        "CCCD": "056065006948",
+        "Cha": "Lê Như Tú",
+        "Mẹ": "Hoàng Thị Kiều Tiên",
+        "Điều tra viên": "Nguyễn Thúc Hưng"
+      }
+    }
+  ],
+  "history": {
+    "Họ và tên viết hoa": [
+      "LÊ ĐẮC KHANH",
+      "TÔ NGUYỄN TIẾN ĐẠT",
+      "TO NGUYEN TIEN DAT"
+    ],
+    "Giới tính": [
+      "Nam"
+    ],
+    "Sinh ngày": [
+      "25/01/2001"
+    ],
+    "Nơi sinh": [
+      "tỉnh Khánh Hòa",
+      "tỉnh Quảng Ngãi",
+      "Quảng Ngãi"
+    ],
+    "Quê quán": [
+      "tỉnh Khánh Hòa",
+      "tỉnh Quảng Ngãi",
+      "Đức phổ"
+    ],
+    "Quốc tịch": [
+      "Việt Nam",
+      "VN"
+    ],
+    "Dân tộc": [
+      "Kinh"
+    ],
+    "Tôn giáo": [
+      "Công giáo",
+      "Không"
+    ],
+    "Số CCCD": [
+      "051201012335"
+    ],
+    "Ngày cấp CCCD": [
+      "10/02/2025",
+      "11/2/2026"
+    ],
+    "Nơi cấp CCCD": [
+      "Bộ Công An",
+      "11/2/2026"
+    ],
+    "Trình độ": [
+      "12/12",
+      "7/12"
+    ],
+    "Nghề nghiệp": [
+      "Thông dịch viên tiếng Nhật",
+      "Công an",
+      "công an"
+    ],
+    "Nơi thường trú": [
+      "471/3 Nơ Trang Long, Khu Phố 32, Phường Bình Lợi Trung, Thành phố Hồ Chí Minh",
+      "phường Đức Phổ, tỉnh Quảng Ngãi",
+      "đức phổ, Quảng Ngãi"
+    ],
+    "Nơi ở hiện nay": [
+      "Ký túc xá Công ty China Steel, Tổ 02, KP Phú Hà, Phường Phú Mỹ, Thành phố Hồ Chí Minh",
+      "phường Đức Phổ, tỉnh Quảng Ngãi",
+      "Đức Phổ, Quảng Ngãi"
+    ],
+    "Tên gọi khác": [
+      "Không"
+    ],
+    "Họ và tên": [
+      "Lê Đắc Khanh",
+      "Tô Nguyễn Tiến Đạt"
+    ],
+    "Cán bộ": [
+      "Trần Tôn Thông",
+      "Nguyễn Trí Lương"
+    ],
+    "Ngày sinh": [
+      "29/03/1965",
+      "25/01/2001",
+      "25/1/2001"
+    ],
+    "CCCD": [
+      "056065006948",
+      "051201012335"
+    ],
+    "Cha": [
+      "Lê Như Tú",
+      "Tô Văn Phát"
+    ],
+    "Mẹ": [
+      "Hoàng Thị Kiều Tiên",
+      "Nguyễn Thị Tuyết Hân"
+    ],
+    "Loại ma túy sử dụng": [
+      "ma túy đá (Methamphetamine) - MET"
+    ],
+    "Số điện thoại": [
+      "0985071445"
+    ],
+    "Điều tra viên": [
+      "Nguyễn Thúc Hưng"
+    ]
+  },
+  "ticked": [],
+  "out_dir": "C:/Users/Admin/Downloads"
+}
