@@ -6,15 +6,15 @@
 
 | Phạm vi | Kết quả rà soát |
 | --- | --- |
-| Ứng dụng | `main.py` khởi động Tkinter. Các panel hồ sơ, biểu mẫu và nhập liệu gọi trực tiếp lớp lưu trữ hoặc dịch vụ. `App.run_task` chạy một số thao tác xử lý tệp trong luồng nền. |
+| Ứng dụng | `main.py` khởi động PySide6. Giao diện Qt Widgets gọi lớp lưu trữ và các dịch vụ nghiệp vụ dùng chung. Tác vụ đọc và ghi tệp chạy trong luồng nền, với trạng thái cập nhật trên giao diện. |
 | Hồ sơ | Bản cài mới lưu trong thư mục riêng theo tài khoản Windows. `WORD_SUPPORT_HOME` cho phép chọn thư mục và bản cài cũ giữ cách tìm dữ liệu cạnh ứng dụng. `Store` quản lý hồ sơ, lịch sử, ghép cột và lựa chọn biểu mẫu trong JSON. Menu **Dữ liệu** tạo bản sao có SHA-256 và khôi phục thông qua màn hình xem trước. |
 | Nhập và xuất | Có xem trước, ghép cột và lựa chọn xử lý trùng tên. Giới hạn mỗi lượt nhập là 5.000 dòng và 256 cột. Xuất DOCX giữ định dạng thẻ tách qua nhiều run và xử lý lỗi theo từng mẫu. Chuyển `.doc` qua Microsoft Word đã được kiểm chứng bằng dữ liệu giả trong đợt trước. Nhánh LibreOffice còn cần kiểm chứng. |
-| Kiểm thử | **49/49 bài đạt trên mã nguồn G5**. Gói Windows 1.0.0 của G2 có kết quả riêng gồm 24/24 bài sau khi giải nén và cài trong venv mới. |
-| Gói và kho mã nguồn | Gói Windows 1.0.0 có danh mục tệp được phép và SHA-256. Hồ sơ và mẫu được bàn giao riêng. Hiện Git vẫn theo dõi `data.json` và 18 tệp `.pyc`. Phương án xử lý kho được ghi trong README. |
+| Kiểm thử | Bộ hồi quy gồm 49 bài. Gói Windows 1.1.0 chạy bộ hồi quy và kiểm tra luồng PySide6 sau khi giải nén và cài trong venv mới. |
+| Gói và kho mã nguồn | Gói Windows có danh mục tệp được phép và SHA-256. Hồ sơ và mẫu được bàn giao riêng. Bản 1.1.4 đã dọn bộ nhớ đệm Python khỏi cây làm việc. Xem phần quản lý kho bên dưới về `data.json`. |
 
 ## Kiến trúc mục tiêu
 
-- **Giao diện Tkinter** quản lý hiển thị, sự kiện và trạng thái tác vụ. Luồng giao diện nhận kết quả xử lý và cập nhật widget. Tác vụ nền nhận yêu cầu độc lập với Tkinter.
+- **Giao diện PySide6** quản lý hiển thị, sự kiện và trạng thái tác vụ. Luồng giao diện nhận kết quả xử lý và cập nhật widget. Tác vụ nền nhận yêu cầu độc lập với Qt.
 - **Dịch vụ nghiệp vụ** điều phối hồ sơ, bản xem trước và giao dịch nhập, kiểm tra mẫu và xuất Word. Dùng chung quy tắc kiểm tra dữ liệu giữa giao diện, tác vụ nền và bộ kiểm thử.
 - **Lưu trữ cục bộ** dùng JSON với phiên bản cấu trúc và đường nâng cấp có kiểm chứng. Tách truy cập tệp, sao lưu và phục hồi khỏi giao diện. Đánh giá SQLite sau khi đo được giới hạn của JSON hoặc xác nhận nhu cầu truy vấn và giao dịch cao hơn.
 - **Tích hợp tệp** giữ các thao tác CSV, Excel, DOCX và Word hoặc LibreOffice trong các mô-đun dịch vụ hiện có. Dữ liệu đi qua kiểm tra kích thước, định dạng và quyền truy cập trước khi ghi.
@@ -50,7 +50,7 @@ G2, G3 và G4 có thể triển khai song song khi đạt các phụ thuộc tư
 - **Phát triển mới** — `src/services/backup_service.py`, `src/ui/backup_dialog.py` và `tests/test_backup.py`.
 - **Nghiệm thu** — khôi phục được hồ sơ, lựa chọn và mẫu trên một thư mục trống. Bản sao hỏng hoặc sai mã kiểm tra bị từ chối trước khi chạm dữ liệu hiện hành. Mã kiểm tra trước và sau khôi phục khớp với danh mục. Bản sao lưu có vị trí lưu và quyền truy cập được xác định.
 - **Khôi phục** — chọn đích mới và kiểm tra trước khi trỏ `WORD_SUPPORT_HOME` sang dữ liệu phục hồi. Có thể quay về đường dẫn cũ nếu đối chiếu thất bại.
-- **Kết quả** — đã xác nhận kết quả trên dữ liệu giả bằng dịch vụ và qua menu Tkinter, gồm hủy sau xem trước, khôi phục và mở lại. [README](../README.md#dữ-liệu-được-git-theo-dõi) ghi phương án ngừng theo dõi và phạm vi lịch sử đã kiểm tra. Việc thay đổi chỉ mục hoặc lịch sử thuộc đợt xử lý kho riêng.
+- **Kết quả** — đã xác nhận kết quả trên dữ liệu giả bằng dịch vụ và qua menu Tkinter, gồm hủy sau xem trước, khôi phục và mở lại. Phương án quản lý `data.json` nằm trong phần bảo trì kho bên dưới.
 
 ### G2 · Chuẩn hóa phát hành Windows
 
@@ -77,9 +77,9 @@ G2, G3 và G4 có thể triển khai song song khi đạt các phụ thuộc tư
 - **Phát triển mới** — `src/services/template_validation_service.py`, `src/ui/export_dialog.py` và các mẫu dựng tại chỗ trong `tests/test_word_export.py`.
 - **Nghiệm thu** — kiểm tra định dạng, đầu/chân trang, bảng gộp, liên kết và các trường ngày. Kết quả xuất theo lô báo đúng từng mẫu thành công hoặc lỗi, tệp đích có sẵn được giữ. Với từng bộ chuyển đổi, xác nhận tệp đầu ra mở được và giữ bố cục theo mẫu đối chiếu, hoặc ghi nhận rõ phạm vi hỗ trợ đã xác nhận.
 - **Khôi phục** — lưu mẫu đã duyệt theo phiên bản. Khi phát hiện bố cục sai, quay lại mẫu và bộ xử lý trước rồi tái xuất vào thư mục riêng để đối chiếu.
-- **Kết quả** — kiểm tra 38 mẫu DOCX hiện có cho thấy 4 mẫu có lỗi dấu thẻ. Kiểm thử Tkinter xác nhận sửa và xuất lại mẫu lỗi mà giữ nguyên tệp đã xuất. Microsoft Word đã được kiểm chứng trên tệp DOC tổng hợp. [Ma trận tương thích](../README.md#kiểm-chứng-chuyển-đổi-doc-sang-docx) ghi rõ phạm vi mô phỏng cho LibreOffice.
+- **Kết quả** — kiểm tra 38 mẫu DOCX hiện có cho thấy 4 mẫu có lỗi dấu thẻ. Kiểm thử Tkinter xác nhận sửa và xuất lại mẫu lỗi mà giữ nguyên tệp đã xuất. Microsoft Word đã được kiểm chứng trên tệp DOC tổng hợp. Ca thử Word giữ chữ đậm, lề trái, đầu/chân trang và bảng có ô gộp. Các ca LibreOffice mô phỏng hồ sơ riêng, đầu ra lỗi và chuyển tiếp sang Word. Đối chiếu bố cục thực cần máy có LibreOffice.
 
-### G5 · Giao diện và tiến trình thao tác
+### G5 · Giao diện và tiến trình thao tác tại thời điểm triển khai
 
 - **Công việc** — thống nhất luồng chọn hồ sơ → nhập thông tin → chọn mẫu → xuất. Làm rõ hành động chính, lỗi cạnh trường và thứ tự focus. Bổ sung trạng thái tiến trình theo lô, phân biệt hủy trước lúc ghi với dừng sau từng tệp đã hoàn tất. Giữ xử lý nặng ở luồng nền.
 - **Chỉnh sửa** — `src/ui/app.py`, `src/ui/form_panel.py`, `src/ui/records_panel.py`, `src/ui/templates_panel.py`, `src/ui/widgets.py`. Đồng bộ với hai hộp thoại nhập.
@@ -95,6 +95,19 @@ G2, G3 và G4 có thể triển khai song song khi đạt các phụ thuộc tư
 - **Phát triển mới** — script đo hiệu năng với dữ liệu giả. Nếu JSON không đạt ngưỡng đã thống nhất sau tối ưu, mới phát triển lớp truy cập SQLite và công cụ chuyển đổi hai chiều.
 - **Nghiệm thu** — có kết quả trước/sau trên cùng máy và dữ liệu thử. Đề xuất mục tiêu ban đầu là p95 tìm hồ sơ dưới 200 ms với 10.000 hồ sơ giả và giao diện tiếp tục nhận thao tác khi đọc lô 5.000 dòng. Các ngưỡng được xác nhận trên máy mục tiêu trước khi dùng làm cổng phát hành. Nếu thử SQLite, đối chiếu số hồ sơ, trường động, lựa chọn và ghép cột sau chuyển đổi và sau khi quay lui.
 - **Khôi phục** — giữ JSON làm bản chụp trước chuyển đổi. Nếu đã phát sinh dữ liệu mới trong SQLite, xuất và đối chiếu phần thay đổi trước khi quay lại JSON.
+
+## G5.1 · Chuyển hoàn toàn sang PySide6
+
+| Bước | Ưu tiên | Phụ thuộc | Tiêu chí nghiệm thu |
+| --- | --- | --- | --- |
+| Qt1 · Hồ sơ và điểm khởi chạy | P0 | G0 | `main.py` mở được dữ liệu cũ, giữ bản nháp khi hủy và lưu dữ liệu qua `Store`. |
+| Qt2 · Nhập và sao lưu | P0 | Qt1, G1, G3 | Ghép cột, áp dụng các dòng đã chọn, sao lưu trước khi ghi và khôi phục vào thư mục mới. |
+| Qt3 · Biểu mẫu và kết quả xuất | P1 | Qt1, G4 | Thêm và chuyển nhóm mẫu. Kiểm tra từng kết quả, thử lại mẫu lỗi hoặc tiếp tục mẫu chưa xuất. |
+| Qt4 · Gói Windows và hồi quy | P0 | Qt2, Qt3, G2 | Giải nén, cài trong venv mới, chạy hồi quy và kiểm tra giao diện Qt ở 100%, 125%, 150%. |
+
+`src/ui_pyside/window.py` quản lý cửa sổ, các phím tắt và biểu mẫu nhập hồ sơ. `import_dialog.py`, `backup_dialog.py`, `templates.py`, `export_dialog.py` và `progress.py` đảm nhiệm các luồng chuyên biệt. `main.py`, `requirements.txt` và hai script phát hành dùng PySide6. Từ bản 1.1.4, dùng `main.py --workspace` để mở thư mục từng dùng với bản thử.
+
+Kiểm tra bằng dữ liệu tổng hợp và bản sao đã xác minh trước khi dùng hồ sơ thật. Nếu cần quay lui, giữ bản sao dữ liệu mới nhất và mở một thư mục phục hồi riêng bằng gói cũ. Các mức DPI đang được kiểm tra qua chế độ Qt offscreen. Bố cục hộp thoại Windows trên màn hình thật thuộc phạm vi nghiệm thu máy đích.
 
 ## Rủi ro triển khai
 
@@ -113,3 +126,20 @@ G2, G3 và G4 có thể triển khai song song khi đạt các phụ thuộc tư
 2. **Trước phát hành** — tất cả mục P0 đã đạt. Cài gói sạch, kiểm tra mở–lưu–mở lại hồ sơ, nhập Excel/CSV, xuất DOCX và diễn tập sao lưu–khôi phục. Chạy kiểm tra phụ thuộc và ghi rõ tình trạng xác minh Word hoặc LibreOffice theo môi trường triển khai.
 3. **Khi phát hành thử** — tạo bản sao kiểm tra toàn vẹn, thử với một nhóm người dùng nhỏ, lưu kết quả kiểm tra số lượng hồ sơ và mẫu. Mở rộng sau khi xử lý hết lỗi chặn phát hành.
 4. **Khi quay lui** — dừng ghi, giữ bản chụp từ phiên bản hiện tại, xác định dữ liệu phát sinh, kiểm tra và phục hồi lên thư mục riêng. Đối chiếu hồ sơ, lựa chọn, mẫu và một lượt xuất trước khi đưa bản khôi phục vào sử dụng.
+
+
+## Bảo trì kho và phát hành
+
+Các đường dẫn Tkinter trong kết quả G1–G5 ghi lại cấu trúc thời điểm triển khai. Mã giao diện hiện hành nằm dưới `src/ui_pyside/`, kiểm tra giao diện nằm ở `scripts/smoke_pyside.py`.
+
+`data.json` trong bản sao làm việc đã có thay đổi cục bộ. Đợt dọn mã 1.1.4 giữ tệp này và thư mục biểu mẫu nghiệp vụ. G1 từng thấy `data.json` trong hai commit thuộc tham chiếu cục bộ `origin/main`. Nếu cần ngừng theo dõi, sao lưu và thử khôi phục dữ liệu trước, rồi xử lý trong một thay đổi riêng có xét đến người dùng các bản sao kho khác. Việc ngừng theo dõi chỉ áp dụng từ commit thực hiện trở đi.
+
+Để dựng và nghiệm thu gói Windows, cập nhật `VERSION` và `CHANGELOG.md`, rồi chạy các lệnh dưới đây.
+
+```powershell
+$archive = py -3.15 -B scripts/build_release.py
+py -3.15 -B scripts/build_release.py --verify $archive
+py -3.15 -B scripts/check_release.py $archive
+```
+
+Quy trình giải nén gói vào thư mục tạm, cài phụ thuộc trong môi trường Python mới, chạy hồi quy và chạy kiểm tra PySide6 bằng dữ liệu tổng hợp ở mức thu phóng mô phỏng 100%, 125% và 150%. Truyền `--wheelhouse` cùng đường dẫn thư mục chứa wheel để kiểm tra ngoại tuyến. GitHub Actions trên Windows kiểm tra phụ thuộc và lưu gói đạt yêu cầu từ nhánh `main`.

@@ -15,7 +15,7 @@ def check_release(archive_path, wheelhouse=None):
     if sys.platform != "win32" or platform.machine().lower() not in {"amd64", "x86_64"}:
         raise ValueError("Kiểm tra phát hành yêu cầu Windows x64.")
     if sys.version_info[:2] != (3, 15):
-        raise ValueError("Dùng Python 3.15 x64 có Tcl/Tk để kiểm tra gói.")
+        raise ValueError("Dùng Python 3.15 x64 để kiểm tra gói.")
     env = {key: value for key, value in os.environ.items() if not key.upper().startswith("PYTHON")}
     env.pop("WORD_SUPPORT_HOME", None)
     with TemporaryDirectory(prefix="word-support-check-") as temporary:
@@ -35,8 +35,11 @@ def check_release(archive_path, wheelhouse=None):
             "--only-binary=:all:", "--no-deps", *sources, "-r", "requirements.txt")
         run(python, "-m", "pip", "check")
         run(python, "-m", "unittest", "discover", "-s", "tests", "-v")
-        run(python, "-m", "scripts.smoke_release")
-        run(python, "-m", "scripts.smoke_ui")
+        run(python, "main.py", "--help")
+        env["QT_QPA_PLATFORM"] = "offscreen"
+        for scale in ("1", "1.25", "1.5"):
+            env["QT_SCALE_FACTOR"] = scale
+            run(python, "-m", "scripts.smoke_pyside")
     return version
 
 

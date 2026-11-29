@@ -1,5 +1,4 @@
-"""Nhập hồ sơ từ CSV / Excel (.xlsx) và tạo file Excel mẫu.
-Không phụ thuộc giao diện (không import tkinter) nên test được độc lập."""
+"""Đọc hồ sơ từ Excel hoặc CSV và tạo tệp Excel mẫu."""
 import csv
 import difflib
 import io

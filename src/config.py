@@ -34,8 +34,6 @@ WORK_DIR = str(resolve_work_dir(BASE_DIR))
 TEMPLATE_DIR = os.path.join(WORK_DIR, TEMPLATE_FOLDER)
 DATA_FILE = os.path.join(WORK_DIR, DATA_FILENAME)
 
-APP_TITLE = "Phần mềm điền biểu mẫu Word"
-
 # Thẻ trong file Word:  {{Họ và tên}}
 TAG = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}")
 AUTO_KEYS = {"today", "day", "month", "year"}  # tự điền, không cần nhập

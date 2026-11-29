@@ -1,5 +1,32 @@
 # Ghi chú phát hành Word Support
 
+## 1.1.4
+
+- Viết lại README theo trình tự cài đặt, thêm mẫu, quản lý hồ sơ, xuất Word, nhập Excel/CSV và sao lưu.
+- Dùng `main.py` và `requirements.txt` cho cả cài mới lẫn mở dữ liệu từ bản thử. Chọn thư mục dữ liệu bằng `--workspace`.
+- Dọn bộ nhớ đệm Python, tệp khóa Word cũ và gói ZIP thử trước khi có phiên bản.
+
+## 1.1.3
+
+- Bấm đúp vào ô tick trong danh sách biểu mẫu không còn mở tệp Word. Bấm đúp vào tên tệp vẫn mở mẫu.
+
+## 1.1.2
+
+- Mở trực tiếp tài liệu Word đã tạo từ bảng kết quả xuất.
+- Xóa mẫu ngay dưới danh sách biểu mẫu, với xác nhận trước khi xóa.
+- Chọn giao diện sáng, tối hoặc theo hệ thống. Lựa chọn được lưu theo tài khoản Windows.
+
+## 1.1.1
+
+- Hiển thị đầy đủ tên tệp biểu mẫu kèm đuôi .docx. Tên dài tự xuống dòng theo chiều rộng của ngăn danh sách.
+
+## 1.1.0
+
+- Chuyển điểm khởi chạy `main.py` và toàn bộ giao diện Windows sang PySide6 Qt Widgets.
+- Hỗ trợ quản lý hồ sơ, xem trước và nhập Excel/CSV, quản lý nhóm biểu mẫu, xuất Word theo lô và sao lưu–khôi phục từ giao diện Qt.
+- Giữ định dạng lưu trữ và đường dẫn dữ liệu đang dùng. Dùng `--workspace` để chọn thư mục dữ liệu hoặc `main_pyside.py` để mở thư mục mặc định của bản thử.
+- Gói Windows kiểm tra cài đặt sạch và các luồng Qt ở mức thu phóng mô phỏng 100%, 125% và 150%.
+
 ## 1.0.0
 
 - Đọc được hồ sơ từ `du_lieu.json` khi thiếu `data.json`. Lần lưu đầu tiên tạo tệp chính và giữ nguồn cũ để đối chiếu.
