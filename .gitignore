@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+.venv/
+dist/
+data.json
+data.json.*
+du_lieu.json
+du_lieu.json.*
+~$*
+.word-support-*.tmp

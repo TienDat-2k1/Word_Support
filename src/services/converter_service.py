@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 
 def _find_soffice():
@@ -23,21 +24,30 @@ def convert_doc_to_docx(src):
     so = _find_soffice()
     if so:
         try:
-            subprocess.run([so, "--headless", "--convert-to", "docx", "--outdir", tmp, src],
-                           capture_output=True, timeout=180)
+            subprocess.run(
+                [so, f"-env:UserInstallation={(Path(tmp) / 'profile').as_uri()}",
+                 "--headless", "--convert-to", "docx", "--outdir", tmp, os.path.abspath(src)],
+                capture_output=True, timeout=180, check=True)
             if os.path.exists(dst):
                 return dst
             errors.append("LibreOffice không chuyển được file này.")
         except Exception as e:
             errors.append(f"LibreOffice: {e}")
+            Path(dst).unlink(missing_ok=True)
     if sys.platform.startswith("win"):
-        ps = ("$w=New-Object -ComObject Word.Application;$w.Visible=$false;"
-              "try{$d=$w.Documents.Open($env:DOC_SRC);$d.SaveAs2($env:DOC_DST,16);$d.Close()}"
-              "finally{$w.Quit()}")
+        ps = ("$ErrorActionPreference='Stop';"
+              "$src=$env:DOC_SRC;$dst=$env:DOC_DST;$format=16;"
+              "$confirm=$false;$readOnly=$true;$discard=0;"
+              "$w=New-Object -ComObject Word.Application;"
+              "try{$w.Visible=$false;$w.DisplayAlerts=0;$w.AutomationSecurity=3;"
+              "$w.Options.UpdateLinksAtOpen=$false;"
+              "$d=$w.Documents.Open([ref]$src,[ref]$confirm,[ref]$readOnly);"
+              "try{$d.SaveAs2([ref]$dst,[ref]$format)}finally{$d.Close([ref]$discard)}}"
+              "finally{$w.Quit([ref]$discard)}")
         try:
             env = dict(os.environ, DOC_SRC=os.path.abspath(src), DOC_DST=dst)
             subprocess.run(["powershell", "-NoProfile", "-Command", ps],
-                           capture_output=True, timeout=180, env=env)
+                           capture_output=True, timeout=180, env=env, check=True)
             if os.path.exists(dst):
                 return dst
             errors.append("Microsoft Word không chuyển được file này.")

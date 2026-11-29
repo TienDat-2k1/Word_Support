@@ -1,0 +1,170 @@
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from unittest.mock import patch
+
+from docx import Document
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+from openpyxl import Workbook, load_workbook
+
+from src.services import storage_service, template_service
+from src.services.export_service import export_documents
+from src.services.import_service import build_records, export_sample_xlsx, read_table
+from src.services.storage_service import DUP_RENAME, DUP_UPDATE, Store
+from src.services.word_service import fill_template, template_fields
+from src.utils.file_utils import safe_filename
+
+
+class WorkflowTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+
+    def record(self, name="Hồ sơ thử", **values):
+        return {"name": name, "values": values}
+
+    def test_bad_json_and_bad_schema_are_preserved(self):
+        path = self.root / "data.json"
+        for content in (b"{", b"[]", b'{"records": [1]}'):
+            with self.subTest(content=content):
+                path.write_bytes(content)
+                store = Store(path)
+                self.assertTrue(store.load_error)
+                with self.assertRaises(OSError):
+                    store.save_record(self.record())
+                self.assertEqual(path.read_bytes(), content)
+                self.assertEqual(store.records, [])
+
+    def test_stale_store_rolls_back_and_keeps_other_writer(self):
+        path = self.root / "data.json"
+        first, stale = Store(path), Store(path)
+        record = self.record(field="first")
+        first.save_record(record)
+        with self.assertRaises(OSError):
+            stale.save_record(self.record(field="stale"))
+        self.assertEqual(stale.records, [])
+        self.assertEqual(stale.history, {})
+        self.assertEqual(Store(path).records, [record])
+
+    def test_store_migrates_legacy_file_and_import_modes(self):
+        legacy = self.root / "du_lieu.json"
+        legacy.write_text('{"records":[{"name":"Old","values":{"keep":"x"}}]}', encoding="utf-8")
+        target = self.root / "data.json"
+        with patch.object(storage_service, "DATA_FILE", target):
+            store = Store(target)
+        updates = [self.record("Old", new="y"), self.record("Old", another="z")]
+        self.assertEqual(store.apply_import(updates, store.plan(updates, DUP_UPDATE))["updated"], 2)
+        self.assertEqual(store.apply_import(updates, store.plan(updates, DUP_RENAME))["renamed"], 2)
+        self.assertEqual(Store(target).names(), ["Old", "Old (2)", "Old (3)"])
+        self.assertEqual(Store(target).records[0]["values"], {"keep": "x", "new": "y", "another": "z"})
+        self.assertTrue(legacy.exists())
+        self.assertTrue(store.backup())
+        self.assertEqual(target.read_bytes(), target.with_suffix(".json.bak").read_bytes())
+
+    def test_split_tag_in_merge_cell_header_and_hyperlink(self):
+        source, output = self.root / "source.docx", self.root / "output.docx"
+        doc = Document()
+        p = doc.add_paragraph()
+        r = p.add_run("Trước {{Họ")
+        r.bold = True
+        mark = OxmlElement("w:proofErr")
+        mark.set(qn("w:type"), "spellStart")
+        p._p.append(mark)
+        p.add_run(" và tên}} sau")
+        mark_end = OxmlElement("w:proofErr")
+        mark_end.set(qn("w:type"), "spellEnd")
+        p._p.append(mark_end)
+        p.add_run()._r.append(OxmlElement("w:drawing"))
+        link = OxmlElement("w:hyperlink")
+        link.set(qn("w:anchor"), "anchor")
+        run = OxmlElement("w:r")
+        text = OxmlElement("w:t")
+        text.text = "{{Liên kết}}"
+        run.append(text)
+        link.append(run)
+        p._p.append(link)
+        table = doc.add_table(rows=1, cols=2)
+        table.cell(0, 0).merge(table.cell(0, 1)).text = "{{Ô}}"
+        doc.sections[0].header.paragraphs[0].text = "{{Đầu trang}}"
+        doc.save(str(source))
+        self.assertEqual(template_fields(source), ["Họ và tên", "Liên kết", "Ô", "Đầu trang"])
+        fill_template(source, {"Họ và tên": "A\nB", "Liên kết": "Góc", "Ô": "{{Ô}}!",
+                               "Đầu trang": "Hồ sơ"}, output)
+        filled = Document(str(output))
+        result = filled.paragraphs[0]
+        self.assertEqual(result.text, "Trước A\nB sauGóc")
+        self.assertTrue(result.runs[0].bold)
+        self.assertTrue(result._p.xpath(".//w:drawing"))
+        self.assertEqual(len(result._p.xpath("w:proofErr")), 2)
+        self.assertEqual(result.hyperlinks[0].fragment, "anchor")
+        self.assertEqual(filled.tables[0].cell(0, 0).text, "{{Ô}}!")
+        self.assertEqual(filled.sections[0].header.paragraphs[0].text, "Hồ sơ")
+
+    def test_export_isolates_failed_templates_and_never_replaces_outputs(self):
+        templates, out = self.root / "Templates", self.root / "out"
+        templates.mkdir()
+        out.mkdir()
+        bad = templates / "Bad.docx"
+        bad.write_text("invalid", encoding="utf-8")
+        doc = Document()
+        doc.add_paragraph("{{Họ và tên}}")
+        doc.save(str(templates / "Mẫu.docx"))
+        existing = out / "Mẫu - A_B.docx"
+        existing.write_bytes(b"existing")
+        with patch.object(template_service, "TEMPLATE_DIR", templates):
+            done, errors = export_documents(["Bad.docx", "../Mẫu.docx", "Mẫu.docx"],
+                                            {"Họ và tên": "Nguyễn A"}, "A/B", out)
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                futures = [pool.submit(export_documents, ["Mẫu.docx"], {}, "A/B", out)
+                           for _ in range(2)]
+                parallel = [future.result() for future in futures]
+        self.assertEqual(len(errors), 2)
+        self.assertEqual(existing.read_bytes(), b"existing")
+        self.assertEqual(len(done), 1)
+        self.assertEqual(Document(done[0]).paragraphs[0].text, "Nguyễn A")
+        self.assertEqual({path.name for path in out.iterdir()},
+                         {"Mẫu - A_B.docx", "Mẫu - A_B (2).docx", "Mẫu - A_B (3).docx",
+                          "Mẫu - A_B (4).docx"})
+        self.assertTrue(all(len(paths) == 1 and not errors for paths, errors in parallel))
+        self.assertEqual(safe_filename("CON.txt"), "_CON.txt")
+        self.assertEqual(safe_filename("A" + chr(92) + "B"), "A_B")
+
+    def test_csv_quotes_delimiters_and_invalid_data(self):
+        path = self.root / "data.csv"
+        path.write_text('"Họ và tên";"Ghi chú, dạng, văn bản"\n"An";"một; hai"\n',
+                        encoding="utf-8-sig")
+        table = read_table(path)
+        self.assertEqual(build_records(table, ["Họ và tên"]).records, [self.record("An", **{"Họ và tên": "An"})])
+        path.write_text('Tên,Họ và tên\n"chưa đóng', encoding="utf-8")
+        with self.assertRaises(RuntimeError):
+            read_table(path)
+
+    def test_xlsx_sample_preserves_headers_as_text_and_reads_leading_zeroes(self):
+        path = self.root / "sample.xlsx"
+        export_sample_xlsx(path, ["=1+1", "Họ và tên", "CCCD"])
+        book = load_workbook(path)
+        sheet = book.worksheets[0]
+        self.assertEqual(sheet["B1"].value, "=1+1")
+        self.assertEqual(sheet["B1"].data_type, "s")
+        self.assertEqual(sheet.column_dimensions["D"].number_format, "@")
+        sheet.append(["", "", "An", "00123"])
+        book.save(path)
+        book.close()
+        table = read_table(path)
+        self.assertEqual(table.rows[0][-1], "00123")
+        self.assertTrue(table.warnings)
+
+    def test_xlsx_rejects_surplus_columns_and_malformed_zip(self):
+        path = self.root / "large.xlsx"
+        book = Workbook()
+        book.active.cell(1, 257, "Too wide")
+        book.save(path)
+        book.close()
+        with self.assertRaisesRegex(RuntimeError, "256"):
+            read_table(path)
+        path.write_bytes(b"invalid")
+        with self.assertRaises(RuntimeError):
+            read_table(path)

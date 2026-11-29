@@ -1,160 +1,836 @@
 {
   "records": [
     {
-      "name": "Tô Nguyễn Tiến Đạt",
+      "name": "Nguyễn Văn Chung",
       "values": {
-        "Họ và tên viết hoa": "TÔ NGUYỄN TIẾN ĐẠT",
+        "Họ và tên": "Nguyễn Văn Chung",
+        "Họ và tên viết hoa": "NGUYỄN VĂN CHUNG",
         "Giới tính": "Nam",
-        "Ngày sinh": "25/01/2001",
+        "Tên gọi khác": "Không",
+        "Ngày sinh": "08/03/1984",
+        "Nơi sinh": "tỉnh Ninh Bình",
+        "Quốc tịch": "Việt Nam",
+        "Dân tộc": "Kinh",
+        "Tôn giáo": "Không",
+        "Số điện thoại": "0846675135",
+        "Nghề nghiệp": "Kinh doanh",
+        "CCCD": "037084005398",
+        "Ngày cấp CCCD": "03/07/2023",
+        "Nơi cấp CCCD": "Cục Cảnh sát QLHC về TTXH",
+        "Trình độ": "7/12",
+        "Nơi thường trú": "Xã Bình Minh, tỉnh Ninh Bình",
+        "Nơi tạm trú": "./.",
+        "Nơi ở hiện nay": "Tổ 7, Khu phố 4, Phường Tân Thành, Thành phố Hồ Chí Minh",
+        "Cán bộ": "Trần Tôn Thông",
+        "Điều tra viên": "Nguyễn Thúc Hưng"
+      }
+    },
+    {
+      "name": "Ngô Trương Bảo Khang",
+      "values": {
+        "Họ và tên": "Ngô Trương Bảo Khang",
+        "Họ và tên viết hoa": "NGÔ TRƯƠNG BẢO KHANG",
+        "Giới tính": "Nam",
+        "Tên gọi khác": "Không",
+        "Ngày sinh": "13/10/2009",
+        "Nơi sinh": "Thành phố Hồ Chí Minh",
+        "Quốc tịch": "Việt Nam",
+        "Dân tộc": "Kinh",
+        "Tôn giáo": "Không",
+        "Nghề nghiệp": "Không",
+        "CCCD": "079209008879",
+        "Ngày cấp CCCD": "17/10/2023",
+        "Nơi cấp CCCD": "Cục Cảnh sát QLHC về TTXH",
+        "Trình độ": "7/12",
+        "Nơi thường trú": "63/12 Liên khu 16-18, Khu phố 38, phường Bình Trị Đông, Thành phố Hồ Chí Minh",
+        "Nơi tạm trú": "./.",
+        "Nơi ở hiện nay": "Tổ 7, Kp Bên Đình, phường Phú Mỹ, Tp Hồ Chí Minh"
+      }
+    },
+    {
+      "name": "Nguyễn Hoàng Nam",
+      "values": {
+        "Họ và tên": "Nguyễn Hoàng Nam",
+        "Họ và tên viết hoa": "NGUYỄN HOÀNG NAM",
+        "Giới tính": "Nam",
+        "Tên gọi khác": "Không",
+        "Ngày sinh": "30/08/2009",
+        "Nơi sinh": "tỉnh An Giang",
+        "Quốc tịch": "Việt Nam",
+        "Dân tộc": "Kinh",
+        "Tôn giáo": "Hòa Hảo",
+        "Nghề nghiệp": "Không",
+        "CCCD": "089209002207",
+        "Ngày cấp CCCD": "14/03/2024",
+        "Nơi cấp CCCD": "Cục Cảnh sát QLHC về TTXH",
+        "Trình độ": "7/12",
+        "Nơi thường trú": "Khóm Thạnh Lợi, xã Vĩnh Thạnh Trung, tỉnh An Giang",
+        "Nơi tạm trú": "Ấp Tóc Tiên 2, xã Châu Pha, Thành phố Hồ Chí Minh",
+        "Nơi ở hiện nay": "Ấp Tóc Tiên 2, xã Châu pha, Thành phố Hồ Chí Minh"
+      }
+    },
+    {
+      "name": "Nguyễn Văn Dĩnh",
+      "values": {
+        "Họ và tên": "Nguyễn Văn Dĩnh",
+        "Họ và tên viết hoa": "NGUYỄN VĂN DĨNH",
+        "Giới tính": "Nam",
+        "Tên gọi khác": "Không",
+        "Ngày sinh": "25/05/2005",
+        "Nơi sinh": "tỉnh Cà Mau",
+        "Quốc tịch": "Việt Nam",
+        "Dân tộc": "Kinh",
+        "Tôn giáo": "Không",
+        "Số điện thoại": "0328216594",
+        "Nghề nghiệp": "Phụ hồ",
+        "CCCD": "095205001821",
+        "Ngày cấp CCCD": "16/05/2022",
+        "Nơi cấp CCCD": "Cục Cảnh sát QLHC về TTXH",
+        "Trình độ": "7/12",
+        "Nơi thường trú": "Ấp 8 A, xã Phong Hiệp, tỉnh Cà Mau",
+        "Nơi tạm trú": "./.",
+        "Nơi ở hiện nay": "Tổ 05, Khu phố Phước Lập, phường Phú Mỹ, TP Hồ Chí Minh"
+      }
+    },
+    {
+      "name": "Hà Minh Đô",
+      "values": {
+        "Họ và tên": "Hà Minh Đô",
+        "Họ và tên viết hoa": "HÀ MINH ĐÔ",
+        "Giới tính": "Nam",
+        "Tên gọi khác": "Không",
+        "Ngày sinh": "22/09/2011",
+        "Nơi sinh": "tỉnh Đồng Tháp",
+        "Quốc tịch": "Việt Nam",
+        "Dân tộc": "Kinh",
+        "Tôn giáo": "Không",
+        "Số điện thoại": "0896950683",
+        "Nghề nghiệp": "Lao động tự do",
+        "Trình độ": "7/12",
+        "Nơi thường trú": "Xã Bình Hàng Trung, tỉnh Đồng Tháp",
+        "Nơi tạm trú": "./."
+      }
+    },
+    {
+      "name": "Hoàng Quốc Phúc",
+      "values": {
+        "Họ và tên": "Hoàng Quốc Phúc",
+        "Họ và tên viết hoa": "HOÀNG QUỐC PHÚC",
+        "Giới tính": "Nam",
+        "Tên gọi khác": "Không",
+        "Ngày sinh": "12/11/2001",
+        "Nơi sinh": "tỉnh Daklak",
+        "Quốc tịch": "Việt Nam",
+        "Dân tộc": "Kinh",
+        "Tôn giáo": "Không",
+        "Số điện thoại": "0793632899",
+        "Nghề nghiệp": "Lao động tự do",
+        "CCCD": "066201002671",
+        "Ngày cấp CCCD": "03/06/2024",
+        "Nơi cấp CCCD": "Cục Cảnh sát QLHC về TTXH",
+        "Trình độ": "7/12",
+        "Nơi thường trú": "Thôn Phước Cường, Xã Ea Kly, tỉnh Đắk Lắk",
+        "Nơi tạm trú": "108 Lê Thánh Tông, phường Phú Mỹ, Thành phố Hồ Chí Minh",
+        "Nơi ở hiện nay": "108 Lê Thánh Tông, phường Phú Mỹ, Thành phố Hồ Chí Minh"
+      }
+    },
+    {
+      "name": "Bùi Thanh Lập",
+      "values": {
+        "Họ và tên": "Bùi Thanh Lập",
+        "Họ và tên viết hoa": "BÙI THANH LẬP",
+        "Giới tính": "Nam",
+        "Tên gọi khác": "Không",
+        "Ngày sinh": "14/04/2006",
+        "Nơi sinh": "tỉnh Đắk Lắk",
+        "Quốc tịch": "Việt Nam",
+        "Dân tộc": "Kinh",
+        "Tôn giáo": "Không",
+        "Số điện thoại": "0962928030",
+        "Nghề nghiệp": "Lao động tự do",
+        "CCCD": "066206003729",
+        "Ngày cấp CCCD": "11/09/2023",
+        "Nơi cấp CCCD": "Cục Cảnh sát QLHC về TTXH",
+        "Trình độ": "7/12",
+        "Nơi thường trú": "Thôn Cư Nghĩa, Xã Ea Kar, Tỉnh Đắk Lắk",
+        "Nơi tạm trú": "108 Lê Thanh Tông, phường Phú Mỹ, Thành phố Hồ Chí Minh",
+        "Nơi ở hiện nay": "108 Lê Thanh Tông, phường Phú Mỹ, Thành phố Hồ Chí Minh"
+      }
+    },
+    {
+      "name": "Nguyễn Thị My My",
+      "values": {
+        "Họ và tên": "Nguyễn Thị My My",
+        "Họ và tên viết hoa": "NGUYỄN THỊ MY MY",
+        "Giới tính": "Nữ",
+        "Tên gọi khác": "Không",
+        "Ngày sinh": "05/06/2011",
+        "Nơi sinh": "tỉnh An Giang",
+        "Quốc tịch": "Việt Nam",
+        "Dân tộc": "Kinh",
+        "Tôn giáo": "Không",
+        "Số điện thoại": "0386646964",
+        "Nghề nghiệp": "Lao động tự do",
+        "CCCD": "089311013748",
+        "Ngày cấp CCCD": "12/05/2025",
+        "Nơi cấp CCCD": "Cục Cảnh sát QLHC về TTXH",
+        "Trình độ": "7/12",
+        "Nơi thường trú": "Khóm Tây Khánh 5, phường Long Xuyên, tỉnh An Giang",
+        "Nơi tạm trú": "./."
+      }
+    },
+    {
+      "name": "Phạm Tú Trinh",
+      "values": {
+        "Họ và tên": "Phạm Tú Trinh",
+        "Họ và tên viết hoa": "PHẠM TÚ TRINH",
+        "Giới tính": "Nữ",
+        "Tên gọi khác": "Không",
+        "Ngày sinh": "04/05/2005",
+        "Nơi sinh": "Tp. Cà mau",
+        "Quốc tịch": "Việt Nam",
+        "Dân tộc": "Kinh",
+        "Tôn giáo": "Không",
+        "Số điện thoại": "0981673822",
+        "Nghề nghiệp": "Lao động tự do",
+        "CCCD": "095305001576",
+        "Ngày cấp CCCD": "22/03/2022",
+        "Nơi cấp CCCD": "Cục Cảnh sát QLHC về TTXH",
+        "Trình độ": "7/12",
+        "Nơi thường trú": "Ấp Ninh Lợi, xã Ninh Quới, tỉnh Cà mau",
+        "Nơi tạm trú": "nhà trọ Nguyễn Thành Tú, tổ 6, Khu phố Tân Hạnh, phường Phú Mỹ, Thành phố Hồ Chí Minh",
+        "Nơi ở hiện nay": "nhà trọ Nguyễn Thành Tú, tổ 6, Khu phố Tân Hạnh, phường Phú Mỹ, Thành phố Hồ Chí Minh"
+      }
+    },
+    {
+      "name": "Võ Lê Hoàng Vân",
+      "values": {
+        "Họ và tên": "Võ Lê Hoàng Vân",
+        "Họ và tên viết hoa": "VÕ LÊ HOÀNG VÂN",
+        "Giới tính": "Nữ",
+        "Tên gọi khác": "THỎ",
+        "Ngày sinh": "26/06/2011",
+        "Nơi sinh": "thành phố Đồng Nai",
+        "Quốc tịch": "Việt Nam",
+        "Dân tộc": "Kinh",
+        "Tôn giáo": "Không",
+        "Số điện thoại": "0377088410",
+        "Nghề nghiệp": "Lao động tự do",
+        "CCCD": "075311004640",
+        "Ngày cấp CCCD": "22/03/2026",
+        "Nơi cấp CCCD": "Bộ Công An",
+        "Trình độ": "7/12",
+        "Nơi thường trú": "ấp Phước Bình 5, xã Phước Thái, Thành phố Đồng Nai",
+        "Nơi tạm trú": "./.",
+        "Nơi ở hiện nay": "Khu phố Vạn Hạnh, phường Phú Mỹ, Thành phố Hồ Chí Minh"
+      }
+    },
+    {
+      "name": "Võ Đông Lạnh",
+      "values": {
+        "Họ và tên": "Võ Đông Lạnh",
+        "Họ và tên viết hoa": "VÕ ĐÔNG LẠNH",
+        "Giới tính": "Nam",
+        "Tên gọi khác": "LỰC",
+        "Ngày sinh": "25/10/1998",
+        "Nơi sinh": "thành phố Cần Thơ",
+        "Quốc tịch": "Việt Nam",
+        "Dân tộc": "Kinh",
+        "Tôn giáo": "Không",
+        "Số điện thoại": "0796496624",
+        "Nghề nghiệp": "Quản lý quán ăn",
+        "CCCD": "092098004069",
+        "Ngày cấp CCCD": "02/04/2025",
+        "Nơi cấp CCCD": "Bộ Công An",
+        "Trình độ": "7/12",
+        "Nơi thường trú": "Trường Khương, xã Trường Long, thành phố Cần Thơ",
+        "Nơi tạm trú": "Tổ 6, khu phố Tân Hạnh, phường Phú Mỹ, thành phố Hồ Chí Minh",
+        "Nơi ở hiện nay": "khu phố Thị Vải, phường Phú Mỹ, Thành phố Hồ Chí Minh"
+      }
+    },
+    {
+      "name": "Nguyễn Trọng Đức",
+      "values": {
+        "Họ và tên": "Nguyễn Trọng Đức",
+        "Họ và tên viết hoa": "NGUYỄN TRỌNG ĐỨC",
+        "Giới tính": "Nam",
+        "Tên gọi khác": "Không",
+        "Ngày sinh": "19/08/2009",
+        "Nơi sinh": "thành phố Đồng Nai",
+        "Quốc tịch": "Việt Nam",
+        "Dân tộc": "Kinh",
+        "Tôn giáo": "Không",
+        "Số điện thoại": "0347596681",
+        "Nghề nghiệp": "phụ bếp",
+        "CCCD": "070209002633",
+        "Trình độ": "7/12",
+        "Nơi thường trú": "Thôn 5, xã Đa Kia, Thành phố Đồng Nai",
+        "Nơi tạm trú": "./.",
+        "Nơi ở hiện nay": "Quán ốc 9999, tổ 8, khu phố Vạn Hạnh, phường Phú Mỹ, Thành phố Hồ Chí Minh"
+      }
+    },
+    {
+      "name": "Nguyễn Tuấn Vũ",
+      "values": {
+        "Họ và tên": "Nguyễn Tuấn Vũ",
+        "Họ và tên viết hoa": "NGUYỄN TUẤN VŨ",
+        "Nơi thường trú": "ấp 6, xã Hoà Hội, Thành phố Hồ Chí Minh",
+        "Nơi tạm trú": "./."
+      }
+    },
+    {
+      "name": "Nguyễn Đình Thi",
+      "values": {
+        "Họ và tên": "Nguyễn Đình Thi",
+        "Họ và tên viết hoa": "NGUYỄN ĐÌNH THI",
+        "Giới tính": "Nam",
+        "Tên gọi khác": "Không",
+        "Ngày sinh": "22/03/1983",
+        "Nơi sinh": "tỉnh Thanh Hóa",
+        "Quốc tịch": "Việt Nam",
+        "Dân tộc": "Kinh",
+        "Tôn giáo": "Không",
+        "Số điện thoại": "0937914396",
+        "Nghề nghiệp": "Công nhân",
+        "CCCD": "038083031482",
+        "Ngày cấp CCCD": "26/04/2023",
+        "Nơi cấp CCCD": "Cục Cảnh sát QLHC về TTXH",
+        "Trình độ": "12/12",
+        "Nơi thường trú": "thôn Hà Ngọc, xã Hà Trung, tỉnh Thanh Hoá.",
+        "Nơi tạm trú": "Khu phố Tân Hạnh, phường Phú Mỹ, Thành phố Hồ Chí Minh.",
+        "Nơi ở hiện nay": "Khu phố Tân Hạnh, phường Phú Mỹ, Thành phố Hồ Chí Minh."
+      }
+    },
+    {
+      "name": "Nguyễn Thị Dung",
+      "values": {
+        "Họ và tên": "Nguyễn Thị Dung",
+        "Họ và tên viết hoa": "NGUYỄN THỊ DUNG",
+        "Nơi thường trú": "khu phố Ông Trịnh, phường Tân Phước, Thành phố Hồ Chí Minh",
+        "Nơi tạm trú": "./."
+      }
+    },
+    {
+      "name": "Nguyễn Đình Thu",
+      "values": {
+        "Họ và tên": "Nguyễn Đình Thu",
+        "Họ và tên viết hoa": "NGUYỄN ĐÌNH THU",
+        "Giới tính": "Nam",
+        "Tên gọi khác": "Không",
+        "Ngày sinh": "10/08/1983",
+        "Nơi sinh": "tỉnh Hưng Yên",
+        "Quốc tịch": "Việt Nam",
+        "Dân tộc": "Kinh",
+        "Tôn giáo": "Không",
+        "Nghề nghiệp": "Công nhân",
+        "CCCD": "034083003126",
+        "Ngày cấp CCCD": "08/08/2022",
+        "Nơi cấp CCCD": "Cục Cảnh sát QLHC về TTXH",
+        "Trình độ": "9/12",
+        "Nơi thường trú": "thôn Thượng Phúc, xã Thuỵ An, tỉnh Hưng Yên",
+        "Nơi tạm trú": "./.",
+        "Nơi ở hiện nay": "khu phố Tân Hạnh, phường Phú Mỹ, Thành phố Hồ Chí Minh."
+      }
+    },
+    {
+      "name": "Đặng Công Danh",
+      "values": {
+        "Họ và tên": "Đặng Công Danh",
+        "Họ và tên viết hoa": "ĐẶNG CÔNG DANH",
+        "Giới tính": "Nam",
+        "Tên gọi khác": "Không",
+        "Ngày sinh": "31/10/1982",
+        "Quốc tịch": "Việt Nam",
+        "Dân tộc": "Kinh",
+        "Tôn giáo": "Công giáo",
+        "Số điện thoại": "0987048963",
+        "Nghề nghiệp": "Công nhân",
+        "CCCD": "075082021423",
+        "Ngày cấp CCCD": "13/01/2022",
+        "Nơi cấp CCCD": "Cục Cảnh sát QLHC về TTXH",
+        "Trình độ": "4/12",
+        "Nơi thường trú": "tổ 8, Khu phố Tân Hạnh, phường Phú Mỹ, Thành phố Hồ Chí Minh",
+        "Nơi tạm trú": "./.",
+        "Nơi ở hiện nay": "tổ 8, Khu phố Tân Hạnh, phường Phú Mỹ, Thành phố Hồ Chí Minh"
+      }
+    },
+    {
+      "name": "Cao Tiến Đạt",
+      "values": {
+        "Họ và tên": "Cao Tiến Đạt",
+        "Họ và tên viết hoa": "CAO TIẾN ĐẠT",
+        "Giới tính": "Nam",
+        "Tên gọi khác": "Không",
+        "Ngày sinh": "05/02/2003",
+        "Nơi sinh": "tỉnh Cà Mau",
+        "Quốc tịch": "Việt Nam",
+        "Dân tộc": "Kinh",
+        "Tôn giáo": "Không",
+        "Số điện thoại": "0764608730",
+        "Nghề nghiệp": "Lao động tự do",
+        "CCCD": "095203011156",
+        "Ngày cấp CCCD": "13/05/2021",
+        "Nơi cấp CCCD": "Cục Cảnh sát QLHC về TTXH",
+        "Trình độ": "11/12",
+        "Nơi thường trú": "Số 3/229, Khóm 6, Phường Vĩnh Trạch, Tỉnh Cà Mau",
+        "Nơi tạm trú": "Tổ 6, Khu phố Phú Thạnh, phường Phú Mỹ, Thành phố Hồ Chí Minh",
+        "Nơi ở hiện nay": "408 Trần Hưng Đạo, Tổ 4, khu phố Vạn Hạnh, phường Phú Mỹ, thành phố Hồ Chí Minh"
+      }
+    },
+    {
+      "name": "Trịnh Ngọc Tiến Dũng",
+      "values": {
+        "Họ và tên": "Trịnh Ngọc Tiến Dũng",
+        "Họ và tên viết hoa": "TRỊNH NGỌC TIẾN DŨNG",
+        "Giới tính": "Nam",
+        "Tên gọi khác": "Không",
+        "Ngày sinh": "11/09/2003",
+        "Nơi sinh": "Thành phố Hồ Chí Minh",
+        "Quê quán": "Thành phố Đà Nẵng",
+        "Quốc tịch": "Việt Nam",
+        "Dân tộc": "Kinh",
+        "Tôn giáo": "Không",
+        "Số điện thoại": "0909283413",
+        "Nghề nghiệp": "Lao động tự do",
+        "CCCD": "077203006278",
+        "Ngày cấp CCCD": "04/12/2022",
+        "Nơi cấp CCCD": "Cục Cảnh sát QLHC về TTXH",
+        "Trình độ": "12/12",
+        "Nơi thường trú": "ấp Tân Trung, xã Châu Pha, Thành phố Hồ Chí Minh",
+        "Nơi tạm trú": "ấp Tân Trung, xã Châu Pha, Thành phố Hồ Chí Minh",
+        "Nơi ở hiện nay": "ấp Tân Trung, xã Châu Pha, Thành phố Hồ Chí Minh"
+      }
+    },
+    {
+      "name": "Nguyễn Văn Vinh",
+      "values": {
+        "Họ và tên": "Nguyễn Văn Vinh",
+        "Họ và tên viết hoa": "NGUYỄN VĂN VINH",
+        "Giới tính": "Nam",
+        "Tên gọi khác": "Không",
+        "Ngày sinh": "02/09/1988",
+        "Nơi sinh": "tỉnh Quảng Trị",
+        "Quê quán": "tỉnh Quảng Trị",
+        "Quốc tịch": "Việt Nam",
+        "Dân tộc": "Kinh",
+        "Tôn giáo": "Không",
+        "Số điện thoại": "0979047775",
+        "Nghề nghiệp": "Lao động tự do",
+        "CCCD": "044088007303",
+        "Ngày cấp CCCD": "07/10/2025",
+        "Nơi cấp CCCD": "Bộ Công An",
+        "Trình độ": "12/12",
+        "Nơi thường trú": "Tổ 8, Ấp Tân Hiệp 3, Xã Phước Thái, Thành phố Đồng Nai",
+        "Nơi tạm trú": "./.",
+        "Nơi ở hiện nay": "Tổ 8, Ấp Tân Hiệp 3, Xã Phước Thái, Thành phố Đồng Nai",
+        "Điều tra viên": "Nguyễn Thúc Hưng"
+      }
+    },
+    {
+      "name": "Đặng Tất Tiến",
+      "values": {
+        "Họ và tên": "Đặng Tất Tiến",
+        "Họ và tên viết hoa": "ĐẶNG TẤT TIẾN",
+        "Giới tính": "Nam",
+        "Tên gọi khác": "Không",
+        "Ngày sinh": "12/09/1990",
+        "Nơi sinh": "Thành phố Đồng Nai",
+        "Quê quán": "tỉnh Ninh Bình",
+        "Quốc tịch": "Việt Nam",
+        "Dân tộc": "Kinh",
+        "Tôn giáo": "Không",
+        "Nghề nghiệp": "Tài xế",
+        "CCCD": "075090020766",
+        "Ngày cấp CCCD": "13/06/2026",
+        "Nơi cấp CCCD": "Bộ Công An",
+        "Trình độ": "9/12",
+        "Nơi thường trú": "thôn Tuy Bình, xã Đức Bình, tỉnh Đắk Lắk",
+        "Nơi tạm trú": "./.",
+        "Nơi ở hiện nay": "Ấp 6, xã Long Phước, Thành phố Đồng Nai",
+        "Điều tra viên": "Nguyễn Thúc Hưng"
+      }
+    },
+    {
+      "name": "Hoàng Lê Quang Minh",
+      "values": {
+        "Họ và tên": "Hoàng Lê Quang Minh",
+        "Họ và tên viết hoa": "HOÀNG LÊ QUANG MINH",
+        "Giới tính": "Nam",
+        "Tên gọi khác": "Không",
+        "Ngày sinh": "16/05/2000",
+        "Nơi sinh": "Thành phố Hồ Chí Minh",
+        "Quê quán": "tỉnh Quảng Trị",
+        "Quốc tịch": "Việt Nam",
+        "Dân tộc": "Kinh",
+        "Tôn giáo": "Không",
+        "Số điện thoại": "0708227560",
+        "Nghề nghiệp": "Lao động tự do",
+        "CCCD": "077200002131",
+        "Ngày cấp CCCD": "02/07/2025",
+        "Nơi cấp CCCD": "Bộ Công An",
+        "Trình độ": "12/12",
+        "Nơi thường trú": "Khu phố Hắc Dịch, phường Tân Thành, Thành phố Hồ Chí Minh",
+        "Nơi tạm trú": "./.",
+        "Nơi ở hiện nay": "Phòng 1602 Lô A Chung cư 18 tầng, KP Vạn Hạnh, phường Phú Mỹ, Thành phố Hồ Chí Minh",
+        "Điều tra viên": "Nguyễn Thúc Hưng"
+      }
+    },
+    {
+      "name": "Lê Khắc Điệp",
+      "values": {
+        "Họ và tên": "Lê Khắc Điệp",
+        "Họ và tên viết hoa": "LÊ KHẮC ĐIỆP",
+        "Giới tính": "Nam",
+        "Tên gọi khác": "Không",
+        "Ngày sinh": "28/07/1997",
+        "Nơi sinh": "tỉnh Gia Lai",
+        "Quê quán": "tỉnh Gia Lai",
+        "Quốc tịch": "Việt Nam",
+        "Dân tộc": "Kinh",
+        "Tôn giáo": "Phật giáo",
+        "Nghề nghiệp": "Bán vé số",
+        "CCCD": "052097003813",
+        "Ngày cấp CCCD": "28/06/2023",
+        "Nơi cấp CCCD": "Cục Cảnh sát QLHC về TTXH",
+        "Nơi thường trú": "Tổ dân phố Hoài Sơn Bắc, phường Hoài Nhơn Bắc, tỉnh Gia Lai",
+        "Nơi tạm trú": "./.",
+        "Nơi ở hiện nay": "Khu phố Bến Đình, Phường Phú Mỹ, Thành phố Hồ Chí Minh",
+        "Điều tra viên": "Nguyễn Thúc Hưng"
+      }
+    },
+    {
+      "name": "Lê Ngọc Cường",
+      "values": {
+        "Họ và tên": "Lê Ngọc Cường",
+        "Họ và tên viết hoa": "LÊ NGỌC CƯỜNG",
+        "Giới tính": "Nam",
+        "Tên gọi khác": "MÍ",
+        "Ngày sinh": "04/10/1998",
+        "Nơi sinh": "Thành phố Hồ Chí Minh",
+        "Quê quán": "tỉnh Quảng Trị",
+        "Quốc tịch": "Việt Nam",
+        "Dân tộc": "Kinh",
+        "Tôn giáo": "Không",
+        "Số điện thoại": "0335768007",
+        "Nghề nghiệp": "Lao động tự do",
+        "CCCD": "077098000455",
+        "Ngày cấp CCCD": "13/09/2022",
+        "Nơi cấp CCCD": "Cục Cảnh sát QLHC về TTXH",
+        "Nơi thường trú": "số 59 Nguyễn Văn Linh, Tổ 4, Khu phố Quảng Phú, Phường Phú Mỹ, Thành phố Hồ Chí Minh",
+        "Nơi ở hiện nay": "số 59 Nguyễn Văn Linh, Tổ 4, Khu phố Quảng Phú, Phường Phú Mỹ, Thành phố Hồ Chí Minh"
+      }
+    },
+    {
+      "name": "Nguyễn Hữu Phước",
+      "values": {
+        "Họ và tên": "Nguyễn Hữu Phước",
+        "Họ và tên viết hoa": "NGUYỄN HỮU PHƯỚC",
+        "Giới tính": "Nam",
+        "Tên gọi khác": "Không",
+        "Ngày sinh": "06/06/1998",
         "Nơi sinh": "tỉnh Quảng Ngãi",
         "Quê quán": "tỉnh Quảng Ngãi",
         "Quốc tịch": "Việt Nam",
         "Dân tộc": "Kinh",
         "Tôn giáo": "Không",
-        "Ngày cấp CCCD": "11/2/2026",
+        "Số điện thoại": "0353871715",
+        "Nghề nghiệp": "Công nhân",
+        "CCCD": "051098001873",
+        "Ngày cấp CCCD": "14/03/2023",
+        "Nơi cấp CCCD": "Cục Cảnh sát QLHC về TTXH",
+        "Trình độ": "12/12",
+        "Nơi thường trú": "Tổ 9,khu phố Tân Hạnh, phường Phú Mỹ, Thành phố Hồ Chí Minh.",
+        "Nơi tạm trú": "./.",
+        "Nơi ở hiện nay": "Tổ 13, khu phố Tân Hạnh, phường Phú Mỹ, Thành phố Hồ Chí Minh",
+        "Nơi làm việc": "./.",
+        "Điều tra viên": "Trần Đình Huân",
+        "Hành vi phạm tội": "Sử dụng trái phép chất ma túy"
+      }
+    },
+    {
+      "name": "Võ Phước Hòa",
+      "values": {
+        "Họ và tên": "Võ Phước Hòa",
+        "Họ và tên viết hoa": "VÕ PHƯỚC HÒA",
+        "Giới tính": "Nam",
+        "Tên gọi khác": "Không",
+        "Ngày sinh": "07/09/1998",
+        "Nơi sinh": "Thành phố Hồ Chí Minh",
+        "Quê quán": "tỉnh Đồng Tháp",
+        "Quốc tịch": "Việt Nam",
+        "Dân tộc": "Kinh",
+        "Tôn giáo": "Không",
+        "Số điện thoại": "0394838686",
+        "Nghề nghiệp": "Lao động tự do",
+        "CCCD": "077098000726",
+        "Ngày cấp CCCD": "28/06/2022",
+        "Nơi cấp CCCD": "Cục Cảnh sát QLHC về TTXH",
+        "Trình độ": "12/12",
+        "Nơi thường trú": "khu phố Vạn Hạnh, phường Phú Mỹ, Thành phố Hồ Chí Minh",
+        "Nơi tạm trú": "./.",
+        "Nơi ở hiện nay": "168, đường Hoàng Diệu, khu phố Phước Hưng, Phường Bà Rịa, Thành phố Hồ Chí Minh",
+        "Điều tra viên": "Trần Đình Huân"
+      }
+    },
+    {
+      "name": "Vương Công Hoàng",
+      "values": {
+        "Họ và tên": "Vương Công Hoàng",
+        "Họ và tên viết hoa": "VƯƠNG CÔNG HOÀNG",
+        "Giới tính": "Nam",
+        "Tên gọi khác": "Không",
+        "Ngày sinh": "19/11/2003",
+        "Nơi sinh": "Thành phố Hồ Chí Minh",
+        "Quê quán": "Thành phố Hà Nội",
+        "Quốc tịch": "Việt Nam",
+        "Dân tộc": "Kinh",
+        "Tôn giáo": "Phật giáo",
+        "Số điện thoại": "0987008303",
+        "Nghề nghiệp": "Nhân viên giao hàng",
+        "CCCD": "077203005086",
+        "Ngày cấp CCCD": "26/09/2024",
         "Nơi cấp CCCD": "Bộ Công An",
         "Trình độ": "12/12",
-        "Nghề nghiệp": "Công an",
-        "Nơi thường trú": "phường Đức Phổ, tỉnh Quảng Ngãi",
-        "Nơi ở hiện nay": "phường Đức Phổ, tỉnh Quảng Ngãi",
+        "Nơi thường trú": "Tổ 5, khu phố Phước Hưng, phường Phú Mỹ, Thành phố Hồ Chí Minh",
+        "Nơi ở hiện nay": "Tổ 5, khu phố Phước Hưng, phường Phú Mỹ, Thành phố Hồ Chí Minh",
+        "Điều tra viên": "Nguyễn Thúc Hưng"
+      }
+    },
+    {
+      "name": "Nguyễn Hữu Phúc",
+      "values": {
+        "Họ và tên": "Nguyễn Hữu Phúc",
+        "Họ và tên viết hoa": "NGUYỄN HỮU PHÚC",
+        "Giới tính": "Nam",
         "Tên gọi khác": "Không",
-        "Họ và tên": "Tô Nguyễn Tiến Đạt",
-        "Loại ma túy sử dụng": "ma túy đá (Methamphetamine) - MET",
-        "Cán bộ": "Nguyễn Trí Lương",
-        "CCCD": "051201012335",
-        "Cha": "Tô Văn Phát",
-        "Mẹ": "Nguyễn Thị Tuyết Hân",
-        "Số điện thoại": "0985071445"
+        "Ngày sinh": "24/01/1997",
+        "Nơi sinh": "Thành phố Hồ Chí Minh",
+        "Quốc tịch": "Việt Nam",
+        "Dân tộc": "Kinh",
+        "Tôn giáo": "Phật giáo",
+        "Nghề nghiệp": "Lao động tự do",
+        "CCCD": "077097000672",
+        "Ngày cấp CCCD": "29/05/2021",
+        "Nơi cấp CCCD": "Cục Cảnh sát QLHC về TTXH",
+        "Trình độ": "11/12",
+        "Nơi thường trú": "Tổ 15A, khu phố Ông Trịnh, phường Tân Phước, Thành phố Hồ Chí Minh",
+        "Nơi ở hiện nay": "Tổ 15A, khu phố Ông Trịnh, phường Tân Phước, Thành phố Hồ Chí Minh",
+        "Điều tra viên": "Nguyễn Thúc Hưng",
+        "Hành vi phạm tội": "Sử dụng trái phép chất ma túy"
+      }
+    },
+    {
+      "name": "Ngô Thiện Nhân",
+      "values": {
+        "Họ và tên": "Ngô Thiện Nhân",
+        "Họ và tên viết hoa": "NGÔ THIỆN NHÂN",
+        "Giới tính": "Nam",
+        "Ngày sinh": "02/03/2002",
+        "Nơi sinh": "Thành phố Hồ Chí Minh",
+        "Quốc tịch": "Việt Nam",
+        "Dân tộc": "Kinh",
+        "Tôn giáo": "Phật giáo",
+        "Số điện thoại": "0933138592",
+        "Nghề nghiệp": "Lao động tự do",
+        "CCCD": "079202022947",
+        "Ngày cấp CCCD": "18/08/2022",
+        "Nơi cấp CCCD": "Cục Cảnh sát QLHC về TTXH",
+        "Trình độ": "12/12",
+        "Nơi thường trú": "Tổ 1A, khu phố Phước Lộc, phường Tân Phước, TP. Hồ Chí Minh.",
+        "Nơi ở hiện nay": "Tổ 11, khu phố Tân Phú, phường Phú Mỹ, TP. Hồ Chí Minh",
+        "Điều tra viên": "Nguyễn Thúc Hưng"
+      }
+    },
+    {
+      "name": "Võ Thị Như Quỳnh",
+      "values": {
+        "Họ và tên": "Võ Thị Như Quỳnh",
+        "Họ và tên viết hoa": "VÕ THỊ NHƯ QUỲNH",
+        "Giới tính": "Nữ",
+        "Tên gọi khác": "Không",
+        "Ngày sinh": "26/02/2010",
+        "Nơi sinh": "thành phố Đồng Nai",
+        "Quốc tịch": "Việt Nam",
+        "Dân tộc": "Kinh",
+        "Tôn giáo": "Không",
+        "Số điện thoại": "0979547293 - 0964974193(mẹ)",
+        "Nghề nghiệp": "Không",
+        "CCCD": "075310018225",
+        "Ngày cấp CCCD": "01/10/2024",
+        "Trình độ": "9/12",
+        "Nơi thường trú": "Tổ 9, Ấp Phước Bình 5, xã Phước Thái, Thành phố Đồng Nai",
+        "Nơi tạm trú": "Tổ 11, Khu phố Vạn Hạnh, phường Phú Mỹ, Thành phố Hồ Chí Minh",
+        "Nơi ở hiện nay": "Tổ 11, Khu phố Vạn Hạnh, phường Phú Mỹ, Thành phố Hồ Chí Minh",
+        "Điều tra viên": "Nguyễn Thúc Hưng"
+      }
+    },
+    {
+      "name": "Lê Hoài Thương",
+      "values": {
+        "Họ và tên viết hoa": "LÊ HOÀI THƯƠNG",
+        "Họ và tên": "Lê Hoài Thương",
+        "Tên gọi khác": "Không",
+        "Giới tính": "Nam",
+        "Ngày sinh": "15/10/2004",
+        "Nơi sinh": "thành phố Cần Thơ",
+        "Quê quán": "Thành phố Cần Thơ",
+        "Quốc tịch": "Việt Nam",
+        "Dân tộc": "Kinh",
+        "Tôn giáo": "Không",
+        "Ngày cấp CCCD": "23/09/2022",
+        "Nơi cấp CCCD": "Cục Cảnh sát QLHC về TTXH",
+        "Nơi thường trú": "ấp 2, xã Vĩnh Thuận Đông, Thành phố Cần Thơ",
+        "Nơi tạm trú": "./.",
+        "Nơi ở hiện nay": "31 Phan Chu Trinh, phường Vũng Tàu, Thành phố Hồ Chí Minh",
+        "Nghề nghiệp": "Lao động tự do",
+        "Trình độ": "7/12",
+        "Cán bộ": "Tô Nguyễn Tiến Đạt",
+        "Số điện thoại": "0366568675",
+        "CCCD": "093204003833",
+        "Điều tra viên": "Nguyễn Thúc Hưng"
       }
     },
     {
       "name": "Lê Đắc Khanh",
       "values": {
-        "Họ và tên viết hoa": "LÊ ĐẮC KHANH",
         "Họ và tên": "Lê Đắc Khanh",
-        "Tên gọi khác": "Không",
+        "Họ và tên viết hoa": "LÊ ĐẮC KHANH",
         "Giới tính": "Nam",
+        "Tên gọi khác": "Không",
         "Ngày sinh": "29/03/1965",
         "Nơi sinh": "tỉnh Khánh Hòa",
         "Quê quán": "tỉnh Khánh Hòa",
         "Quốc tịch": "Việt Nam",
         "Dân tộc": "Kinh",
-        "Tôn giáo": "Công giáo",
+        "Tôn giáo": "Không",
+        "Nghề nghiệp": "Thông dịch viên tiếng Nhật",
+        "CCCD": "056065006948",
         "Ngày cấp CCCD": "10/02/2025",
         "Nơi cấp CCCD": "Bộ Công An",
+        "Trình độ": "12/12",
         "Nơi thường trú": "471/3 Nơ Trang Long, Khu Phố 32, Phường Bình Lợi Trung, Thành phố Hồ Chí Minh",
         "Nơi ở hiện nay": "Ký túc xá Công ty China Steel, Tổ 02, KP Phú Hà, Phường Phú Mỹ, Thành phố Hồ Chí Minh",
-        "Nghề nghiệp": "Thông dịch viên tiếng Nhật",
-        "Trình độ": "12/12",
         "Cán bộ": "Trần Tôn Thông",
-        "CCCD": "056065006948",
-        "Cha": "Lê Như Tú",
-        "Mẹ": "Hoàng Thị Kiều Tiên",
-        "Điều tra viên": "Nguyễn Thúc Hưng"
+        "Điều tra viên": "Trịnh Minh Cảnh"
       }
     }
   ],
   "history": {
     "Họ và tên viết hoa": [
-      "LÊ ĐẮC KHANH",
-      "TÔ NGUYỄN TIẾN ĐẠT",
-      "TO NGUYEN TIEN DAT"
+      "LÊ KHẮC ĐIỆP",
+      "LÊ HOÀI THƯƠNG"
+    ],
+    "Họ và tên": [
+      "Lê Khắc Điệp",
+      "Lê Hoài Thương"
+    ],
+    "Tên gọi khác": [
+      "Không"
     ],
     "Giới tính": [
       "Nam"
     ],
-    "Sinh ngày": [
-      "25/01/2001"
+    "Ngày sinh": [
+      "28/07/1997",
+      "15/10/2004"
     ],
     "Nơi sinh": [
-      "tỉnh Khánh Hòa",
-      "tỉnh Quảng Ngãi",
-      "Quảng Ngãi"
+      "tỉnh Gia Lai",
+      "thành phố Cần Thơ"
     ],
     "Quê quán": [
-      "tỉnh Khánh Hòa",
-      "tỉnh Quảng Ngãi",
-      "Đức phổ"
+      "tỉnh Gia Lai",
+      "Thành phố Cần Thơ"
     ],
     "Quốc tịch": [
-      "Việt Nam",
-      "VN"
+      "Việt Nam"
     ],
     "Dân tộc": [
       "Kinh"
     ],
     "Tôn giáo": [
-      "Công giáo",
+      "Phật giáo",
       "Không"
-    ],
-    "Số CCCD": [
-      "051201012335"
     ],
     "Ngày cấp CCCD": [
-      "10/02/2025",
-      "11/2/2026"
+      "28/06/2023",
+      "23/09/2022"
     ],
     "Nơi cấp CCCD": [
-      "Bộ Công An",
-      "11/2/2026"
-    ],
-    "Trình độ": [
-      "12/12",
-      "7/12"
-    ],
-    "Nghề nghiệp": [
-      "Thông dịch viên tiếng Nhật",
-      "Công an",
-      "công an"
+      "Cục Cảnh sát QLHC về TTXH"
     ],
     "Nơi thường trú": [
-      "471/3 Nơ Trang Long, Khu Phố 32, Phường Bình Lợi Trung, Thành phố Hồ Chí Minh",
-      "phường Đức Phổ, tỉnh Quảng Ngãi",
-      "đức phổ, Quảng Ngãi"
+      "Tổ dân phố Hoài Sơn Bắc, phường Hoài Nhơn Bắc, tỉnh Gia Lai",
+      "ấp 2, xã Vĩnh Thuận Đông, Thành phố Cần Thơ"
+    ],
+    "Nơi tạm trú": [
+      "./."
     ],
     "Nơi ở hiện nay": [
-      "Ký túc xá Công ty China Steel, Tổ 02, KP Phú Hà, Phường Phú Mỹ, Thành phố Hồ Chí Minh",
-      "phường Đức Phổ, tỉnh Quảng Ngãi",
-      "Đức Phổ, Quảng Ngãi"
+      "Khu phố Bến Đình, Phường Phú Mỹ, Thành phố Hồ Chí Minh",
+      "31 Phan Chu Trinh, phường Vũng Tàu, Thành phố Hồ Chí Minh"
     ],
-    "Tên gọi khác": [
-      "Không"
+    "Nghề nghiệp": [
+      "Bán vé số",
+      "Lao động tự do"
     ],
-    "Họ và tên": [
-      "Lê Đắc Khanh",
-      "Tô Nguyễn Tiến Đạt"
+    "Trình độ": [
+      "7/12"
     ],
     "Cán bộ": [
-      "Trần Tôn Thông",
-      "Nguyễn Trí Lương"
-    ],
-    "Ngày sinh": [
-      "29/03/1965",
-      "25/01/2001",
-      "25/1/2001"
-    ],
-    "CCCD": [
-      "056065006948",
-      "051201012335"
-    ],
-    "Cha": [
-      "Lê Như Tú",
-      "Tô Văn Phát"
-    ],
-    "Mẹ": [
-      "Hoàng Thị Kiều Tiên",
-      "Nguyễn Thị Tuyết Hân"
-    ],
-    "Loại ma túy sử dụng": [
-      "ma túy đá (Methamphetamine) - MET"
+      "Tô Nguyễn Tiến Đạt"
     ],
     "Số điện thoại": [
-      "0985071445"
+      "0366568675"
+    ],
+    "CCCD": [
+      "052097003813",
+      "093204003833"
     ],
     "Điều tra viên": [
       "Nguyễn Thúc Hưng"
     ]
   },
-  "ticked": [],
-  "out_dir": "C:/Users/Admin/Downloads"
+  "ticked": [
+    "1. Thủ tục ban đầu/1. 01. Biên bản tiếp nhận nguồn tin tội phạm.docx",
+    "1. Thủ tục ban đầu/1. 105 Phiếu xét nghiệm chất ma túy (+).docx",
+    "1. Thủ tục ban đầu/1. 105 Phiếu xét nghiệm chất ma túy (-).docx",
+    "1. Thủ tục ban đầu/2. 18. Quyết định TGHC người.docx",
+    "1. Thủ tục ban đầu/2.1. 19. QĐ gia hạn TGHC lần 1.docx",
+    "1. Thủ tục ban đầu/2.2. 19 QĐ gia hạn TGHC Lần 2.docx",
+    "1. Thủ tục ban đầu/2.3. MS 11 - Thông báo về việc tạm giữ người.docx",
+    "1. Thủ tục ban đầu/3. 209. Lý lịch cá nhân.docx",
+    "1. Thủ tục ban đầu/4. MS01. BB Vi phạm hành chính.docx"
+  ],
+  "out_dir": "C:/Users/Admin/Downloads",
+  "aliases": {
+    "sdt": "Số điện thoại",
+    "noi cap": "Nơi cấp CCCD",
+    "trinh do hoc van": "Trình độ",
+    "noi o hien tai": "Nơi ở hiện nay",
+    "qd ktbc": "Số KTBC"
+  },
+  "ignored_cols": [
+    "cap bac",
+    "dob",
+    "doid",
+    "dokx",
+    "dtv chu tri bat",
+    "dtv chu tri kx",
+    "lenh bat",
+    "lenh kx",
+    "mob",
+    "moid",
+    "mokx",
+    "ngay bat",
+    "ngay kx",
+    "ngay qd ktbc",
+    "noi kx",
+    "stt",
+    "vai tro",
+    "vu viec",
+    "yob",
+    "yoid",
+    "yokx"
+  ]
 }

@@ -1,15 +1,21 @@
 """Cột trái: danh sách hồ sơ đã lưu."""
+import os
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import ttk, messagebox, filedialog
 
+from src.services import import_service
+from src.ui.import_dialog import REMAP, ask_import
+from src.ui.mapping_dialog import ask_mapping
+from src.utils.file_utils import open_path
 from src.utils.text_utils import fold
 
 
 class RecordsPanel(ttk.LabelFrame):
     def __init__(self, master, app):
-        super().__init__(master, text="① Hồ sơ đã lưu", padding=6)
+        super().__init__(master, text="Hồ sơ đã lưu", style="Workspace.TLabelframe")
         self.app = app
         self.cur_idx = None   # chỉ số hồ sơ đang mở (None = hồ sơ mới)
+        self._saved_form = ("", {})
         self.view = []        # ánh xạ dòng listbox -> chỉ số hồ sơ
         self.search_var = tk.StringVar()
 
@@ -31,6 +37,10 @@ class RecordsPanel(ttk.LabelFrame):
             side="left", expand=True, fill="x", padx=(0, 2))
         ttk.Button(bf, text="Xóa", command=self.delete_record).pack(
             side="left", expand=True, fill="x", padx=(2, 0))
+        ttk.Button(self, text="📥 Nhập từ Excel/CSV…", command=self.import_records).pack(
+            fill="x", pady=(6, 0))
+        ttk.Button(self, text="📄 Tạo file Excel mẫu…", command=self.make_sample_file).pack(
+            fill="x", pady=(2, 0))
 
     @property
     def store(self):
@@ -40,11 +50,14 @@ class RecordsPanel(ttk.LabelFrame):
         q = fold(self.search_var.get().strip())
         self.lb.delete(0, "end")
         self.view = []
-        for i, r in enumerate(self.store.records):
-            if q and q not in fold(r.get("name", "")):
-                continue
-            self.lb.insert("end", r.get("name", ""))
-            self.view.append(i)
+        names = []
+        for index, record in enumerate(self.store.records):
+            name = record["name"]
+            if not q or q in fold(name):
+                self.view.append(index)
+                names.append(name)
+        if names:
+            self.lb.insert("end", *names)
         if self.cur_idx in self.view:
             self.lb.selection_set(self.view.index(self.cur_idx))
 
@@ -53,16 +66,42 @@ class RecordsPanel(ttk.LabelFrame):
         if not sel:
             return
         idx = self.view[sel[0]]
+        if idx == self.cur_idx:
+            return
+        if not self.can_leave():
+            self.refresh_list()
+            return
         rec = self.store.records[idx]
         self.cur_idx = idx
         self.app.form.record_name = rec.get("name", "")
         self.app.form.set_values(rec.get("values", {}))
+        self._saved_form = self._form_snapshot()
+        self.refresh_list()
         self.app.status(f"Đã mở hồ sơ “{rec.get('name', '')}”.")
 
+    def _form_snapshot(self):
+        form = self.app.form
+        return form.record_name.strip(), {f: v for f, v in form.collect_values().items() if v}
+
+    def can_leave(self):
+        if self._form_snapshot() == self._saved_form:
+            return True
+        decision = messagebox.askyesnocancel("Có thay đổi chưa lưu",
+                                              "Bạn có muốn lưu thông tin hồ sơ hiện tại?",
+                                              parent=self)
+        if decision is None:
+            return False
+        return self.save_record() if decision else True
+
     def new_record(self):
+        if self.can_leave():
+            self._clear_form()
+
+    def _clear_form(self):
         self.cur_idx = None
         self.app.form.record_name = ""
         self.app.form.clear_values()
+        self._saved_form = ("", {})
         self.lb.selection_clear(0, "end")
         self.app.status("Hồ sơ mới.")
 
@@ -73,10 +112,12 @@ class RecordsPanel(ttk.LabelFrame):
         name = self.store.records[self.cur_idx].get("name", "")
         if not messagebox.askyesno("Xóa hồ sơ", f"Xóa hồ sơ “{name}”?"):
             return
-        del self.store.records[self.cur_idx]
-        self.store.save()
-        self.cur_idx = None
-        self.new_record()
+        try:
+            self.store.delete_record(self.cur_idx)
+        except OSError as exc:
+            messagebox.showerror("Không xóa được hồ sơ", str(exc), parent=self)
+            return
+        self._clear_form()
         self.refresh_list()
 
     def save_record(self, silent=False):
@@ -91,27 +132,150 @@ class RecordsPanel(ttk.LabelFrame):
             if not silent:
                 messagebox.showwarning("Thiếu tên", "Hãy nhập tên hồ sơ (hoặc điền thông tin).")
             return False
-        form.record_name = name
         idx = self.cur_idx
-        if idx is None:
-            dup = next((i for i, r in enumerate(self.store.records)
-                        if r.get("name") == name), None)
-            if dup is not None:
-                if not silent and not messagebox.askyesno(
-                        "Trùng tên", f"Đã có hồ sơ “{name}”. Ghi đè?"):
-                    return False
-                idx = dup
-        rec = {"name": name, "values": {f: v for f, v in vals.items() if v}}
-        if idx is None:
-            self.store.records.append(rec)
-            idx = len(self.store.records) - 1
+        duplicate = next((i for i, record in enumerate(self.store.records)
+                          if i != idx and record["name"] == name), None)
+        original_name = self.store.records[idx]["name"] if idx is not None else None
+        if duplicate is not None and name != original_name:
+            if silent:
+                return False
+            if idx is not None:
+                messagebox.showwarning("Trùng tên", "Hãy chọn tên khác cho hồ sơ này.", parent=self)
+                return False
+            if not messagebox.askyesno("Trùng tên", f"Đã có hồ sơ “{name}”. Ghi đè?",
+                                       parent=self):
+                return False
+            idx = duplicate
+
+        values = dict(self.store.records[idx]["values"]) if idx is not None else {}
+        values.update(vals)
+        record = {"name": name, "values": {f: v for f, v in values.items() if v}}
+        try:
+            self.cur_idx = self.store.save_record(record, idx)
+        except OSError as exc:
+            if not silent:
+                messagebox.showerror("Không lưu được hồ sơ", str(exc), parent=self)
+            return False
+        form.record_name = name
+        self._saved_form = self._form_snapshot()
+        if self.search_var.get():
+            self.search_var.set("")
         else:
-            self.store.records[idx] = rec
-        for f, v in vals.items():
-            self.store.add_history(f, v)
-        self.store.save()
-        self.cur_idx = idx
-        self.search_var.set("")
-        self.refresh_list()
+            self.refresh_list()
         self.app.status(f"Đã lưu hồ sơ “{name}”.")
         return True
+
+    # ---- nhập hàng loạt từ Excel / CSV
+    def import_records(self):
+        known = list(self.app.form.vars)
+        if not known:
+            messagebox.showinfo(
+                "Chưa có biểu mẫu",
+                "Hãy thêm ít nhất một biểu mẫu (cột bên phải) trước,\n"
+                "để phần mềm biết các trường cần khớp với cột trong file.")
+            return
+        path = filedialog.askopenfilename(
+            title="Chọn file Excel / CSV chứa danh sách hồ sơ",
+            filetypes=[("Excel / CSV", "*.xlsx *.xlsm *.csv"), ("Tất cả", "*.*")])
+        if not path:
+            return
+        self.app.status("Đang đọc file…")
+        self.app.root.update_idletasks()
+        try:
+            table = self.app.run_task("Đang đọc bảng dữ liệu…", import_service.read_table, path)
+        except RuntimeError as e:
+            messagebox.showerror("Không nhập được", str(e))
+            self.app.status("Nhập hồ sơ: thất bại.")
+            return
+        mapping = import_service.auto_mapping(table, known, self.store.aliases)
+        need_map = bool(import_service.unmapped_columns(table, mapping, self.store.ignored_cols))
+        fname = os.path.basename(path)
+        top = self.winfo_toplevel()
+        while True:
+            if need_map:  # có cột chưa ghép được: cho người dùng ghép tay
+                mapping = ask_mapping(top, table, known, self.app.templates.needed_fields(), mapping, fname)
+                if mapping is None:
+                    self.app.status("Đã hủy nhập hồ sơ.")
+                    return
+            result = import_service.build_records(table, known, mapping=mapping)
+            if not result.records:
+                messagebox.showwarning("Không có hồ sơ để nhập", import_service.format_nothing(result))
+                if result.unmatched or not result.matched:
+                    need_map = True
+                    continue
+                self.app.status("Không có hồ sơ nào nhập được.")
+                return
+            picked = ask_import(top, result, self.store.names(), fname)
+            if picked == REMAP:
+                need_map = True
+                continue
+            if picked is None:
+                self.app.status("Đã hủy nhập hồ sơ.")
+                return
+            break
+        chosen, mode = picked
+        plan = self.store.plan(chosen, mode)
+        open_name = self.store.records[self.cur_idx]["name"] if self.cur_idx is not None else None
+        if ("update", open_name) in plan and not self.can_leave():
+            self.app.status("Đã hủy nhập hồ sơ.")
+            return
+        plan = self.store.plan(chosen, mode)
+        if self.store.load_error:
+            messagebox.showerror("Không lưu được hồ sơ", self.store.load_error, parent=self)
+            return
+        if not self.store.backup() and not messagebox.askyesno(
+                "Không sao lưu được",
+                f"Không tạo được bản sao lưu {self.store.path.name}.bak.\nVẫn tiếp tục nhập?"):
+            return
+        try:
+            outcome = self.store.apply_import(chosen, plan)
+        except OSError as e:
+            messagebox.showerror("Lỗi lưu dữ liệu", f"Không lưu được: {e}\nChưa có hồ sơ nào được thay đổi.")
+            return
+        aliases, ignored = import_service.learn_columns(table, mapping)
+        if (aliases or ignored) and not self.store.remember_columns(aliases, ignored):
+            messagebox.showwarning("Chưa lưu cách ghép cột",
+                                   "Kết quả nhập đã xử lý. Cách ghép cột chưa được lưu.",
+                                   parent=self)
+        self.refresh_list()
+        self._reload_open_record(outcome["updated_names"])
+        messagebox.showinfo("Nhập xong", import_service.format_outcome(result, outcome))
+        done = outcome["added"] + outcome["renamed"]
+        self.app.status(f"Đã nhập: thêm {done}, cập nhật {outcome['updated']}, "
+                        f"bỏ qua {len(outcome['skipped'])} hồ sơ.")
+
+    def _reload_open_record(self, updated_names):
+        """Nếu hồ sơ đang mở vừa được cập nhật, nạp lại vào form (tránh lưu đè dữ liệu cũ)."""
+        if self.cur_idx is None or self.cur_idx >= len(self.store.records):
+            return
+        rec = self.store.records[self.cur_idx]
+        if rec.get("name") in updated_names:
+            self.app.form.record_name = rec["name"]
+            self.app.form.set_values(rec.get("values", {}))
+            self._saved_form = self._form_snapshot()
+
+    def make_sample_file(self):
+        ticked = self.app.templates.needed_fields()
+        fields = ticked or list(self.app.form.vars)
+        if not fields:
+            messagebox.showinfo("Chưa có biểu mẫu", "Hãy thêm biểu mẫu trước để tạo file mẫu.")
+            return
+        path = filedialog.asksaveasfilename(
+            title="Lưu file Excel mẫu", defaultextension=".xlsx",
+            filetypes=[("Excel (*.xlsx)", "*.xlsx")], initialfile="Mau_nhap_ho_so.xlsx",
+            initialdir=self.store.out_dir or os.path.expanduser("~"))
+        if not path:
+            return
+        try:
+            n = self.app.run_task("Đang tạo file Excel mẫu…", import_service.export_sample_xlsx,
+                                  path, fields)
+        except RuntimeError as e:
+            messagebox.showerror("Không tạo được file mẫu", str(e))
+            return
+        which = "theo các biểu mẫu đang tick" if ticked else "của tất cả biểu mẫu (chưa tick mẫu nào)"
+        if messagebox.askyesno(
+                "Đã tạo file mẫu",
+                f"Đã tạo file mẫu gồm {n} cột {which}.\n"
+                "Điền dữ liệu rồi bấm “Nhập từ Excel/CSV…”.\n\nMở file bây giờ?"):
+            open_path(path)
+        self.app.status("Đã tạo file Excel mẫu.")

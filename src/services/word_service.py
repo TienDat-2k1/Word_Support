@@ -1,10 +1,16 @@
 """Đọc thẻ {{...}} và điền dữ liệu vào file Word."""
 import re
+from bisect import bisect_right
 from datetime import date, datetime
 
 from docx import Document
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+from docx.blkcntnr import BlockItemContainer
+from docx.table import Table
 
 from src.config import TAG, AUTO_KEYS, DATE_KEYWORDS
+from src.utils.file_utils import validate_office_archive
 from src.utils.text_utils import fold
 
 
@@ -74,12 +80,16 @@ def date_part(value, part):
 # ------------------------------------------------------------ duyệt đoạn văn
 def _iter_paragraphs(container):
     """Duyệt mọi đoạn văn, kể cả trong bảng (lồng nhau)."""
-    for p in container.paragraphs:
-        yield p
-    for t in container.tables:
-        for row in t.rows:
+    for item in container.iter_inner_content():
+        if not isinstance(item, Table):
+            yield item
+            continue
+        seen = set()
+        for row in item.rows:
             for cell in row.cells:
-                yield from _iter_paragraphs(cell)
+                if cell._tc not in seen:
+                    seen.add(cell._tc)
+                    yield from _iter_paragraphs(cell)
 
 
 def iter_all_paragraphs(doc):
@@ -88,15 +98,15 @@ def iter_all_paragraphs(doc):
         for part in (s.header, s.footer, s.first_page_header, s.first_page_footer,
                      s.even_page_header, s.even_page_footer):
             if not part.is_linked_to_previous:
-                yield from _iter_paragraphs(part)
+                yield from _iter_paragraphs(BlockItemContainer(part._element, part))
 
 
 def template_fields(path):
     """Danh sách tên trường (theo thứ tự xuất hiện) trong 1 biểu mẫu."""
-    doc = Document(path)
+    doc = _open_document(path)
     seen, out = set(), []
     for p in iter_all_paragraphs(doc):
-        for m in TAG.finditer(p.text):
+        for m in (match for nodes in _text_groups(p) for match in TAG.finditer(_group_text(nodes))):
             name, _ = split_tag(m.group(1))
             if not name or name.lower() in AUTO_KEYS or name in seen:
                 continue
@@ -119,34 +129,104 @@ def _resolve(key, values, auto):
     return base
 
 
-def replace_in_paragraph(p, values, auto):
-    """Thay thẻ trong đoạn văn, giữ định dạng; xử lý cả thẻ bị Word tách thành nhiều run."""
-    runs = p.runs
-    if not runs:
-        return
-    texts = [r.text for r in runs]
-    full = "".join(texts)
-    if "{{" not in full:
-        return
-    matches = list(TAG.finditer(full))
-    if not matches:
-        return
-    chars = list(full)
-    for m in matches:
-        chars[m.start()] = _resolve(m.group(1), values, auto)
-        for k in range(m.start() + 1, m.end()):
-            chars[k] = ""
-    pos = 0
-    for run, old in zip(runs, texts):
-        new = "".join(chars[pos:pos + len(old)])
-        pos += len(old)
-        if new != old:
-            run.text = new
+def _open_document(path):
+    with open(path, "rb") as stream:
+        validate_office_archive(stream)
+        return Document(stream)
+
+
+_TEXT = qn("w:t")
+_RUN = qn("w:r")
+_INVISIBLE_MARKUP = {qn(f"w:{name}") for name in (
+    "pPr", "rPr", "proofErr", "bookmarkStart", "bookmarkEnd",
+    "commentRangeStart", "commentRangeEnd", "permStart", "permEnd",
+)}
+_HYPERLINK = qn("w:hyperlink")
+
+
+def _text_groups(paragraph):
+    yield from _groups_in(paragraph._p)
+
+
+def _groups_in(element):
+    nodes = []
+    for item in element:
+        if item.tag == _RUN:
+            for child in item:
+                if child.tag == _TEXT:
+                    if child.text:
+                        nodes.append(child)
+                elif child.tag not in _INVISIBLE_MARKUP and nodes:
+                    yield nodes
+                    nodes = []
+        elif item.tag not in _INVISIBLE_MARKUP:
+            if nodes:
+                yield nodes
+                nodes = []
+            if item.tag == _HYPERLINK:
+                yield from _groups_in(item)
+    if nodes:
+        yield nodes
+
+
+def _group_text(nodes):
+    return "".join(node.text for node in nodes)
+
+
+def _set_text(node, text):
+    parts = re.split(r"([\t\n])", text.replace("\r\n", "\n").replace("\r", "\n"))
+    node.text = parts[0]
+    if parts[0] != parts[0].strip():
+        node.set(qn("xml:space"), "preserve")
+    cursor = node
+    for part in parts[1:]:
+        if not part:
+            continue
+        child = OxmlElement({"\t": "w:tab", "\n": "w:br"}.get(part, "w:t"))
+        if child.tag == _TEXT:
+            child.text = part
+            if part != part.strip():
+                child.set(qn("xml:space"), "preserve")
+        cursor.addnext(child)
+        cursor = child
+
+
+def replace_in_paragraph(paragraph, values, auto):
+    """Điền thẻ qua nhiều run, chỉ sửa các nút chứa văn bản."""
+    for nodes in _text_groups(paragraph):
+        full = _group_text(nodes)
+        if "{{" not in full:
+            continue
+        matches = list(TAG.finditer(full))
+        if not matches:
+            continue
+        offsets = []
+        offset = 0
+        texts = [node.text for node in nodes]
+        for text in texts:
+            offsets.append(offset)
+            offset += len(text)
+        affected = set()
+        for match in reversed(matches):
+            start, end = match.span()
+            first = bisect_right(offsets, start) - 1
+            last = bisect_right(offsets, end - 1) - 1
+            replacement = _resolve(match.group(1), values, auto)
+            before = texts[first][:start - offsets[first]]
+            after = texts[last][end - offsets[last]:]
+            if first == last:
+                texts[first] = before + replacement + after
+            else:
+                texts[first], texts[last] = before + replacement, after
+                texts[first + 1:last] = [""] * (last - first - 1)
+            affected.update(range(first, last + 1))
+        for index in sorted(affected):
+            _set_text(nodes[index], texts[index])
 
 
 def fill_template(template_path, values, out_path):
-    doc = Document(template_path)
+    doc = _open_document(template_path)
     auto = auto_values()
     for p in iter_all_paragraphs(doc):
         replace_in_paragraph(p, values, auto)
-    doc.save(out_path)
+    doc.save(str(out_path))

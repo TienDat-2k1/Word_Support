@@ -8,7 +8,7 @@ from src.ui.widgets import ScrollFrame, AutoEntry
 
 class FormPanel(ttk.LabelFrame):
     def __init__(self, master, app):
-        super().__init__(master, text="② Nhập thông tin", padding=6)
+        super().__init__(master, text="Thông tin hồ sơ", style="Workspace.TLabelframe")
         self.app = app
         self.vars = {}      # trường -> StringVar
         self.widgets = {}   # trường -> (label, entry)
@@ -29,7 +29,7 @@ class FormPanel(ttk.LabelFrame):
         self.scroll.inner.columnconfigure(1, weight=1)
         self.hint = ttk.Label(
             self.scroll.inner,
-            text="← Hãy tick chọn biểu mẫu ở cột bên phải,\nphần mềm sẽ hiện đúng các ô cần nhập.",
+            text="Chọn biểu mẫu để hiện các trường cần nhập.",
             justify="left", foreground="#666")
 
     # ---- tên hồ sơ
@@ -43,27 +43,29 @@ class FormPanel(ttk.LabelFrame):
 
     # ---- tạo / hiện / ẩn ô nhập
     def ensure_fields(self, templates):
-        """templates: {tên mẫu: [trường]}. Tạo ô nhập cho mọi trường chưa có."""
+        """Đăng ký trường. Chỉ tạo widget khi người dùng cần nhập."""
         for fields in templates.values():
-            for f in fields:
-                if f not in self.vars:
-                    self.vars[f] = tk.StringVar()
-                if f not in self.widgets:
-                    lbl = ttk.Label(self.scroll.inner, text=f)
-                    ent = AutoEntry(
-                        self.scroll.inner, self.vars[f],
-                        lambda text, f=f: self.app.store.suggestions(f, text))
-                    if is_date_field(f):  # rời ô -> tự chuẩn hóa dd/mm/yyyy
-                        ent.bind(
-                            "<FocusOut>",
-                            lambda e, f=f: self.vars[f].set(normalize_date(self.vars[f].get())),
-                            add="+")
-                    self.widgets[f] = (lbl, ent)
+            for field in fields:
+                if field not in self.vars:
+                    self.vars[field] = tk.StringVar()
+
+    def _field_widgets(self, field):
+        if field not in self.widgets:
+            label = ttk.Label(self.scroll.inner, text=field, wraplength=190)
+            variable = self.vars[field]
+            entry = AutoEntry(self.scroll.inner, variable,
+                              lambda text: self.app.store.suggestions(field, text))
+            if is_date_field(field):
+                entry.bind("<FocusOut>", lambda event: variable.set(normalize_date(variable.get())),
+                           add="+")
+            self.widgets[field] = label, entry
+        return self.widgets[field]
 
     def apply_visibility(self, needed):
         """Chỉ hiện các trường trong danh sách `needed`, theo đúng thứ tự."""
+        visible = set(needed)
         for f, (lbl, ent) in self.widgets.items():
-            if f not in needed:
+            if f not in visible:
                 lbl.grid_remove()
                 ent.grid_remove()
         if needed:
@@ -71,7 +73,7 @@ class FormPanel(ttk.LabelFrame):
         else:
             self.hint.grid(row=0, column=0, columnspan=2, sticky="w", padx=6, pady=12)
         for r, f in enumerate(needed):
-            lbl, ent = self.widgets[f]
+            lbl, ent = self._field_widgets(f)
             lbl.grid(row=r, column=0, sticky="w", padx=(4, 8), pady=4)
             ent.grid(row=r, column=1, sticky="ew", padx=(0, 6), pady=4)
 

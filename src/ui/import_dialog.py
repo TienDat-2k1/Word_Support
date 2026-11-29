@@ -1,0 +1,151 @@
+"""Bảng xem trước khi nhập hồ sơ từ Excel/CSV: tick từng dòng, chọn cách xử lý trùng tên."""
+import tkinter as tk
+from tkinter import ttk
+
+from src.services.import_service import (
+    DUP_RENAME, DUP_SKIP, DUP_UPDATE, MODE_LABELS, ImportSelection, format_columns_info)
+
+TICK_ON, TICK_OFF = "☑", "☐"
+REMAP = "remap"   # giá trị trả về khi người dùng muốn quay lại bước ghép cột
+
+
+class ImportDialog:
+    def __init__(self, parent, result, existing_names, filename):
+        self.existing = list(existing_names)
+        self.sel = ImportSelection(result.records, self.existing)
+        self.value = None                      # (danh sách hồ sơ đã chọn, cách xử lý trùng) hoặc None
+        self._last = {}                        # iid -> (tick, action) đang hiển thị, để chỉ cập nhật dòng đổi
+
+        win = self.win = tk.Toplevel(parent)
+        win.title("Xem trước khi nhập hồ sơ")
+        win.geometry("980x620")
+        win.minsize(760, 460)
+        win.transient(parent)
+        win.columnconfigure(0, weight=1)
+        win.rowconfigure(2, weight=1)
+
+        info = f"File: {filename}  —  {len(result.records)} hồ sơ\n" + format_columns_info(result)
+        ttk.Label(win, text=info, justify="left", wraplength=940).grid(
+            row=0, column=0, sticky="ew", padx=10, pady=(10, 4))
+
+        bar = ttk.Frame(win)
+        bar.grid(row=1, column=0, sticky="ew", padx=10)
+        ttk.Button(bar, text="Chọn tất cả", command=lambda: self._set_all(True)).pack(side="left")
+        ttk.Button(bar, text="Bỏ chọn tất cả", command=lambda: self._set_all(False)).pack(
+            side="left", padx=4)
+        ttk.Button(bar, text="Chỉ chọn hồ sơ mới", command=self._new_only).pack(side="left")
+        ttk.Button(bar, text="↺ Ghép lại cột…", command=self._remap).pack(side="right")
+        ttk.Label(bar, text="Bấm vào ô ☑ để tick/bỏ tick · chọn nhiều dòng rồi nhấn Space để đổi hàng loạt",
+                  foreground="#666").pack(side="left", padx=12)
+
+        cols = ("tick", "stt", "name", "status", "data", "action")
+        box = ttk.Frame(win)
+        box.grid(row=2, column=0, sticky="nsew", padx=10, pady=6)
+        box.columnconfigure(0, weight=1)
+        box.rowconfigure(0, weight=1)
+        self.tree = ttk.Treeview(box, columns=cols, show="headings", selectmode="extended")
+        for c, text, w, anchor, stretch in (
+                ("tick", "✔", 40, "center", False), ("stt", "#", 50, "center", False),
+                ("name", "Tên hồ sơ", 200, "w", False), ("status", "Tình trạng", 100, "w", False),
+                ("data", "Dữ liệu (3 trường đầu)", 300, "w", True), ("action", "Sẽ làm", 230, "w", False)):
+            self.tree.heading(c, text=text)
+            self.tree.column(c, width=w, anchor=anchor, stretch=stretch)
+        ysb = ttk.Scrollbar(box, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=ysb.set)
+        self.tree.grid(row=0, column=0, sticky="nsew")
+        ysb.grid(row=0, column=1, sticky="ns")
+        self.tree.bind("<Button-1>", self._on_click)
+        self.tree.bind("<space>", self._on_space)
+
+        mode_box = ttk.LabelFrame(win, text="Khi tên hồ sơ đã tồn tại", padding=6)
+        mode_box.grid(row=3, column=0, sticky="ew", padx=10)
+        self.mode = tk.StringVar(value=DUP_SKIP)
+        for m in (DUP_SKIP, DUP_UPDATE, DUP_RENAME):
+            ttk.Radiobutton(mode_box, text=MODE_LABELS[m], value=m, variable=self.mode,
+                            command=self._refresh).pack(anchor="w")
+
+        self.summary_var = tk.StringVar()
+        ttk.Label(win, textvariable=self.summary_var, font=("", 10, "bold")).grid(
+            row=4, column=0, sticky="w", padx=10, pady=(8, 0))
+        btns = ttk.Frame(win)
+        btns.grid(row=5, column=0, sticky="e", padx=10, pady=10)
+        self.ok_btn = ttk.Button(btns, text="Nhập", command=self._ok)
+        self.ok_btn.pack(side="left", padx=4)
+        ttk.Button(btns, text="Hủy", command=self._cancel).pack(side="left")
+
+        for i, rec in enumerate(result.records):
+            data = " · ".join(list(rec["values"].values())[:3])
+            self.tree.insert("", "end", iid=str(i), values=(
+                TICK_ON, i + 1, rec["name"], "Trùng tên" if self.sel.dup[i] else "Mới", data, ""))
+        self._refresh()
+
+        win.protocol("WM_DELETE_WINDOW", self._cancel)
+        win.bind("<Escape>", lambda e: self._cancel())
+        try:
+            win.grab_set()
+            self.tree.focus_set()
+        except Exception:
+            pass
+
+    # ---- cập nhật hiển thị
+    def _refresh(self):
+        plan = self.sel.plan(self.mode.get(), self.existing)
+        for i, item in enumerate(plan):
+            iid = str(i)
+            now = (TICK_ON if self.sel.checked[i] else TICK_OFF, ImportSelection.action_text(item))
+            if self._last.get(iid) != now:       # chỉ đụng dòng thay đổi (bảng nhiều dòng vẫn mượt)
+                self.tree.set(iid, "tick", now[0])
+                self.tree.set(iid, "action", now[1])
+                self._last[iid] = now
+        self.summary_var.set(ImportSelection.summary(plan, len(self.sel)))
+        n = ImportSelection.effective(plan)
+        self.ok_btn.configure(text=f"Nhập {n} hồ sơ", state="normal" if n else "disabled")
+
+    def _set_all(self, flag):
+        self.sel.set_all(flag)
+        self._refresh()
+
+    def _new_only(self):
+        self.sel.select_new_only()
+        self._refresh()
+
+    def _toggle(self, i):
+        self.sel.toggle(i)
+        self._refresh()
+
+    # ---- sự kiện bảng
+    def _on_click(self, e):
+        if self.tree.identify_region(e.x, e.y) != "cell" or self.tree.identify_column(e.x) != "#1":
+            return
+        iid = self.tree.identify_row(e.y)
+        if iid:
+            self._toggle(int(iid))
+            return "break"
+
+    def _on_space(self, e):
+        rows = [int(x) for x in self.tree.selection()]
+        if rows:
+            self.sel.set_checked(rows, not self.sel.checked[rows[0]])
+            self._refresh()
+        return "break"
+
+    # ---- kết thúc
+    def _ok(self):
+        self.value = (self.sel.selected_records(), self.mode.get())
+        self.win.destroy()
+
+    def _remap(self):
+        self.value = REMAP
+        self.win.destroy()
+
+    def _cancel(self):
+        self.value = None
+        self.win.destroy()
+
+
+def ask_import(parent, result, existing_names, filename):
+    """Hiện bảng xem trước. Trả về (danh sách hồ sơ đã tick, cách xử lý trùng tên),
+    REMAP nếu muốn ghép lại cột, hoặc None nếu hủy."""
+    dlg = ImportDialog(parent, result, existing_names, filename)
+    parent.wait_window(dlg.win)
+    return dlg.value

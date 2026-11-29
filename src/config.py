@@ -9,8 +9,9 @@ else:
     # config.py nằm trong src/ -> đi lên 2 cấp để ra thư mục gốc dự án
     BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-TEMPLATE_DIR = os.path.join(BASE_DIR, "Templates")
-DATA_FILE = os.path.join(BASE_DIR, "data.json")
+WORK_DIR = os.path.abspath(os.environ.get("WORD_SUPPORT_HOME") or BASE_DIR)
+TEMPLATE_DIR = os.path.join(WORK_DIR, "Templates")
+DATA_FILE = os.path.join(WORK_DIR, "data.json")
 
 APP_TITLE = "Phần mềm điền biểu mẫu Word"
 

@@ -2,11 +2,58 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
+from contextlib import contextmanager
+from pathlib import Path
+from zipfile import ZipFile
+
+
+_WINDOWS_DEVICES = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"} | {
+    f"{prefix}{number}" for prefix in ("COM", "LPT") for number in "123456789¹²³"
+}
 
 
 def safe_filename(s):
-    s = re.sub(r'[\\/:*?"<>|\r\n\t]+', "_", s).strip(" .")
+    s = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "_", s).strip(" .")
+    if s.split(".")[0].rstrip().upper() in _WINDOWS_DEVICES:
+        s = "_" + s
     return s or "HoSo"
+
+
+@contextmanager
+def staged_file(path):
+    """Ghi ở cùng thư mục, chỉ thay file đích khi ghi xong."""
+    target = Path(path)
+    with tempfile.NamedTemporaryFile(dir=target.parent, prefix=".word-support-",
+                                     suffix=".tmp", delete=False) as temp:
+        staging = Path(temp.name)
+    try:
+        yield staging
+        os.replace(staging, target)
+    finally:
+        staging.unlink(missing_ok=True)
+
+
+@contextmanager
+def reserve_path(folder, filename):
+    """Dành tên xuất duy nhất kể cả khi có hai tiến trình xuất cùng lúc."""
+    base, ext = os.path.splitext(filename)
+    attempt = 1
+    while True:
+        name = filename if attempt == 1 else f"{base} ({attempt}){ext}"
+        path = Path(folder) / name
+        try:
+            with path.open("xb"):
+                pass
+        except (FileExistsError, IsADirectoryError):
+            attempt += 1
+            continue
+        break
+    try:
+        yield path
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
 
 
 def open_path(path):
@@ -21,11 +68,16 @@ def open_path(path):
         pass
 
 
-def unique_path(folder, filename):
-    base, ext = os.path.splitext(filename)
-    path = os.path.join(folder, filename)
-    n = 2
-    while os.path.exists(path):
-        path = os.path.join(folder, f"{base} ({n}){ext}")
-        n += 1
-    return path
+
+def validate_office_archive(stream):
+    """Chặn tài liệu Office nén vượt giới hạn trước khi phân tích XML."""
+    limit = 128 * 1024 * 1024
+    stream.seek(0, os.SEEK_END)
+    if stream.tell() > limit:
+        raise ValueError("Tệp Office vượt quá 128 MiB.")
+    stream.seek(0)
+    with ZipFile(stream) as archive:
+        entries = archive.infolist()
+        if len(entries) > 4096 or sum(entry.file_size for entry in entries) > limit:
+            raise ValueError("Nội dung giải nén của tệp Office vượt giới hạn.")
+    stream.seek(0)
