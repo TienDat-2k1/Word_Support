@@ -6,6 +6,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from src.services.word_service import open_document
+
 
 def _find_soffice():
     cands = [shutil.which("soffice"), shutil.which("libreoffice"),
@@ -15,47 +17,67 @@ def _find_soffice():
     return next((c for c in cands if c and os.path.exists(c)), None)
 
 
-def convert_doc_to_docx(src):
-    """Chuyển .doc -> .docx. Thử LibreOffice, rồi Microsoft Word (Windows).
-    Trả về đường dẫn file .docx tạm (người gọi tự xóa thư mục chứa nó)."""
-    tmp = tempfile.mkdtemp(prefix="bieumau_")
-    dst = os.path.join(tmp, os.path.splitext(os.path.basename(src))[0] + ".docx")
+_WORD_CONVERT = (
+    "$ErrorActionPreference='Stop';"
+    "$src=$env:DOC_SRC;$dst=$env:DOC_DST;$format=16;"
+    "$confirm=$false;$readOnly=$true;$discard=0;"
+    "$w=New-Object -ComObject Word.Application;"
+    "try{$w.Visible=$false;$w.DisplayAlerts=0;$w.AutomationSecurity=3;"
+    "$w.Options.UpdateLinksAtOpen=$false;"
+    "$d=$w.Documents.Open([ref]$src,[ref]$confirm,[ref]$readOnly);"
+    "try{$d.SaveAs2([ref]$dst,[ref]$format)}finally{$d.Close([ref]$discard)}}"
+    "finally{$w.Quit([ref]$discard)}"
+)
+
+
+def _command(engine, source, destination, soffice):
+    if engine == "libreoffice":
+        profile = (destination.parent / "profile").as_uri()
+        return ([soffice, f"-env:UserInstallation={profile}", "--headless",
+                 "--convert-to", "docx", "--outdir", str(destination.parent), str(source)], None)
+    env = dict(os.environ, DOC_SRC=str(source), DOC_DST=str(destination))
+    return (["powershell", "-NoProfile", "-Command", _WORD_CONVERT], env)
+
+
+def convert_doc_to_docx(src, *, engine=None):
+    """Chuyển .doc và kiểm tra kết quả. Bên gọi quản lý thư mục tạm khi thành công."""
+    if engine not in (None, "libreoffice", "word"):
+        raise ValueError("Bộ chuyển đổi phải là libreoffice hoặc word.")
+    source = Path(src).resolve()
+    if source.suffix.lower() != ".doc" or not source.is_file():
+        raise ValueError("Hãy chọn một tệp .doc có thể truy cập.")
+    soffice = _find_soffice() if engine in (None, "libreoffice") else None
+    engines = [name for name, available in (
+        ("libreoffice", soffice), ("word", sys.platform.startswith("win")),
+    ) if available and engine in (None, name)]
+    labels = {"libreoffice": "LibreOffice", "word": "Microsoft Word"}
     errors = []
-    so = _find_soffice()
-    if so:
-        try:
-            subprocess.run(
-                [so, f"-env:UserInstallation={(Path(tmp) / 'profile').as_uri()}",
-                 "--headless", "--convert-to", "docx", "--outdir", tmp, os.path.abspath(src)],
-                capture_output=True, timeout=180, check=True)
-            if os.path.exists(dst):
-                return dst
-            errors.append("LibreOffice không chuyển được file này.")
-        except Exception as e:
-            errors.append(f"LibreOffice: {e}")
-            Path(dst).unlink(missing_ok=True)
-    if sys.platform.startswith("win"):
-        ps = ("$ErrorActionPreference='Stop';"
-              "$src=$env:DOC_SRC;$dst=$env:DOC_DST;$format=16;"
-              "$confirm=$false;$readOnly=$true;$discard=0;"
-              "$w=New-Object -ComObject Word.Application;"
-              "try{$w.Visible=$false;$w.DisplayAlerts=0;$w.AutomationSecurity=3;"
-              "$w.Options.UpdateLinksAtOpen=$false;"
-              "$d=$w.Documents.Open([ref]$src,[ref]$confirm,[ref]$readOnly);"
-              "try{$d.SaveAs2([ref]$dst,[ref]$format)}finally{$d.Close([ref]$discard)}}"
-              "finally{$w.Quit([ref]$discard)}")
-        try:
-            env = dict(os.environ, DOC_SRC=os.path.abspath(src), DOC_DST=dst)
-            subprocess.run(["powershell", "-NoProfile", "-Command", ps],
-                           capture_output=True, timeout=180, env=env, check=True)
-            if os.path.exists(dst):
-                return dst
-            errors.append("Microsoft Word không chuyển được file này.")
-        except Exception as e:
-            errors.append(f"Word: {e}")
-    shutil.rmtree(tmp, ignore_errors=True)
-    raise RuntimeError(
-        "Không tự chuyển được file .doc sang .docx. "
-        + " ".join(errors)
-        + "\nCách làm tay: mở file bằng Word → File → Save As → chọn "
-          "“Word Document (*.docx)”, rồi thêm lại file .docx.")
+    temporary = Path(tempfile.mkdtemp(prefix="bieumau_"))
+    destination = temporary / (source.stem + ".docx")
+    keep = False
+    try:
+        for name in engines:
+            try:
+                command, env = _command(name, source, destination, soffice)
+                subprocess.run(command, capture_output=True, timeout=180, env=env, check=True)
+                open_document(destination)
+            except subprocess.CalledProcessError as exc:
+                detail = (exc.stderr or exc.stdout or b"").decode(errors="replace").strip()[:480]
+                errors.append(f"{labels[name]} thoát với mã {exc.returncode}. {detail}")
+            except subprocess.TimeoutExpired:
+                errors.append(f"{labels[name]} quá thời gian chuyển đổi.")
+            except Exception as exc:
+                errors.append(f"{labels[name]} không tạo được DOCX đọc được. {exc}")
+            else:
+                keep = True
+                return str(destination)
+            destination.unlink(missing_ok=True)
+        if not errors:
+            errors.append(f"Cần cài {labels[engine] if engine else 'LibreOffice hoặc Microsoft Word'}.")
+        raise RuntimeError(
+            " ".join(errors)
+            + "\nCó thể mở tệp .doc bằng Word hoặc LibreOffice, lưu dưới dạng DOCX rồi thêm lại."
+        )
+    finally:
+        if not keep:
+            shutil.rmtree(temporary, ignore_errors=True)

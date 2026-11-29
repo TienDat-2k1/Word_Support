@@ -717,10 +717,12 @@
   ],
   "history": {
     "Họ và tên viết hoa": [
+      "LÊ ĐẮC KHANH",
       "LÊ KHẮC ĐIỆP",
       "LÊ HOÀI THƯƠNG"
     ],
     "Họ và tên": [
+      "Lê Đắc Khanh",
       "Lê Khắc Điệp",
       "Lê Hoài Thương"
     ],
@@ -731,14 +733,17 @@
       "Nam"
     ],
     "Ngày sinh": [
+      "29/03/1965",
       "28/07/1997",
       "15/10/2004"
     ],
     "Nơi sinh": [
+      "tỉnh Khánh Hòa",
       "tỉnh Gia Lai",
       "thành phố Cần Thơ"
     ],
     "Quê quán": [
+      "tỉnh Khánh Hòa",
       "tỉnh Gia Lai",
       "Thành phố Cần Thơ"
     ],
@@ -749,17 +754,20 @@
       "Kinh"
     ],
     "Tôn giáo": [
-      "Phật giáo",
-      "Không"
+      "Không",
+      "Phật giáo"
     ],
     "Ngày cấp CCCD": [
+      "10/02/2025",
       "28/06/2023",
       "23/09/2022"
     ],
     "Nơi cấp CCCD": [
+      "Bộ Công An",
       "Cục Cảnh sát QLHC về TTXH"
     ],
     "Nơi thường trú": [
+      "471/3 Nơ Trang Long, Khu Phố 32, Phường Bình Lợi Trung, Thành phố Hồ Chí Minh",
       "Tổ dân phố Hoài Sơn Bắc, phường Hoài Nhơn Bắc, tỉnh Gia Lai",
       "ấp 2, xã Vĩnh Thuận Đông, Thành phố Cần Thơ"
     ],
@@ -767,40 +775,38 @@
       "./."
     ],
     "Nơi ở hiện nay": [
+      "Ký túc xá Công ty China Steel, Tổ 02, KP Phú Hà, Phường Phú Mỹ, Thành phố Hồ Chí Minh",
       "Khu phố Bến Đình, Phường Phú Mỹ, Thành phố Hồ Chí Minh",
       "31 Phan Chu Trinh, phường Vũng Tàu, Thành phố Hồ Chí Minh"
     ],
     "Nghề nghiệp": [
+      "Thông dịch viên tiếng Nhật",
       "Bán vé số",
       "Lao động tự do"
     ],
     "Trình độ": [
+      "12/12",
       "7/12"
     ],
     "Cán bộ": [
+      "Trần Tôn Thông",
       "Tô Nguyễn Tiến Đạt"
     ],
     "Số điện thoại": [
       "0366568675"
     ],
     "CCCD": [
+      "056065006948",
       "052097003813",
       "093204003833"
     ],
     "Điều tra viên": [
+      "Trịnh Minh Cảnh",
       "Nguyễn Thúc Hưng"
     ]
   },
   "ticked": [
-    "1. Thủ tục ban đầu/1. 01. Biên bản tiếp nhận nguồn tin tội phạm.docx",
-    "1. Thủ tục ban đầu/1. 105 Phiếu xét nghiệm chất ma túy (+).docx",
-    "1. Thủ tục ban đầu/1. 105 Phiếu xét nghiệm chất ma túy (-).docx",
-    "1. Thủ tục ban đầu/2. 18. Quyết định TGHC người.docx",
-    "1. Thủ tục ban đầu/2.1. 19. QĐ gia hạn TGHC lần 1.docx",
-    "1. Thủ tục ban đầu/2.2. 19 QĐ gia hạn TGHC Lần 2.docx",
-    "1. Thủ tục ban đầu/2.3. MS 11 - Thông báo về việc tạm giữ người.docx",
-    "1. Thủ tục ban đầu/3. 209. Lý lịch cá nhân.docx",
-    "1. Thủ tục ban đầu/4. MS01. BB Vi phạm hành chính.docx"
+    "3. Biên bản/2. 190. Biên bản mở niêm phong, giao nhận đối tượng giám định nam -.docx"
   ],
   "out_dir": "C:/Users/Admin/Downloads",
   "aliases": {

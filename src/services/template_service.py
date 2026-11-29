@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 
 from src.config import TEMPLATE_DIR
+from src.services.template_validation_service import inspect_template, unreadable_report
 
 
 def _files_in(folder, suffix):
@@ -70,3 +71,34 @@ def tpl_title(rel):
 
 def all_groups():
     return _group_dirs() if os.path.isdir(TEMPLATE_DIR) else []
+
+
+def inspect_named_template(name):
+    try:
+        return inspect_template(tpl_path(name))
+    except (OSError, ValueError) as exc:
+        return unreadable_report(exc)
+
+
+def scan_template_reports(previous, *, task=None):
+    names = list_templates()
+    legacy = legacy_docs()
+    reports, cache = {}, {}
+    for index, name in enumerate(names):
+        if task is not None:
+            task.checkpoint()
+            task.report(index, len(names), f"Đang đọc {name}")
+        try:
+            path = tpl_path(name)
+            stat = path.stat()
+            version = stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size
+            cached = previous.get(name)
+            report = cached[1] if cached and cached[0] == version else inspect_template(path)
+            if report.readable:
+                cache[name] = (version, report)
+        except (OSError, ValueError) as exc:
+            report = unreadable_report(exc)
+        reports[name] = report
+    if task is not None:
+        task.checkpoint()
+    return reports, cache, legacy

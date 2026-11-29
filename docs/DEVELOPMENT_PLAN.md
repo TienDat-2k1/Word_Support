@@ -1,0 +1,115 @@
+# Kế hoạch cải tiến Word Support
+
+Ưu tiên khôi phục khả năng đọc hồ sơ cũ, thiết lập quy trình sao lưu và xác minh gói phát hành. Sau khi ba bước này đạt, cải tiến các luồng nhập Excel/CSV, xuất Word và giao diện theo từng đợt nhỏ. Phạm vi mục tiêu là ứng dụng desktop chạy cục bộ trên Windows cho đến khi có yêu cầu khác về vận hành.
+
+## Hiện trạng phần mềm
+
+| Phạm vi | Kết quả rà soát |
+| --- | --- |
+| Ứng dụng | `main.py` khởi động Tkinter. Các panel hồ sơ, biểu mẫu và nhập liệu gọi trực tiếp lớp lưu trữ hoặc dịch vụ. `App.run_task` chạy một số thao tác xử lý tệp trong luồng nền. |
+| Hồ sơ | Bản cài mới lưu trong thư mục riêng theo tài khoản Windows. `WORD_SUPPORT_HOME` cho phép chọn thư mục và bản cài cũ giữ cách tìm dữ liệu cạnh ứng dụng. `Store` quản lý hồ sơ, lịch sử, ghép cột và lựa chọn biểu mẫu trong JSON. Menu **Dữ liệu** tạo bản sao có SHA-256 và khôi phục thông qua màn hình xem trước. |
+| Nhập và xuất | Có xem trước, ghép cột và lựa chọn xử lý trùng tên. Giới hạn mỗi lượt nhập là 5.000 dòng và 256 cột. Xuất DOCX giữ định dạng thẻ tách qua nhiều run và xử lý lỗi theo từng mẫu. Chuyển `.doc` qua Microsoft Word đã được kiểm chứng bằng dữ liệu giả trong đợt trước. Nhánh LibreOffice còn cần kiểm chứng. |
+| Kiểm thử | **49/49 bài đạt trên mã nguồn G5**. Gói Windows 1.0.0 của G2 có kết quả riêng gồm 24/24 bài sau khi giải nén và cài trong venv mới. |
+| Gói và kho mã nguồn | Gói Windows 1.0.0 có danh mục tệp được phép và SHA-256. Hồ sơ và mẫu được bàn giao riêng. Hiện Git vẫn theo dõi `data.json` và 18 tệp `.pyc`. Phương án xử lý kho được ghi trong README. |
+
+## Kiến trúc mục tiêu
+
+- **Giao diện Tkinter** quản lý hiển thị, sự kiện và trạng thái tác vụ. Luồng giao diện nhận kết quả xử lý và cập nhật widget. Tác vụ nền nhận yêu cầu độc lập với Tkinter.
+- **Dịch vụ nghiệp vụ** điều phối hồ sơ, bản xem trước và giao dịch nhập, kiểm tra mẫu và xuất Word. Dùng chung quy tắc kiểm tra dữ liệu giữa giao diện, tác vụ nền và bộ kiểm thử.
+- **Lưu trữ cục bộ** dùng JSON với phiên bản cấu trúc và đường nâng cấp có kiểm chứng. Tách truy cập tệp, sao lưu và phục hồi khỏi giao diện. Đánh giá SQLite sau khi đo được giới hạn của JSON hoặc xác nhận nhu cầu truy vấn và giao dịch cao hơn.
+- **Tích hợp tệp** giữ các thao tác CSV, Excel, DOCX và Word hoặc LibreOffice trong các mô-đun dịch vụ hiện có. Dữ liệu đi qua kiểm tra kích thước, định dạng và quyền truy cập trước khi ghi.
+- **Phát hành** quản lý mã nguồn, gói cài, dữ liệu người dùng và mẫu được duyệt ở các vị trí riêng. Nhật ký chẩn đoán chỉ lưu thông tin vận hành đã lọc, chẳng hạn loại tác vụ, số dòng, thời lượng và mã lỗi.
+
+## Giai đoạn và thứ tự ưu tiên
+
+**P0** chặn phát hành · **P1** cải tiến vận hành sau khi qua các cổng an toàn · **P2** mở rộng dựa trên số đo hoặc nhu cầu đã xác nhận.
+
+| Mã | Ưu tiên | Giai đoạn | Phụ thuộc triển khai | Kết quả bàn giao |
+| --- | --- | --- | --- | --- |
+| G0 | P0 | Khôi phục tương thích dữ liệu | — | Hoàn tất. Đọc được hồ sơ cũ và 12/12 bài kiểm thử đạt |
+| G1 | P0 | Cô lập dữ liệu và phục hồi | G0 | Hoàn tất diễn tập sao lưu, kiểm tra SHA-256 và mở lại dữ liệu phục hồi trong thư mục mới |
+| G2 | P0 | Chuẩn hóa phát hành Windows | G0, G1 | Gói 1.0.0 đạt nghiệm thu cục bộ sau giải nén. Lần chạy GitHub Actions từ xa còn cần xác nhận |
+| G3 | P1 | Nhập Excel/CSV có kiểm soát | G0, G1 | Hoàn tất trên mã nguồn. Xem trước khớp kết quả ghi, có báo cáo dòng/cột và sao lưu từng lô |
+| G4 | P1 | Kiểm tra mẫu và xuất Word | G0 | Hoàn tất trên mã nguồn. Có chẩn đoán, kết quả theo mẫu và thử lại từng mẫu lỗi |
+| G5 | P1 | Trải nghiệm và phản hồi giao diện | G3, G4 cho tích hợp tác vụ | Hoàn tất trên mã nguồn. Có phím tắt, tiến trình chung và dừng theo từng tệp |
+| G6 | P2 | Đo tải và quyết định lưu trữ | G1, G3, G5 | Số đo trên dữ liệu giả và quyết định giữ JSON hoặc thử SQLite |
+
+G2, G3 và G4 có thể triển khai song song khi đạt các phụ thuộc tương ứng. Các phần bố cục và điều hướng của G5 có thể phát triển song song với G3–G4 bằng kết quả tác vụ giả. Từng giai đoạn dùng dữ liệu thử riêng, có thể nghiệm thu mà không cần chạy các giai đoạn sau.
+
+### G0 · Khôi phục tương thích dữ liệu
+
+- **Công việc** — sửa thứ tự chọn nguồn khi mở hồ sơ. Đọc `data.json` nếu có, đọc `du_lieu.json` khi thiếu tệp chính. Khi lưu, ghi vào tệp chính qua cơ chế ghi hiện có. Bổ sung thông báo cho trường hợp tệp chính hỏng và ca kiểm thử theo `WORD_SUPPORT_HOME`.
+- **Chỉnh sửa** — `src/services/storage_service.py`, `tests/test_workflows.py` và hướng dẫn nâng cấp trong `README.md`.
+- **Nghiệm thu** — kiểm tra bốn trường hợp gồm thư mục trống, chỉ có tệp cũ, có cả hai tệp và tệp chính hỏng. Hồ sơ cũ, trường động và cấu hình ghép cột được giữ qua một vòng mở–lưu. Tệp nguồn cũ giữ nguyên và cả bộ hồi quy đạt.
+- **Khôi phục** — nếu phát hiện sai khác sau nâng cấp, dừng ghi, lưu riêng cả hai tệp và đối chiếu hồ sơ trước khi chọn bản khôi phục.
+
+### G1 · Cô lập dữ liệu và diễn tập khôi phục
+
+- **Công việc** — xác định danh mục dữ liệu cần bảo vệ, gồm hồ sơ, mẫu, bản sao lưu và tài liệu xuất. Chuẩn hóa thư mục dữ liệu riêng theo người dùng, giữ đường tương thích cho bản cài cũ. Tạo bản sao lưu có phiên bản và mã kiểm tra toàn vẹn, thêm bước xem trước kết quả trước khi khôi phục. Rà soát tệp đã theo dõi trong Git, lập phương án ngừng theo dõi dữ liệu và cache, đánh giá riêng phạm vi lịch sử và bản sao từ xa trước khi xử lý.
+- **Chỉnh sửa** — `src/config.py`, `src/services/storage_service.py`, `src/ui/app.py`, `.gitignore`, `README.md`.
+- **Phát triển mới** — `src/services/backup_service.py`, `src/ui/backup_dialog.py` và `tests/test_backup.py`.
+- **Nghiệm thu** — khôi phục được hồ sơ, lựa chọn và mẫu trên một thư mục trống. Bản sao hỏng hoặc sai mã kiểm tra bị từ chối trước khi chạm dữ liệu hiện hành. Mã kiểm tra trước và sau khôi phục khớp với danh mục. Bản sao lưu có vị trí lưu và quyền truy cập được xác định.
+- **Khôi phục** — chọn đích mới và kiểm tra trước khi trỏ `WORD_SUPPORT_HOME` sang dữ liệu phục hồi. Có thể quay về đường dẫn cũ nếu đối chiếu thất bại.
+- **Kết quả** — đã xác nhận kết quả trên dữ liệu giả bằng dịch vụ và qua menu Tkinter, gồm hủy sau xem trước, khôi phục và mở lại. [README](../README.md#dữ-liệu-được-git-theo-dõi) ghi phương án ngừng theo dõi và phạm vi lịch sử đã kiểm tra. Việc thay đổi chỉ mục hoặc lịch sử thuộc đợt xử lý kho riêng.
+
+### G2 · Chuẩn hóa phát hành Windows
+
+- **Công việc** — tự động hóa kiểm thử, kiểm tra phụ thuộc, dựng ZIP và kiểm tra danh mục gói. Thêm phiên bản phát hành, SHA-256, ghi chú nâng cấp và hướng dẫn quay lui. Xác nhận cài đặt bằng tài khoản thường trên Windows sạch.
+- **Chỉnh sửa** — `scripts/build_release.py`, `requirements.txt`, `README.md`.
+- **Phát triển mới** — `VERSION`, `CHANGELOG.md`, `.github/workflows/windows-release.yml`, `scripts/check_release.py`, `scripts/smoke_release.py` và `tests/test_release.py`.
+- **Nghiệm thu** — cài thành công từ gói mới trên môi trường sạch, mở ứng dụng rồi nhập và xuất thử bằng dữ liệu giả. Kiểm tra tự động xác nhận gói chỉ có tệp trong danh mục được phép. Gói chứa mã nguồn và hướng dẫn, dữ liệu thực được bàn giao qua kênh riêng theo quyền truy cập.
+- **Khôi phục** — giữ ZIP, mã kiểm tra và hướng dẫn của bản ổn định trước. Thử chạy lại bản cũ với bản chụp tương thích trước khi dùng cho dữ liệu thật.
+- **Kết quả** — chạy toàn bộ kiểm thử và luồng nhập Excel → lưu hồ sơ → xuất DOCX qua `main.py` từ gói đã giải nén, với venv riêng và tài khoản Windows không có quyền quản trị. Đã mở lại hồ sơ, ghép cột và mẫu sau phục hồi bằng ZIP trước. Gói bàn giao khớp byte với gói đã thử. GitHub Actions đã được cấu hình trong workspace và còn cần xác nhận trên runner từ xa.
+
+### G3 · Kiểm soát nhập Excel và CSV
+
+- **Công việc** — dùng chung kế hoạch nhập giữa xem trước và ghi. Hiện số dòng, cột và nguyên nhân lỗi có thể sửa. Báo rõ khi chạm giới hạn và cho người dùng xác nhận phạm vi nhập. Ghi hồ sơ và lựa chọn ghép cột theo một giao dịch hoặc báo riêng kết quả của từng phần.
+- **Chỉnh sửa** — `src/services/import_service.py`, `src/services/storage_service.py`, `src/ui/records_panel.py`, `src/ui/import_dialog.py`, `src/ui/mapping_dialog.py`.
+- **Phát triển mới** — bộ dữ liệu hồi quy nhập hàng loạt và kiểm thử giao dịch. Giữ quy tắc nhập trong dịch vụ hiện có.
+- **Nghiệm thu** — xem trước khớp với kết quả lưu theo từng chế độ trùng tên. Kiểm tra tiếng Việt, số 0 đầu, dòng trống, cột ghép trùng và tệp vượt giới hạn. Mô phỏng lỗi ghi và thay đổi đồng thời, xác nhận dữ liệu khôi phục được và người dùng nhận thông báo có thể xử lý.
+- **Khôi phục** — giữ bản sao trước từng đợt nhập. Nếu phát hiện dữ liệu sai sau khi đã có chỉnh sửa mới, đối chiếu các hồ sơ trong lô và các thay đổi mới trước khi khôi phục để tránh xóa nhầm.
+- **Kết quả** — đã kiểm chứng ba chế độ trùng tên, cảnh báo phạm vi đọc, lỗi ghi và xung đột giữa các phiên. Chạy thử giao diện xác nhận báo cáo dòng/cột, yêu cầu chấp nhận giới hạn và ghi đúng dòng đã chọn. Bộ kiểm thử được bổ sung vào danh mục gói và luồng kiểm tra khởi chạy.
+
+### G4 · Kiểm tra biểu mẫu và kiểm chứng xuất Word
+
+- **Công việc** — kiểm tra thẻ và biến thể định dạng trước khi xuất, hiển thị mẫu có lỗi, trường thiếu và phạm vi nội dung hỗ trợ. Giữ kết quả đã xuất thành công và cho phép thử lại các mẫu lỗi. Tạo ma trận kiểm thử `.doc` qua Word và LibreOffice với cùng bộ tệp tổng hợp.
+- **Chỉnh sửa** — `src/services/template_service.py`, `src/services/word_service.py`, `src/services/export_service.py`, `src/services/converter_service.py`, `src/ui/templates_panel.py`, `src/ui/app.py`.
+- **Phát triển mới** — `src/services/template_validation_service.py`, `src/ui/export_dialog.py` và các mẫu dựng tại chỗ trong `tests/test_word_export.py`.
+- **Nghiệm thu** — kiểm tra định dạng, đầu/chân trang, bảng gộp, liên kết và các trường ngày. Kết quả xuất theo lô báo đúng từng mẫu thành công hoặc lỗi, tệp đích có sẵn được giữ. Với từng bộ chuyển đổi, xác nhận tệp đầu ra mở được và giữ bố cục theo mẫu đối chiếu, hoặc ghi nhận rõ phạm vi hỗ trợ đã xác nhận.
+- **Khôi phục** — lưu mẫu đã duyệt theo phiên bản. Khi phát hiện bố cục sai, quay lại mẫu và bộ xử lý trước rồi tái xuất vào thư mục riêng để đối chiếu.
+- **Kết quả** — kiểm tra 38 mẫu DOCX hiện có cho thấy 4 mẫu có lỗi dấu thẻ. Kiểm thử Tkinter xác nhận sửa và xuất lại mẫu lỗi mà giữ nguyên tệp đã xuất. Microsoft Word đã được kiểm chứng trên tệp DOC tổng hợp. [Ma trận tương thích](../README.md#kiểm-chứng-chuyển-đổi-doc-sang-docx) ghi rõ phạm vi mô phỏng cho LibreOffice.
+
+### G5 · Giao diện và tiến trình thao tác
+
+- **Công việc** — thống nhất luồng chọn hồ sơ → nhập thông tin → chọn mẫu → xuất. Làm rõ hành động chính, lỗi cạnh trường và thứ tự focus. Bổ sung trạng thái tiến trình theo lô, phân biệt hủy trước lúc ghi với dừng sau từng tệp đã hoàn tất. Giữ xử lý nặng ở luồng nền.
+- **Chỉnh sửa** — `src/ui/app.py`, `src/ui/form_panel.py`, `src/ui/records_panel.py`, `src/ui/templates_panel.py`, `src/ui/widgets.py`. Đồng bộ với hai hộp thoại nhập.
+- **Phát triển mới** — `src/services/task_service.py`, `src/ui/task_dialog.py`, `tests/test_tasks.py` và `scripts/smoke_ui.py`.
+- **Nghiệm thu** — có thể mở, sửa, lưu và xuất hồ sơ bằng bàn phím. Giao diện đọc được tại mức hiển thị Windows 100%, 125% và 150%. Kiểm tra hủy trước lúc ghi và dừng sau một tệp, xác nhận trạng thái phản ánh đúng kết quả. Kiểm tra cảnh báo bản nháp khi chuyển hồ sơ và đóng cửa sổ.
+- **Khôi phục** — triển khai riêng từng luồng giao diện và giữ hợp đồng lưu trữ tương thích, để quay lại bản trước mà vẫn mở được dữ liệu cùng phiên bản.
+- **Kết quả** — kiểm thử bàn phím, trạng thái focus và hộp thoại tại mức thu phóng Tk mô phỏng 100%, 125% và 150% trên Windows. Đã xác minh giữ bản nháp khi hủy chuyển hoặc đóng, hủy đọc trước khi ghi, dừng sau tệp đang xuất và tiếp tục đúng phần còn lại. Bài kiểm tra Tkinter được đưa vào bước nghiệm thu gói sau giải nén.
+
+### G6 · Đo hiệu năng và quyết định lưu trữ
+
+- **Công việc** — đo thời gian mở ứng dụng, tìm hồ sơ, xem trước 5.000 dòng và xuất lô 38 mẫu giả trên máy đại diện. Ghi cấu hình máy, dữ liệu thử và thời gian trung vị cùng p95. Tối ưu điểm nghẽn đã đo, chẳng hạn lọc danh sách và tái sử dụng chỉ mục mẫu.
+- **Chỉnh sửa** — mô-đun xác định từ kết quả đo, trước hết xem `src/services/storage_service.py`, `src/services/import_service.py` và các panel danh sách.
+- **Phát triển mới** — script đo hiệu năng với dữ liệu giả. Nếu JSON không đạt ngưỡng đã thống nhất sau tối ưu, mới phát triển lớp truy cập SQLite và công cụ chuyển đổi hai chiều.
+- **Nghiệm thu** — có kết quả trước/sau trên cùng máy và dữ liệu thử. Đề xuất mục tiêu ban đầu là p95 tìm hồ sơ dưới 200 ms với 10.000 hồ sơ giả và giao diện tiếp tục nhận thao tác khi đọc lô 5.000 dòng. Các ngưỡng được xác nhận trên máy mục tiêu trước khi dùng làm cổng phát hành. Nếu thử SQLite, đối chiếu số hồ sơ, trường động, lựa chọn và ghép cột sau chuyển đổi và sau khi quay lui.
+- **Khôi phục** — giữ JSON làm bản chụp trước chuyển đổi. Nếu đã phát sinh dữ liệu mới trong SQLite, xuất và đối chiếu phần thay đổi trước khi quay lại JSON.
+
+## Rủi ro triển khai
+
+| Rủi ro | Kiểm soát và dấu hiệu cần dừng |
+| --- | --- |
+| Mất hồ sơ khi nâng cấp hoặc hai phiên cùng ghi | Kiểm tra thứ tự nguồn, xung đột ghi và so sánh dữ liệu trước/sau. Dừng phát hành nếu có hồ sơ sai khác ngoài kế hoạch. |
+| Dữ liệu cá nhân xuất hiện trong Git, bản sao lưu, nhật ký hoặc ZIP | Dùng dữ liệu giả khi kiểm thử, kiểm danh mục gói, phân quyền thư mục và lọc nhật ký. Dừng phân phối khi tìm thấy tệp hoặc giá trị ngoài phạm vi đã duyệt. |
+| Excel làm mất số 0 đầu, ghép cột sai hoặc bị cắt dữ liệu | Báo kiểu dữ liệu, hiển thị các dòng bị bỏ qua và kiểm tra bản xem trước so với kết quả ghi. |
+| Mẫu Word thay đổi bố cục hoặc bị khóa | Dùng mẫu đối chiếu đã duyệt và kiểm tra theo từng bộ chuyển đổi. Đánh dấu mẫu lỗi và giữ kết quả thành công theo lô. |
+| Quay lui làm mất dữ liệu phát sinh sau nâng cấp | Chụp dữ liệu trước khi quay lui, so sánh khả năng đọc của bản cũ và hợp nhất phần thay đổi khi cần. |
+| Đóng gói chạy được trên máy phát triển nhưng lỗi tại máy đích | Kiểm tra bản ZIP đã giải nén trên Windows sạch bằng tài khoản thường, với và không có Microsoft Word. |
+
+## Kiểm thử, khôi phục và cổng phát hành
+
+1. **Mỗi giai đoạn** — chạy bộ hồi quy chung và các ca được nêu trong tiêu chí giai đoạn. Dùng thư mục tạm và dữ liệu giả. Ghi kết quả đạt, lỗi còn mở và phạm vi đã xác minh.
+2. **Trước phát hành** — tất cả mục P0 đã đạt. Cài gói sạch, kiểm tra mở–lưu–mở lại hồ sơ, nhập Excel/CSV, xuất DOCX và diễn tập sao lưu–khôi phục. Chạy kiểm tra phụ thuộc và ghi rõ tình trạng xác minh Word hoặc LibreOffice theo môi trường triển khai.
+3. **Khi phát hành thử** — tạo bản sao kiểm tra toàn vẹn, thử với một nhóm người dùng nhỏ, lưu kết quả kiểm tra số lượng hồ sơ và mẫu. Mở rộng sau khi xử lý hết lỗi chặn phát hành.
+4. **Khi quay lui** — dừng ghi, giữ bản chụp từ phiên bản hiện tại, xác định dữ liệu phát sinh, kiểm tra và phục hồi lên thư mục riêng. Đối chiếu hồ sơ, lựa chọn, mẫu và một lượt xuất trước khi đưa bản khôi phục vào sử dụng.

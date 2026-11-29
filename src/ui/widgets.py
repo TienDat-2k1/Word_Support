@@ -3,6 +3,22 @@ import tkinter as tk
 from tkinter import ttk
 
 
+def fit_window(window, width, height, min_width=0, min_height=0):
+    width = min(width, max(1, window.winfo_screenwidth() - 40))
+    height = min(height, max(1, window.winfo_screenheight() - 80))
+    window.geometry(f"{width}x{height}")
+    if min_width or min_height:
+        window.minsize(min(min_width, width), min(min_height, height))
+
+
+def wrap_to_window(label, window, margin=40):
+    def adjust(event):
+        if event.widget == window:
+            label.configure(wraplength=max(120, event.width - margin))
+
+    window.bind("<Configure>", adjust, add="+")
+
+
 class ScrollFrame(ttk.Frame):
     """Khung cuộn dọc. Đặt widget con vào self.inner."""
 
@@ -21,6 +37,21 @@ class ScrollFrame(ttk.Frame):
         self.canvas.configure(yscrollcommand=sb.set)
         self.canvas.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
+
+    def reveal(self, widget):
+        if not widget.winfo_ismapped():
+            return
+        height = self.inner.winfo_height()
+        viewport = self.canvas.winfo_height()
+        if height <= viewport:
+            return
+        top = widget.winfo_rooty() - self.inner.winfo_rooty()
+        bottom = top + widget.winfo_height()
+        visible = self.canvas.canvasy(0)
+        if top < visible:
+            self.canvas.yview_moveto(max(0, top) / height)
+        elif bottom > visible + viewport:
+            self.canvas.yview_moveto((bottom - viewport) / height)
 
     def scroll(self, event):
         if self.inner.winfo_height() <= self.canvas.winfo_height():
@@ -41,19 +72,21 @@ class AutoEntry(ttk.Entry):
            "ISO_Left_Tab", "Shift_L", "Shift_R", "Control_L", "Control_R", "Alt_L",
            "Alt_R", "Caps_Lock", "Home", "End", "Prior", "Next", "Meta_L", "Meta_R"}
 
-    def __init__(self, master, var, provider, **kw):
+    def __init__(self, master, var, provider, advance=None, **kw):
         super().__init__(master, textvariable=var, **kw)
         self.var = var
+        self.advance = advance
         self.provider = provider  # provider(text) -> list[str]
         self.pop = None
         self.lb = None
+        self._hide_timer = None
         self.bind("<KeyRelease>", self._on_key)
         self.bind("<Down>", self._on_down)
         self.bind("<Up>", self._on_up)
         self.bind("<Return>", self._on_return)
         self.bind("<KP_Enter>", self._on_return)
         self.bind("<Escape>", lambda e: self.hide())
-        self.bind("<FocusOut>", lambda e: self.after(250, self._check_hide))
+        self.bind("<FocusOut>", self._schedule_hide)
 
     def _items(self):
         return self.provider(self.var.get())
@@ -81,10 +114,21 @@ class AutoEntry(ttk.Entry):
                           width=max(24, min(70, max(len(i) for i in items) + 2)))
         x = self.winfo_rootx()
         y = self.winfo_rooty() + self.winfo_height()
-        self.pop.wm_geometry(f"+{x}+{y}")
+        self.pop.wm_geometry(f"+{max(0, x)}+{max(0, y)}")
         self.pop.lift()
 
+    def _cancel_hide_timer(self):
+        if self._hide_timer is not None:
+            self.after_cancel(self._hide_timer)
+            self._hide_timer = None
+
+    def _schedule_hide(self, _event=None):
+        if self.pop is not None:
+            self._cancel_hide_timer()
+            self._hide_timer = self.after(250, self._check_hide)
+
     def hide(self):
+        self._cancel_hide_timer()
         if self.pop is not None:
             try:
                 self.pop.destroy()
@@ -93,7 +137,12 @@ class AutoEntry(ttk.Entry):
         self.pop = None
         self.lb = None
 
+    def destroy(self):
+        self.hide()
+        super().destroy()
+
     def _check_hide(self):
+        self._hide_timer = None
         try:
             fg = self.focus_get()
         except Exception:
@@ -144,7 +193,10 @@ class AutoEntry(ttk.Entry):
         else:
             self.hide()
             try:
-                self.tk_focusNext().focus_set()  # Enter = sang ô kế tiếp
+                if self.advance:
+                    self.advance(e)
+                else:
+                    self.tk_focusNext().focus_set()
             except Exception:
                 pass
         return "break"

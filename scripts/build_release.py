@@ -1,27 +1,181 @@
-"""Đóng gói mã nguồn phát hành, không kèm hồ sơ hoặc tài liệu người dùng."""
+"""Dựng và kiểm tra gói cài đặt từ mã nguồn cho Windows."""
+import argparse
+import hashlib
+import re
+import stat
+from contextlib import contextmanager
 from pathlib import Path
-from tempfile import NamedTemporaryFile
-from zipfile import ZIP_DEFLATED, ZipFile
+from tempfile import TemporaryDirectory
+from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile, ZipInfo
+
+ROOT = Path(__file__).resolve().parents[1]
+RELEASE_FILES = (
+    "CHANGELOG.md",
+    "README.md",
+    "VERSION",
+    "main.py",
+    "requirements.txt",
+    "scripts/build_release.py",
+    "scripts/check_release.py",
+    "scripts/smoke_release.py",
+    "scripts/smoke_ui.py",
+    "src/__init__.py",
+    "src/config.py",
+    "src/services/__init__.py",
+    "src/services/backup_service.py",
+    "src/services/converter_service.py",
+    "src/services/export_service.py",
+    "src/services/import_service.py",
+    "src/services/storage_service.py",
+    "src/services/task_service.py",
+    "src/services/template_service.py",
+    "src/services/template_validation_service.py",
+    "src/services/word_service.py",
+    "src/ui/__init__.py",
+    "src/ui/app.py",
+    "src/ui/backup_dialog.py",
+    "src/ui/dialogs.py",
+    "src/ui/export_dialog.py",
+    "src/ui/form_panel.py",
+    "src/ui/import_dialog.py",
+    "src/ui/mapping_dialog.py",
+    "src/ui/records_panel.py",
+    "src/ui/task_dialog.py",
+    "src/ui/templates_panel.py",
+    "src/ui/widgets.py",
+    "src/utils/__init__.py",
+    "src/utils/file_utils.py",
+    "src/utils/text_utils.py",
+    "tests/test_backup.py",
+    "tests/test_import.py",
+    "tests/test_release.py",
+    "tests/test_tasks.py",
+    "tests/test_word_export.py",
+    "tests/test_workflows.py",
+)
+MAX_PACKAGE_BYTES = 16 * 1024 * 1024
+
+
+def _version(contents):
+    value = contents.decode("ascii").strip()
+    if not re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", value):
+        raise ValueError("VERSION phải có dạng x.y.z.")
+    return value
+
+
+def _archive_name(version):
+    return f"word-support-{version}-windows.zip"
+
+
+def _checksum_path(path):
+    return path.with_suffix(path.suffix + ".sha256")
+
+
+def _checksum_line(stream, name):
+    if stream.seek(0, 2) > MAX_PACKAGE_BYTES:
+        raise ValueError("Gói vượt giới hạn kích thước.")
+    stream.seek(0)
+    digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    stream.seek(0)
+    return f"{digest}  {name}\n"
+
+
+@contextmanager
+def _checked_archive(path):
+    with path.open("rb") as stream, _checksum_path(path).open("r", encoding="ascii") as checksum:
+        if checksum.read(1024) != _checksum_line(stream, path.name):
+            raise ValueError("SHA-256 của gói không khớp.")
+        with ZipFile(stream) as archive:
+            members = archive.infolist()
+            if len(members) != len(RELEASE_FILES) or set(archive.namelist()) != set(RELEASE_FILES):
+                raise ValueError("Danh mục tệp trong ZIP không khớp với danh sách phát hành.")
+            if sum(info.file_size for info in members) > MAX_PACKAGE_BYTES:
+                raise ValueError("Nội dung giải nén vượt giới hạn kích thước.")
+            if any(info.is_dir() or info.filename != info.orig_filename or
+                   stat.S_IFMT(info.external_attr >> 16) not in (0, stat.S_IFREG) for info in members):
+                raise ValueError("ZIP chứa kiểu mục không được hỗ trợ.")
+            version = _version(archive.read("VERSION"))
+            if _archive_name(version) != path.name:
+                raise ValueError("Tên gói không khớp với VERSION.")
+            corrupt = archive.testzip()
+            if corrupt:
+                raise ValueError(f"CRC của tệp {corrupt} không hợp lệ.")
+            yield archive, version
+
+
+def verify_release(archive_path):
+    """Kiểm tra SHA-256, danh mục, phiên bản và CRC của gói phát hành."""
+    with _checked_archive(Path(archive_path)) as (_, version):
+        return version
+
+
+def extract_release(archive_path, destination):
+    """Giải nén gói đã kiểm tra vào một thư mục mới."""
+    with _checked_archive(Path(archive_path)) as (archive, version):
+        target = Path(destination)
+        target.mkdir()
+        archive.extractall(target)
+    return version
+
+
+def _write_zip(root, path):
+    size = 0
+    with ZipFile(path, "w") as archive:
+        for name in RELEASE_FILES:
+            file = root / name
+            if file.resolve() != file or not file.is_file():
+                raise ValueError(f"Cần tệp thông thường trong mã nguồn tại {name}.")
+            info = ZipInfo(name)
+            info.create_system = 3
+            info.external_attr = (stat.S_IFREG | 0o644) << 16
+            with file.open("rb") as stream:
+                contents = stream.read(MAX_PACKAGE_BYTES - size + 1)
+            size += len(contents)
+            if size > MAX_PACKAGE_BYTES:
+                raise ValueError("Nội dung phát hành vượt giới hạn kích thước.")
+            archive.writestr(info, contents, compress_type=ZIP_DEFLATED, compresslevel=9)
+
+
+def build_release(root, output_dir):
+    root = Path(root).resolve()
+    version = _version((root / "VERSION").read_bytes())
+    output = Path(output_dir).resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    destination = output / version
+    existing = destination / _archive_name(version)
+
+    with TemporaryDirectory(prefix=".word-support-build-", dir=output) as temporary:
+        staging = Path(temporary) / version
+        staging.mkdir()
+        path = staging / existing.name
+        _write_zip(root, path)
+        with path.open("rb") as stream:
+            checksum = _checksum_line(stream, path.name)
+        _checksum_path(path).write_text(checksum, encoding="ascii", newline="\n")
+        verify_release(path)
+
+        if destination.exists():
+            verify_release(existing)
+            if _checksum_path(existing).read_text(encoding="ascii") != checksum:
+                raise ValueError(f"Phiên bản {version} đã có nội dung khác. Hãy tăng VERSION.")
+        else:
+            staging.rename(destination)
+    return existing
 
 
 def main():
-    root = Path(__file__).resolve().parents[1]
-    files = [root / name for name in ("main.py", "requirements.txt", "README.md")]
-    for directory in ("src", "tests"):
-        files.extend(sorted((root / directory).rglob("*.py")))
-
-    target = root / "dist" / "word-support.zip"
-    target.parent.mkdir(exist_ok=True)
-    with NamedTemporaryFile(dir=target.parent, suffix=".tmp", delete=False) as temp:
-        staging = Path(temp.name)
+    parser = argparse.ArgumentParser(description=__doc__)
+    option = parser.add_mutually_exclusive_group()
+    option.add_argument("--output-dir", type=Path, default=ROOT / "dist")
+    option.add_argument("--verify", type=Path, metavar="ZIP")
+    args = parser.parse_args()
     try:
-        with ZipFile(staging, "w", compression=ZIP_DEFLATED) as archive:
-            for file in files:
-                archive.write(file, file.relative_to(root).as_posix())
-        staging.replace(target)
-    finally:
-        staging.unlink(missing_ok=True)
-    print(target)
+        if args.verify:
+            print(f"OK {verify_release(args.verify)}")
+        else:
+            print(build_release(ROOT, args.output_dir))
+    except (OSError, ValueError, BadZipFile, RuntimeError) as exc:
+        parser.exit(1, f"Lỗi phát hành: {exc}\n")
 
 
 if __name__ == "__main__":

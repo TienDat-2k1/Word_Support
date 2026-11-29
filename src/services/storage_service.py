@@ -4,11 +4,12 @@ import json
 import os
 import tempfile
 from contextlib import contextmanager
+from dataclasses import dataclass
 from itertools import chain
 from pathlib import Path
 
-from src.config import DATA_FILE
-from src.utils.file_utils import staged_file
+from src.config import DATA_FILE, LEGACY_DATA_FILENAME
+from src.utils.file_utils import reserve_path, staged_file
 from src.utils.text_utils import fold
 
 
@@ -16,6 +17,28 @@ from src.utils.text_utils import fold
 DUP_SKIP = "skip"        # bỏ qua
 DUP_UPDATE = "update"    # cập nhật hồ sơ cũ (ghi đè các trường có trong file, giữ nguyên trường khác)
 DUP_RENAME = "rename"    # giữ cả hai: hồ sơ mới đổi tên thành "Tên (2)", "Tên (3)"...
+
+
+class ImportConflict(OSError):
+    """Dữ liệu đã thay đổi sau khi lập kế hoạch nhập."""
+
+
+@dataclass(frozen=True)
+class ImportRow:
+    source_name: str
+    values: tuple[tuple[str, str], ...]
+    action: str
+    target_name: str
+
+
+@dataclass(frozen=True)
+class ImportBatch:
+    revision: tuple[bytes | None, bytes | None]
+    rows: tuple[ImportRow, ...]
+
+    @property
+    def updated_names(self):
+        return {row.target_name for row in self.rows if row.action == "update"}
 
 
 def plan_import(existing_names, records, mode):
@@ -94,11 +117,22 @@ def _valid_data(data):
     )
 
 
+def decode_data(raw):
+    """Đọc và kiểm tra JSON hồ sơ trước khi dùng hoặc khôi phục."""
+    data = json.loads(raw.decode("utf-8-sig"))
+    if not _valid_data(data):
+        raise ValueError("Cấu trúc dữ liệu hồ sơ không hợp lệ.")
+    return data
+
+
 class Store:
-    def __init__(self, path=DATA_FILE):
-        self.path = Path(path)
+    def __init__(self, path=None):
+        self.path = Path(DATA_FILE if path is None else path)
         self.load_error = None
         self._revision = None
+        self._legacy_revision = None
+        self._legacy_path = (self.path.with_name(LEGACY_DATA_FILENAME)
+                             if self.path == Path(DATA_FILE) else None)
         self._original = {}
         self.records = []   # [{"name": str, "values": {trường: giá trị}}]
         self.history = {}   # {trường: [giá trị mới nhất ở đầu]}
@@ -113,14 +147,16 @@ class Store:
             source = self.path
             raw = _read_bytes(source)
             self._revision = _fingerprint(raw)
-            if raw is None and self.path == Path(DATA_FILE):
-                source = self.path.with_name("data.json")
+            if raw is None and self._legacy_path is not None:
+                source = self._legacy_path
                 raw = _read_bytes(source)
-            data = json.loads(raw.decode("utf-8-sig")) if raw is not None else {}
-            if not _valid_data(data):
-                raise ValueError("Cấu trúc dữ liệu hồ sơ không hợp lệ.")
+                self._legacy_revision = _fingerprint(raw)
+            data = decode_data(raw) if raw is not None else {}
         except (OSError, ValueError, RecursionError) as exc:
-            self.load_error = f"Không đọc được dữ liệu từ {source.name}. {exc}"
+            self.load_error = (
+                f"Không đọc được dữ liệu từ {source.name}. {exc}\n"
+                "Hãy giữ lại tệp này, kiểm tra bản sao lưu và mở lại ứng dụng sau khi khôi phục."
+            )
             return
 
         self._original = data
@@ -131,7 +167,21 @@ class Store:
         self.aliases = data.get("aliases", {})
         self.ignored_cols = data.get("ignored_cols", [])
 
-    def save(self):
+    @property
+    def revision(self):
+        return self._revision, self._legacy_revision
+
+    def _read_current(self):
+        raw = _read_bytes(self.path)
+        if _fingerprint(raw) != self._revision:
+            raise ImportConflict("Dữ liệu đã thay đổi trên đĩa. Hãy mở lại ứng dụng trước khi lưu.")
+        if raw is None and self._legacy_path is not None:
+            raw = _read_bytes(self._legacy_path)
+            if _fingerprint(raw) != self._legacy_revision:
+                raise ImportConflict("Tệp hồ sơ cũ đã thay đổi. Hãy mở lại ứng dụng trước khi lưu.")
+        return raw
+
+    def save(self, *, before_import=False):
         if self.load_error:
             raise OSError(self.load_error)
         data = {**self._original, "records": self.records, "history": self.history,
@@ -139,24 +189,38 @@ class Store:
                 "aliases": self.aliases, "ignored_cols": self.ignored_cols}
         raw = json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8")
         revision = _fingerprint(raw)
-        if revision == self._revision:
+        if not before_import and revision == self._revision:
             return
+        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        backup_path = None
         with _write_lock(self.path):
-            if _fingerprint(_read_bytes(self.path)) != self._revision:
-                raise OSError("Dữ liệu đã thay đổi trên đĩa. Hãy mở lại ứng dụng trước khi lưu.")
-            temp_path = None
-            try:
-                with tempfile.NamedTemporaryFile(dir=self.path.parent, prefix=".word-support-",
-                                                 suffix=".tmp", delete=False) as temp:
-                    temp_path = Path(temp.name)
-                    temp.write(raw)
-                    temp.flush()
-                    os.fsync(temp.fileno())
-                os.replace(temp_path, self.path)
-            finally:
-                if temp_path is not None:
-                    temp_path.unlink(missing_ok=True)
-            self._revision = revision
+            previous = self._read_current()
+            if before_import:
+                filename = self.path.name + ".before-import.bak"
+                with reserve_path(self.path.parent, filename) as reserved:
+                    with staged_file(reserved) as staging, staging.open("wb") as backup:
+                        backup.write(previous if previous is not None else b"{}")
+                        backup.flush()
+                        os.fsync(backup.fileno())
+                backup_path = reserved
+            if revision != self._revision:
+                self._replace_file(raw)
+                self._revision, self._legacy_revision = revision, None
+        return backup_path
+
+    def _replace_file(self, raw):
+        temp_path = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=self.path.parent, prefix=".word-support-",
+                                             suffix=".tmp", delete=False) as temp:
+                temp_path = Path(temp.name)
+                temp.write(raw)
+                temp.flush()
+                os.fsync(temp.fileno())
+            os.replace(temp_path, self.path)
+        finally:
+            if temp_path is not None:
+                temp_path.unlink(missing_ok=True)
 
     def save_record(self, record, index=None):
         records, history = self.records, self.history
@@ -223,9 +287,7 @@ class Store:
             return False
         try:
             with _write_lock(self.path):
-                raw = _read_bytes(self.path)
-                if _fingerprint(raw) != self._revision:
-                    return False
+                raw = self._read_current()
                 if raw is not None:
                     with staged_file(str(self.path) + ".bak") as staging:
                         staging.write_bytes(raw)
@@ -239,33 +301,56 @@ class Store:
     def plan(self, records, mode):
         return plan_import(self.names(), records, mode)
 
+    def commit_import(self, batch, aliases, ignored):
+        """Ghi đúng kế hoạch đã xác nhận và cách ghép cột trong cùng lần lưu."""
+        if batch.revision != self.revision:
+            raise ImportConflict("Dữ liệu đã thay đổi sau khi xem trước. Hãy xem lại kế hoạch nhập.")
+        records = [{"name": row.source_name, "values": dict(row.values)} for row in batch.rows]
+        plan = [(row.action, row.target_name) for row in batch.rows]
+        return self._apply_import(records, plan, aliases, ignored, before_import=True)
+
     def apply_import(self, records, plan):
-        """Thực hiện kế hoạch nhập, ghi file MỘT lần. Lưu lỗi thì khôi phục danh sách cũ.
-        Trả về dict: added, updated, renamed, skipped (tên), updated_names."""
-        old = self.records
-        work = [{"name": r.get("name", ""), "values": dict(r.get("values", {}))} for r in old]
-        pos = {}
-        for i, r in enumerate(work):
-            pos.setdefault(r["name"], i)
+        return self._apply_import(records, plan, {}, (), before_import=False)
+
+    def _apply_import(self, records, plan, aliases, ignored, *, before_import):
+        """Chuẩn bị thay đổi trong bộ nhớ, chỉ giữ lại khi ghi thành công."""
+        if self.load_error:
+            raise OSError(self.load_error)
+        old_records, old_aliases, old_ignored = self.records, self.aliases, self.ignored_cols
+        work = [{**record, "values": dict(record["values"])} for record in old_records]
+        positions = {}
+        for i, record in enumerate(work):
+            positions.setdefault(record["name"], i)
         out = {"added": 0, "updated": 0, "renamed": 0, "skipped": [], "updated_names": []}
-        for rec, (action, name) in zip(records, plan):
+        for rec, (action, name) in zip(records, plan, strict=True):
             if action == "skip":
                 out["skipped"].append(rec["name"])
             elif action == "update":
-                work[pos[name]]["values"].update(rec["values"])
+                if name not in positions:
+                    raise ImportConflict("Hồ sơ cần cập nhật đã thay đổi. Hãy xem lại kế hoạch nhập.")
+                work[positions[name]]["values"].update(rec["values"])
                 out["updated"] += 1
                 out["updated_names"].append(name)
-            else:  # add | rename
+            elif action in ("add", "rename"):
+                if name in positions:
+                    raise ImportConflict("Tên đích đã tồn tại. Hãy xem lại kế hoạch nhập.")
+                positions[name] = len(work)
                 work.append({"name": name, "values": dict(rec["values"])})
-                pos[name] = len(work) - 1
                 out["renamed" if action == "rename" else "added"] += 1
+            else:
+                raise ValueError(f"Hành động nhập không hợp lệ: {action}")
         if not (out["added"] or out["updated"] or out["renamed"]):
             return out
+
         self.records = work
+        self.aliases, self.ignored_cols = self._merge_columns(aliases, ignored)
         try:
-            self.save()
-        except OSError:
-            self.records = old
+            if before_import:
+                out["backup_path"] = self.save(before_import=True)
+            else:
+                self.save()
+        except (OSError, ValueError):
+            self.records, self.aliases, self.ignored_cols = old_records, old_aliases, old_ignored
             raise
         return out
 
@@ -274,12 +359,16 @@ class Store:
         out = self.apply_import(records, self.plan(records, DUP_SKIP))
         return out["added"], out["skipped"]
 
+    def _merge_columns(self, aliases, ignored):
+        ignored = set(ignored)
+        learned = {key: value for key, value in self.aliases.items() if key not in ignored}
+        learned.update(aliases)
+        return learned, sorted((set(self.ignored_cols) | ignored) - set(aliases))
+
     def remember_columns(self, aliases, ignored):
         """Nhớ cách ghép cột để lần nhập sau không phải hỏi lại. Trả về False nếu không lưu được."""
         old_aliases, old_ignored = self.aliases, self.ignored_cols
-        self.aliases = {key: value for key, value in old_aliases.items() if key not in ignored}
-        self.aliases.update(aliases)
-        self.ignored_cols = sorted((set(old_ignored) | set(ignored)) - set(aliases))
+        self.aliases, self.ignored_cols = self._merge_columns(aliases, ignored)
         try:
             self.save()
             return True

@@ -6,10 +6,13 @@ from tkinter import ttk, messagebox, filedialog
 
 from src.config import TEMPLATE_DIR
 from src.services.converter_service import convert_doc_to_docx
+from src.services.export_service import check_export
+from src.services.task_service import TaskCancelled
 from src.services.template_service import (
-    list_templates, legacy_docs, tpl_folder, tpl_path, tpl_group, tpl_title)
-from src.services.word_service import template_fields
+    scan_template_reports, tpl_folder, tpl_path, tpl_group, tpl_title)
+from src.services.template_validation_service import inspect_template
 from src.ui.dialogs import ask_group
+from src.ui.export_dialog import show_template_checks
 from src.ui.widgets import ScrollFrame
 from src.utils.file_utils import open_path, staged_file
 from src.utils.text_utils import fold
@@ -21,22 +24,24 @@ class TemplatesPanel(ttk.LabelFrame):
         self.app = app
         self.tpl = {}           # đường dẫn mẫu -> [trường]
         self.tick = {}          # đường dẫn mẫu -> BooleanVar
-        self.gvars = {}         # nhóm -> BooleanVar (tick cả nhóm)
+        self.gvars = {}
+        self.group_buttons = {}
         self.collapsed = set()  # các nhóm đang thu gọn
         self._first_load = True
-        self._field_cache = {}
+        self._report_cache = {}
+        self.reports = {}
         self.search_var = tk.StringVar()
 
         self.rowconfigure(2, weight=1)
         srow = ttk.Frame(self)
         srow.grid(row=0, column=0, sticky="ew", pady=(0, 4))
         srow.columnconfigure(1, weight=1)
-        ttk.Label(srow, text="🔍 Tìm:").grid(row=0, column=0, padx=(0, 4))
-        sent = ttk.Entry(srow, textvariable=self.search_var)
-        sent.grid(row=0, column=1, sticky="ew")
+        ttk.Label(srow, text="Tìm mẫu").grid(row=0, column=0, padx=(0, 4))
+        self.search_entry = ttk.Entry(srow, textvariable=self.search_var, width=16)
+        self.search_entry.grid(row=0, column=1, sticky="ew")
         ttk.Button(srow, text="✕", width=3, command=self.clear_search).grid(
             row=0, column=2, padx=(4, 0))
-        sent.bind("<Escape>", lambda e: self.clear_search())
+        self.search_entry.bind("<Escape>", lambda event: self.clear_search())
         self.search_var.trace_add("write", lambda *_: self.render_list())
 
         sel = ttk.Frame(self)
@@ -51,7 +56,7 @@ class TemplatesPanel(ttk.LabelFrame):
 
         tb = ttk.Frame(self)
         tb.grid(row=3, column=0, sticky="ew", pady=(6, 0))
-        ttk.Button(tb, text="＋ Thêm biểu mẫu…", command=self.add_templates).pack(fill="x")
+        ttk.Button(tb, text="Thêm biểu mẫu…", command=self.add_templates).pack(fill="x")
         row2 = ttk.Frame(tb)
         row2.pack(fill="x", pady=2)
         ttk.Button(row2, text="Làm mới", command=self.refresh_templates).pack(
@@ -59,8 +64,10 @@ class TemplatesPanel(ttk.LabelFrame):
         ttk.Button(row2, text="Mở thư mục mẫu",
                    command=lambda: open_path(TEMPLATE_DIR)).pack(
             side="left", expand=True, fill="x", padx=(2, 0))
-        ttk.Button(tb, text="⬇  XUẤT FILE WORD", style="Export.TButton",
-                   command=lambda: self.app.export()).pack(fill="x", pady=(8, 0))
+        ttk.Button(tb, text="Kiểm tra biểu mẫu…", command=self.check_templates).pack(fill="x", pady=2)
+        self.export_button = ttk.Button(tb, text="Xuất Word", style="Export.TButton",
+                                        command=lambda: self.app.export())
+        self.export_button.pack(fill="x", pady=(8, 0))
         ttk.Label(self, text="✎ sửa mẫu trong Word   ✕ xóa mẫu\n"
                              "Trong file mẫu gõ {{Tên trường}} ở chỗ cần điền.",
                   foreground="#666", justify="left").grid(row=4, column=0, sticky="w",
@@ -86,26 +93,25 @@ class TemplatesPanel(ttk.LabelFrame):
     def needed_fields(self):
         return list(dict.fromkeys(field for name in self.ticked_names() for field in self.tpl[name]))
 
+    def _refresh_fields(self):
+        date_fields = {field for name in self.ticked_names() for field in self.reports[name].date_fields}
+        self.app.form.apply_visibility(self.needed_fields(), date_fields)
+
     # ---- nạp & vẽ danh sách
     def refresh_templates(self):
-        info, bad, cache = {}, [], {}
         try:
-            names, legacy = list_templates(), legacy_docs()
+            reports, cache, legacy = self.app.run_task("Đang nạp danh sách biểu mẫu…",
+                                                       scan_template_reports, self._report_cache,
+                                                       stop="cancel")
+        except TaskCancelled:
+            self.app.status("Đã hủy nạp danh sách biểu mẫu.")
+            return
         except (OSError, ValueError) as exc:
             self.app.status(f"Không đọc được thư mục biểu mẫu. {exc}")
             return
-        for n in names:
-            try:
-                path = tpl_path(n)
-                stat = os.stat(path)
-                version = (stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size)
-                cached = self._field_cache.get(n)
-                fields = cached[1] if cached and cached[0] == version else template_fields(path)
-                info[n] = fields
-                cache[n] = (version, fields)
-            except Exception:
-                bad.append(n)
-        self._field_cache = cache
+        self._report_cache = cache
+        self.reports = reports
+        info = {name: report.fields for name, report in reports.items()}
         self.tpl = info
         for n in info:
             if n not in self.tick:
@@ -121,13 +127,14 @@ class TemplatesPanel(ttk.LabelFrame):
             if len(groups) > 1 or groups - {""}:
                 self.collapsed = set(groups)
         self.render_list()
-        self.app.form.apply_visibility(self.needed_fields())
+        self._refresh_fields()
 
         messages = [f"Đã nạp {len(info)} biểu mẫu."]
         if legacy:
             messages.append(f"Có {len(legacy)} file .doc cần chuyển sang .docx.")
+        bad = sum(bool(report.errors) for report in reports.values())
         if bad:
-            messages.append(f"Không đọc được {len(bad)} mẫu: " + ", ".join(bad))
+            messages.append(f"{bad} mẫu có lỗi. Dùng “Kiểm tra biểu mẫu” để xem chi tiết.")
         self.app.status(" ".join(messages))
 
     def render_list(self):
@@ -136,6 +143,7 @@ class TemplatesPanel(ttk.LabelFrame):
         for child in inner.winfo_children():
             child.destroy()
         self.gvars = {}
+        self.group_buttons = {}
         if not self.tpl:
             ttk.Label(inner, text="Chưa có biểu mẫu.\nBấm “＋ Thêm biểu mẫu…”",
                       foreground="#666").pack(anchor="w", pady=8)
@@ -156,8 +164,10 @@ class TemplatesPanel(ttk.LabelFrame):
             if show_head:
                 head = ttk.Frame(inner)
                 head.pack(fill="x", pady=(8, 1))
-                ttk.Button(head, text="▸" if (g in self.collapsed and not searching) else "▾", width=2,
-                           command=lambda g=g: self.toggle_group(g)).pack(side="left")
+                button = ttk.Button(head, text="▸" if (g in self.collapsed and not searching) else "▾",
+                                    width=2, command=lambda g=g: self.toggle_group(g))
+                button.pack(side="left")
+                self.group_buttons[g] = button
                 gv = tk.BooleanVar(value=all(self.tick[n].get() for n in names))
                 self.gvars[g] = gv
                 tk.Checkbutton(
@@ -169,10 +179,12 @@ class TemplatesPanel(ttk.LabelFrame):
             for n in names:
                 row = ttk.Frame(inner)
                 row.pack(fill="x", pady=1, padx=(20 if show_head else 0, 0))
+                report = self.reports[n]
+                status = "có lỗi" if report.errors else f"{len(report.fields)} trường"
                 tk.Checkbutton(
-                    row, text=f"{tpl_title(n)}  ({len(self.tpl[n])} trường)",
+                    row, text=f"{tpl_title(n)}  ({status})",
                     variable=self.tick[n], command=self.on_tick, anchor="w",
-                    justify="left", wraplength=160).pack(side="left", fill="x", expand=True)
+                    takefocus=True, justify="left", wraplength=150).pack(side="left", fill="x", expand=True)
                 ttk.Button(row, text="✎", width=3,
                            command=lambda n=n: self.open_template(n)).pack(side="right")
                 ttk.Button(row, text="📁", width=3,
@@ -188,6 +200,8 @@ class TemplatesPanel(ttk.LabelFrame):
         else:
             self.collapsed.add(g)
         self.render_list()
+        if g in self.group_buttons:
+            self.group_buttons[g].focus_set()
 
     def tick_group(self, g):
         flag = self.gvars[g].get()
@@ -203,13 +217,26 @@ class TemplatesPanel(ttk.LabelFrame):
             groups.setdefault(tpl_group(name), []).append(name)
         for group, var in self.gvars.items():
             var.set(all(self.tick[name].get() for name in groups[group]))
-        self.app.form.apply_visibility(self.needed_fields())
+        self._refresh_fields()
         self.app.status(f"Đã chọn {len(self.store.ticked)} biểu mẫu.")
 
     def select_all(self, flag):
         for n in self.visible_names():  # đang tìm kiếm: chỉ chọn/bỏ chọn các mẫu đang hiện
             self.tick[n].set(flag)
         self.on_tick()
+
+    def check_templates(self):
+        names = self.ticked_names() or list(self.tpl)
+        if not names:
+            messagebox.showinfo("Chưa có biểu mẫu", "Hãy thêm một mẫu DOCX để kiểm tra.", parent=self)
+            return
+        try:
+            reports = self.app.run_task("Đang kiểm tra biểu mẫu…", check_export,
+                                        names, self.app.form.collect_values(), stop="cancel")
+        except TaskCancelled:
+            self.app.status("Đã hủy kiểm tra biểu mẫu.")
+            return
+        show_template_checks(self.winfo_toplevel(), reports)
 
     # ---- thêm / xóa / chuyển / sửa mẫu
     def add_templates(self):
@@ -238,7 +265,6 @@ class TemplatesPanel(ttk.LabelFrame):
                     messagebox.showerror("Không chuyển được .doc", str(e))
                     continue
                 tmp_dir = os.path.dirname(src)
-                converted.append(os.path.basename(src))
             fname = os.path.basename(src)
             name = f"{group}/{fname}" if group else fname
             try:
@@ -247,18 +273,17 @@ class TemplatesPanel(ttk.LabelFrame):
                 if dst.exists() and not same_file:
                     if not messagebox.askyesno("Trùng tên", f"Đã có biểu mẫu “{name}”. Ghi đè?"):
                         continue
-                try:
-                    fields = template_fields(src)
-                except Exception as e:
-                    messagebox.showerror(
-                        "Lỗi", f"Không đọc được “{name}”:\n{e}\n\n"
-                               "Có thể file đặt mật khẩu, bị hỏng, hoặc không phải file Word.")
+                report = inspect_template(src)
+                if not report.readable:
+                    messagebox.showerror("Không đọc được biểu mẫu", report.errors[0].message, parent=self)
                     continue
                 if not same_file:
                     with staged_file(dst) as staging:
                         shutil.copyfile(src, staging)
                 added.append(name)
-                if not fields:
+                if tmp_dir:
+                    converted.append(name)
+                if report.issues:
                     warn.append(name)
             except (OSError, ValueError) as exc:
                 messagebox.showerror("Không thêm được biểu mẫu", f"{name}\n{exc}", parent=self)
@@ -271,11 +296,10 @@ class TemplatesPanel(ttk.LabelFrame):
         self.refresh_templates()
         if warn:
             messagebox.showwarning(
-                "Chưa có thẻ",
-                "Các file sau không có thẻ {{...}} nào nên không có gì để điền:\n- "
-                + "\n- ".join(warn)
-                + "\n\nHãy mở file bằng Word, gõ ví dụ {{Họ và tên}} vào chỗ cần điền, "
-                  "rồi bấm “Làm mới”.")
+                "Có lưu ý về biểu mẫu",
+                f"{len(warn)} mẫu vừa thêm có vấn đề cần xem lại. Dùng “Kiểm tra biểu mẫu” để xem chi tiết.",
+                parent=self,
+            )
         if added:
             self.app.status(
                 f"Đã thêm {len(added)} biểu mẫu."
@@ -328,7 +352,10 @@ class TemplatesPanel(ttk.LabelFrame):
 
     def open_template(self, name):
         try:
-            open_path(tpl_path(name))
+            path = tpl_path(name)
+            if not path.is_file():
+                raise FileNotFoundError("Chưa tìm thấy mẫu. Đặt lại tệp ở vị trí ban đầu rồi thử lại.")
+            open_path(path)
         except (OSError, ValueError) as exc:
             messagebox.showerror("Không mở được biểu mẫu", str(exc), parent=self)
             return

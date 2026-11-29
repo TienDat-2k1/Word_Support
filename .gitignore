@@ -8,3 +8,4 @@ du_lieu.json
 du_lieu.json.*
 ~$*
 .word-support-*.tmp
+*.wsbackup

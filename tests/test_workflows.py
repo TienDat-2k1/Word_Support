@@ -1,3 +1,7 @@
+import json
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -28,15 +32,80 @@ class WorkflowTests(unittest.TestCase):
 
     def test_bad_json_and_bad_schema_are_preserved(self):
         path = self.root / "data.json"
+        legacy = self.root / "du_lieu.json"
+        legacy_contents = json.dumps({"records": [self.record("Legacy")]}).encode("utf-8")
+        legacy.write_bytes(legacy_contents)
         for content in (b"{", b"[]", b'{"records": [1]}'):
             with self.subTest(content=content):
                 path.write_bytes(content)
-                store = Store(path)
-                self.assertTrue(store.load_error)
+                with patch.object(storage_service, "DATA_FILE", path):
+                    store = Store()
+                self.assertIn("data.json", store.load_error)
                 with self.assertRaises(OSError):
                     store.save_record(self.record())
                 self.assertEqual(path.read_bytes(), content)
+                self.assertEqual(legacy.read_bytes(), legacy_contents)
                 self.assertEqual(store.records, [])
+
+    def test_empty_data_directory_can_save_first_record(self):
+        target = self.root / "data.json"
+        with patch.object(storage_service, "DATA_FILE", target):
+            store = Store()
+            self.assertIsNone(store.load_error)
+            self.assertEqual(store.records, [])
+            self.assertFalse(target.exists())
+            record = self.record(field="first")
+            store.save_record(record)
+            self.assertEqual(Store().records, [record])
+
+    def test_primary_file_takes_precedence_over_legacy(self):
+        target = self.root / "data.json"
+        legacy = self.root / "du_lieu.json"
+        legacy_contents = json.dumps({"records": [self.record("Legacy")]}).encode("utf-8")
+        legacy.write_bytes(legacy_contents)
+        for records in ([self.record("Current")], []):
+            with self.subTest(records=records):
+                target.write_text(json.dumps({"records": records}), encoding="utf-8")
+                with patch.object(storage_service, "DATA_FILE", target):
+                    store = Store()
+                self.assertIsNone(store.load_error)
+                self.assertEqual(store.records, records)
+                self.assertEqual(legacy.read_bytes(), legacy_contents)
+
+    def test_corrupt_legacy_prevents_saving_empty_primary(self):
+        target = self.root / "data.json"
+        legacy = self.root / "du_lieu.json"
+        legacy.write_bytes(b"{")
+        with patch.object(storage_service, "DATA_FILE", target):
+            store = Store()
+        self.assertIn("du_lieu.json", store.load_error)
+        with self.assertRaises(OSError):
+            store.save()
+        self.assertFalse(target.exists())
+        self.assertEqual(legacy.read_bytes(), b"{")
+
+    def test_store_migrates_in_configured_home(self):
+        home = self.root / "Hồ sơ riêng"
+        home.mkdir()
+        legacy = home / "du_lieu.json"
+        data = {
+            "records": [self.record("Hồ sơ cũ", **{"Số hồ sơ": "0012", "Trường tự tạo": "Đã nhận"})],
+            "aliases": {"so ho so cu": "Số hồ sơ"},
+            "ignored_cols": ["ghi chu noi bo"],
+        }
+        original = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        legacy.write_bytes(original)
+        subprocess.run(
+            [sys.executable, "-B", "-c",
+             "from src.services.storage_service import Store; Store().save()"],
+            cwd=Path(__file__).resolve().parents[1],
+            env={**os.environ, "WORD_SUPPORT_HOME": str(home)},
+            check=True,
+            timeout=15,
+        )
+        current = json.loads((home / "data.json").read_text(encoding="utf-8"))
+        self.assertEqual({key: current[key] for key in data}, data)
+        self.assertEqual(legacy.read_bytes(), original)
 
     def test_stale_store_rolls_back_and_keeps_other_writer(self):
         path = self.root / "data.json"

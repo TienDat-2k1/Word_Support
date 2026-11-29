@@ -78,7 +78,7 @@ def date_part(value, part):
 
 
 # ------------------------------------------------------------ duyệt đoạn văn
-def _iter_paragraphs(container):
+def iter_paragraphs(container):
     """Duyệt mọi đoạn văn, kể cả trong bảng (lồng nhau)."""
     for item in container.iter_inner_content():
         if not isinstance(item, Table):
@@ -89,24 +89,35 @@ def _iter_paragraphs(container):
             for cell in row.cells:
                 if cell._tc not in seen:
                     seen.add(cell._tc)
-                    yield from _iter_paragraphs(cell)
+                    yield from iter_paragraphs(cell)
+
+
+def iter_document_containers(doc):
+    yield "Nội dung", doc
+    for index, section in enumerate(doc.sections, 1):
+        parts = (
+            ("Đầu trang", section.header), ("Chân trang", section.footer),
+            ("Đầu trang đầu tiên", section.first_page_header),
+            ("Chân trang đầu tiên", section.first_page_footer),
+            ("Đầu trang chẵn", section.even_page_header),
+            ("Chân trang chẵn", section.even_page_footer),
+        )
+        for label, part in parts:
+            if not part.is_linked_to_previous:
+                yield f"{label}, phần {index}", BlockItemContainer(part._element, part)
 
 
 def iter_all_paragraphs(doc):
-    yield from _iter_paragraphs(doc)
-    for s in doc.sections:
-        for part in (s.header, s.footer, s.first_page_header, s.first_page_footer,
-                     s.even_page_header, s.even_page_footer):
-            if not part.is_linked_to_previous:
-                yield from _iter_paragraphs(BlockItemContainer(part._element, part))
+    for _, container in iter_document_containers(doc):
+        yield from iter_paragraphs(container)
 
 
 def template_fields(path):
     """Danh sách tên trường (theo thứ tự xuất hiện) trong 1 biểu mẫu."""
-    doc = _open_document(path)
+    doc = open_document(path)
     seen, out = set(), []
     for p in iter_all_paragraphs(doc):
-        for m in (match for nodes in _text_groups(p) for match in TAG.finditer(_group_text(nodes))):
+        for m in (match for nodes in text_groups(p) for match in TAG.finditer(group_text(nodes))):
             name, _ = split_tag(m.group(1))
             if not name or name.lower() in AUTO_KEYS or name in seen:
                 continue
@@ -129,7 +140,7 @@ def _resolve(key, values, auto):
     return base
 
 
-def _open_document(path):
+def open_document(path):
     with open(path, "rb") as stream:
         validate_office_archive(stream)
         return Document(stream)
@@ -144,7 +155,7 @@ _INVISIBLE_MARKUP = {qn(f"w:{name}") for name in (
 _HYPERLINK = qn("w:hyperlink")
 
 
-def _text_groups(paragraph):
+def text_groups(paragraph):
     yield from _groups_in(paragraph._p)
 
 
@@ -169,7 +180,7 @@ def _groups_in(element):
         yield nodes
 
 
-def _group_text(nodes):
+def group_text(nodes):
     return "".join(node.text for node in nodes)
 
 
@@ -193,8 +204,8 @@ def _set_text(node, text):
 
 def replace_in_paragraph(paragraph, values, auto):
     """Điền thẻ qua nhiều run, chỉ sửa các nút chứa văn bản."""
-    for nodes in _text_groups(paragraph):
-        full = _group_text(nodes)
+    for nodes in text_groups(paragraph):
+        full = group_text(nodes)
         if "{{" not in full:
             continue
         matches = list(TAG.finditer(full))
@@ -225,7 +236,10 @@ def replace_in_paragraph(paragraph, values, auto):
 
 
 def fill_template(template_path, values, out_path):
-    doc = _open_document(template_path)
+    fill_document(open_document(template_path), values, out_path)
+
+
+def fill_document(doc, values, out_path):
     auto = auto_values()
     for p in iter_all_paragraphs(doc):
         replace_in_paragraph(p, values, auto)

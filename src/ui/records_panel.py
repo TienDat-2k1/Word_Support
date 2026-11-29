@@ -4,7 +4,9 @@ import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 
 from src.services import import_service
-from src.ui.import_dialog import REMAP, ask_import
+from src.services.storage_service import ImportConflict
+from src.services.task_service import TaskCancelled
+from src.ui.import_dialog import REMAP, ask_import, show_import_issues
 from src.ui.mapping_dialog import ask_mapping
 from src.utils.file_utils import open_path
 from src.utils.text_utils import fold
@@ -19,16 +21,23 @@ class RecordsPanel(ttk.LabelFrame):
         self.view = []        # ánh xạ dòng listbox -> chỉ số hồ sơ
         self.search_var = tk.StringVar()
 
-        ttk.Label(self, text="Tìm:").pack(anchor="w")
-        ttk.Entry(self, textvariable=self.search_var).pack(fill="x", pady=(0, 6))
+        ttk.Label(self, text="Tìm hồ sơ").pack(anchor="w")
+        self.search_entry = ttk.Entry(self, textvariable=self.search_var)
+        self.search_entry.pack(fill="x", pady=(0, 6))
+        self.search_entry.bind("<Down>", self._focus_list)
+        self.search_entry.bind("<Return>", self._open_active)
         lbf = ttk.Frame(self)
         lbf.pack(fill="both", expand=True)
-        self.lb = tk.Listbox(lbf, width=28, exportselection=False, activestyle="none")
+        self.lb = tk.Listbox(lbf, width=24, exportselection=False, activestyle="underline")
         sb = ttk.Scrollbar(lbf, orient="vertical", command=self.lb.yview)
         self.lb.configure(yscrollcommand=sb.set)
         self.lb.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
         self.lb.bind("<<ListboxSelect>>", self.pick_record)
+        self.lb.bind("<Up>", lambda event: self._move_active(-1))
+        self.lb.bind("<Down>", lambda event: self._move_active(1))
+        self.lb.bind("<Return>", self._open_active)
+        self.lb.bind("<KP_Enter>", self._open_active)
         self.search_var.trace_add("write", lambda *_: self.refresh_list())
 
         bf = ttk.Frame(self)
@@ -37,9 +46,9 @@ class RecordsPanel(ttk.LabelFrame):
             side="left", expand=True, fill="x", padx=(0, 2))
         ttk.Button(bf, text="Xóa", command=self.delete_record).pack(
             side="left", expand=True, fill="x", padx=(2, 0))
-        ttk.Button(self, text="📥 Nhập từ Excel/CSV…", command=self.import_records).pack(
+        ttk.Button(self, text="Nhập Excel/CSV…", command=self.import_records).pack(
             fill="x", pady=(6, 0))
-        ttk.Button(self, text="📄 Tạo file Excel mẫu…", command=self.make_sample_file).pack(
+        ttk.Button(self, text="Tạo mẫu Excel…", command=self.make_sample_file).pack(
             fill="x", pady=(2, 0))
 
     @property
@@ -59,18 +68,44 @@ class RecordsPanel(ttk.LabelFrame):
         if names:
             self.lb.insert("end", *names)
         if self.cur_idx in self.view:
-            self.lb.selection_set(self.view.index(self.cur_idx))
+            index = self.view.index(self.cur_idx)
+            self.lb.selection_set(index)
+            self.lb.activate(index)
+            self.lb.see(index)
+        elif names:
+            self.lb.activate(0)
+
+    def _focus_list(self, _event=None):
+        if self.view:
+            self.lb.focus_set()
+        return "break"
+
+    def _move_active(self, step):
+        if self.view:
+            index = max(0, min(self.lb.index("active") + step, len(self.view) - 1))
+            self.lb.activate(index)
+            self.lb.see(index)
+        return "break"
+
+    def _open_active(self, _event=None):
+        if self.view:
+            index = self.lb.index("active")
+            self.lb.selection_clear(0, "end")
+            self.lb.selection_set(index)
+            if self.pick_record():
+                self.app.form.focus_name()
+        return "break"
 
     def pick_record(self, _e=None):
         sel = self.lb.curselection()
         if not sel:
-            return
+            return False
         idx = self.view[sel[0]]
         if idx == self.cur_idx:
-            return
+            return True
         if not self.can_leave():
             self.refresh_list()
-            return
+            return False
         rec = self.store.records[idx]
         self.cur_idx = idx
         self.app.form.record_name = rec.get("name", "")
@@ -78,6 +113,7 @@ class RecordsPanel(ttk.LabelFrame):
         self._saved_form = self._form_snapshot()
         self.refresh_list()
         self.app.status(f"Đã mở hồ sơ “{rec.get('name', '')}”.")
+        return True
 
     def _form_snapshot(self):
         form = self.app.form
@@ -96,6 +132,7 @@ class RecordsPanel(ttk.LabelFrame):
     def new_record(self):
         if self.can_leave():
             self._clear_form()
+            self.app.form.focus_name()
 
     def _clear_form(self):
         self.cur_idx = None
@@ -130,7 +167,7 @@ class RecordsPanel(ttk.LabelFrame):
             name = vals[pick] if pick else (vals[fs[0]] if fs else "")
         if not name:
             if not silent:
-                messagebox.showwarning("Thiếu tên", "Hãy nhập tên hồ sơ (hoặc điền thông tin).")
+                form.show_name_error("Nhập tên hoặc điền thông tin để tạo tên hồ sơ.")
             return False
         idx = self.cur_idx
         duplicate = next((i for i, record in enumerate(self.store.records)
@@ -140,7 +177,7 @@ class RecordsPanel(ttk.LabelFrame):
             if silent:
                 return False
             if idx is not None:
-                messagebox.showwarning("Trùng tên", "Hãy chọn tên khác cho hồ sơ này.", parent=self)
+                form.show_name_error("Tên này đã được dùng. Hãy chọn tên khác.")
                 return False
             if not messagebox.askyesno("Trùng tên", f"Đã có hồ sơ “{name}”. Ghi đè?",
                                        parent=self):
@@ -167,6 +204,9 @@ class RecordsPanel(ttk.LabelFrame):
 
     # ---- nhập hàng loạt từ Excel / CSV
     def import_records(self):
+        if self.store.load_error:
+            messagebox.showerror("Không nhập được hồ sơ", self.store.load_error, parent=self)
+            return
         known = list(self.app.form.vars)
         if not known:
             messagebox.showinfo(
@@ -176,13 +216,16 @@ class RecordsPanel(ttk.LabelFrame):
             return
         path = filedialog.askopenfilename(
             title="Chọn file Excel / CSV chứa danh sách hồ sơ",
-            filetypes=[("Excel / CSV", "*.xlsx *.xlsm *.csv"), ("Tất cả", "*.*")])
+            filetypes=[("Excel / CSV", "*.xlsx *.xlsm *.csv *.tsv *.txt"), ("Tất cả", "*.*")])
         if not path:
             return
         self.app.status("Đang đọc file…")
-        self.app.root.update_idletasks()
         try:
-            table = self.app.run_task("Đang đọc bảng dữ liệu…", import_service.read_table, path)
+            table = self.app.run_task("Đang đọc bảng dữ liệu…", import_service.read_table, path,
+                                      stop="cancel")
+        except TaskCancelled:
+            self.app.status("Đã hủy nhập trước khi ghi hồ sơ.")
+            return
         except RuntimeError as e:
             messagebox.showerror("Không nhập được", str(e))
             self.app.status("Nhập hồ sơ: thất bại.")
@@ -197,49 +240,65 @@ class RecordsPanel(ttk.LabelFrame):
                 if mapping is None:
                     self.app.status("Đã hủy nhập hồ sơ.")
                     return
-            result = import_service.build_records(table, known, mapping=mapping)
+            try:
+                result = self.app.run_task("Đang chuẩn bị danh sách xem trước…",
+                                           import_service.build_records, table, known, mapping,
+                                           stop="cancel")
+            except TaskCancelled:
+                self.app.status("Đã hủy nhập trước khi ghi hồ sơ.")
+                return
             if not result.records:
-                messagebox.showwarning("Không có hồ sơ để nhập", import_service.format_nothing(result))
+                messagebox.showwarning("Không có hồ sơ để nhập", import_service.format_nothing(result),
+                                       parent=top)
+                if result.issues:
+                    show_import_issues(top, result)
                 if result.unmatched or not result.matched:
                     need_map = True
                     continue
                 self.app.status("Không có hồ sơ nào nhập được.")
                 return
-            picked = ask_import(top, result, self.store.names(), fname)
+            picked = ask_import(top, result, self.store.names(), fname, self.store.revision)
             if picked == REMAP:
                 need_map = True
                 continue
             if picked is None:
                 self.app.status("Đã hủy nhập hồ sơ.")
                 return
+            open_name = self.store.records[self.cur_idx]["name"] if self.cur_idx is not None else None
+            if open_name in picked.updated_names and not self.can_leave():
+                self.app.status("Đã hủy nhập hồ sơ.")
+                return
+            if picked.revision != self.store.revision:
+                messagebox.showinfo("Xem lại kế hoạch nhập",
+                                    "Hồ sơ vừa được lưu. Hãy xác nhận lại danh sách xem trước.",
+                                    parent=top)
+                continue
             break
-        chosen, mode = picked
-        plan = self.store.plan(chosen, mode)
-        open_name = self.store.records[self.cur_idx]["name"] if self.cur_idx is not None else None
-        if ("update", open_name) in plan and not self.can_leave():
-            self.app.status("Đã hủy nhập hồ sơ.")
-            return
-        plan = self.store.plan(chosen, mode)
-        if self.store.load_error:
-            messagebox.showerror("Không lưu được hồ sơ", self.store.load_error, parent=self)
-            return
-        if not self.store.backup() and not messagebox.askyesno(
-                "Không sao lưu được",
-                f"Không tạo được bản sao lưu {self.store.path.name}.bak.\nVẫn tiếp tục nhập?"):
-            return
-        try:
-            outcome = self.store.apply_import(chosen, plan)
-        except OSError as e:
-            messagebox.showerror("Lỗi lưu dữ liệu", f"Không lưu được: {e}\nChưa có hồ sơ nào được thay đổi.")
-            return
         aliases, ignored = import_service.learn_columns(table, mapping)
-        if (aliases or ignored) and not self.store.remember_columns(aliases, ignored):
-            messagebox.showwarning("Chưa lưu cách ghép cột",
-                                   "Kết quả nhập đã xử lý. Cách ghép cột chưa được lưu.",
-                                   parent=self)
+        try:
+            outcome = self.app.run_task("Đang sao lưu và ghi hồ sơ đã xác nhận…",
+                                        self.store.commit_import, picked, aliases, ignored)
+        except ImportConflict as exc:
+            messagebox.showwarning("Cần xem trước lại", str(exc), parent=top)
+            self.app.status("Dữ liệu đã thay đổi. Đợt nhập chưa được ghi.")
+            return
+        except OSError as exc:
+            messagebox.showerror(
+                "Lỗi lưu dữ liệu",
+                f"{exc}\nHãy kiểm tra quyền ghi và dung lượng đĩa rồi thử lại. "
+                "Đợt nhập và thiết lập ghép cột chưa được ghi.",
+                parent=top,
+            )
+            self.app.status("Đợt nhập chưa được ghi.")
+            return
         self.refresh_list()
         self._reload_open_record(outcome["updated_names"])
-        messagebox.showinfo("Nhập xong", import_service.format_outcome(result, outcome))
+        summary = import_service.format_outcome(result, outcome)
+        if result.issues:
+            if messagebox.askyesno("Nhập xong", summary + "\n\nMở báo cáo theo dòng và cột?", parent=top):
+                show_import_issues(top, result)
+        else:
+            messagebox.showinfo("Nhập xong", summary, parent=top)
         done = outcome["added"] + outcome["renamed"]
         self.app.status(f"Đã nhập: thêm {done}, cập nhật {outcome['updated']}, "
                         f"bỏ qua {len(outcome['skipped'])} hồ sơ.")

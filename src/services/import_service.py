@@ -6,10 +6,12 @@ import io
 import os
 import re
 import unicodedata
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime, time
 
-from src.services.storage_service import DUP_RENAME, DUP_SKIP, DUP_UPDATE, plan_import
+from src.services.task_service import TaskCancelled
+from src.services.storage_service import DUP_RENAME, DUP_SKIP, DUP_UPDATE, ImportBatch, ImportRow, plan_import
 from src.services.word_service import is_date_field, normalize_date
 from src.utils.file_utils import staged_file, validate_office_archive
 from src.utils.text_utils import fold
@@ -27,17 +29,52 @@ LEADING_ZERO_KEYS = ("cccd", "cmnd", "can cuoc", "dien thoai", "sdt", "phone",
 @dataclass
 class Table:
     headers: list
-    rows: list                                   # list[list[str]]
+    rows: list
     warnings: list = field(default_factory=list)
+    row_numbers: list[int] = field(default_factory=list)
+    numeric_cells: dict[int, tuple[int, ...]] = field(default_factory=dict)
+    error_cells: dict[int, tuple[int, ...]] = field(default_factory=dict)
+    scope_notice: str = ""
+
+
+@dataclass(frozen=True)
+class RowIssue:
+    line: int
+    columns: tuple[int, ...]
+    message: str
 
 
 @dataclass
 class ImportResult:
-    records: list                                # [{"name": str, "values": {trường: giá trị}}]
-    matched: list                                # [(tên cột, tên trường)]
-    unmatched: list                              # tên cột không khớp trường nào
-    empty_rows: int = 0                          # dòng có dữ liệu nhưng không khớp cột nào
+    records: list
+    matched: list
+    unmatched: list
+    empty_rows: int = 0
     warnings: list = field(default_factory=list)
+    row_numbers: list[int] = field(default_factory=list)
+    issues: list[RowIssue] = field(default_factory=list)
+    scope_notice: str = ""
+
+
+def column_label(index):
+    """Đổi chỉ số cột bắt đầu từ 0 thành địa chỉ kiểu Excel."""
+    letters = ""
+    while index >= 0:
+        index, remainder = divmod(index, 26)
+        letters = chr(ord("A") + remainder) + letters
+        index -= 1
+    return letters
+
+
+def _check_width(cells, line):
+    if len(cells) > MAX_COLS:
+        raise RuntimeError(f"Dòng {line}, cột {column_label(MAX_COLS)} vượt giới hạn {MAX_COLS} cột. "
+                           "Hãy chuyển bảng về đúng số cột rồi nhập lại.")
+
+
+def _row_limit(line):
+    return (f"Đã đọc {MAX_ROWS} dòng dữ liệu. Còn nội dung chưa đọc từ dòng {line}. "
+            "Chia tệp nếu cần nhập các dòng tiếp theo.")
 
 
 def _nfc(s):
@@ -68,70 +105,68 @@ def _cell_text(v):
     return _nfc(str(v).replace("\xa0", " ").strip())
 
 
-def _read_xlsx(path):
+def _read_xlsx(path, task):
     try:
         from openpyxl import load_workbook
-    except ImportError:
-        raise RuntimeError("Chưa cài thư viện openpyxl để đọc file Excel.\n"
-                           "Chạy lệnh:  pip install openpyxl\n(hoặc lưu file thành .csv rồi nhập).")
+    except ImportError as exc:
+        raise RuntimeError("Chưa cài openpyxl. Hãy cài các thư viện trong requirements.txt.") from exc
     try:
         with open(path, "rb") as stream:
             validate_office_archive(stream)
-        wb = load_workbook(path, read_only=True, data_only=True, keep_links=False)
-    except PermissionError:
-        raise
-    except Exception as e:
-        raise RuntimeError(f"Không đọc được file Excel: {e}\n"
-                           "File có thể đặt mật khẩu, bị hỏng, hoặc không phải .xlsx thật.")
-    warnings, headers, rows, numeric_cols, truncated = [], None, [], set(), False
-    try:
-        if not wb.worksheets:
-            raise RuntimeError("File Excel không có trang tính dữ liệu.")
-        ws = wb.worksheets[0]
-        if len(wb.worksheets) > 1:
-            warnings.append(f"File có {len(wb.worksheets)} sheet, chỉ đọc sheet đầu tiên “{ws.title}”.")
-        if ws.max_column is not None and ws.max_column > MAX_COLS:
-            raise RuntimeError(f"Bảng vượt quá {MAX_COLS} cột.")
-        ws.reset_dimensions()  # một số file khai báo thiếu vùng dữ liệu
-        for row_number, r in enumerate(ws.iter_rows(values_only=True, max_col=MAX_COLS + 1), 1):
-            if row_number > MAX_ROWS * 4:
-                warnings.append(f"Chỉ quét {MAX_ROWS * 4} dòng đầu của trang tính.")
-                break
-            cells = list(r)
-            if len(cells) > MAX_COLS and cells.pop() is not None:
-                raise RuntimeError(f"Bảng vượt quá {MAX_COLS} cột.")
-            while cells and cells[-1] is None:
-                cells.pop()
-            if all(c is None or str(c).strip() == "" for c in cells):
-                continue
-            if headers is None:
-                headers = [_cell_text(c) for c in cells]
-                continue
-            if len(rows) >= MAX_ROWS:
-                truncated = True
-                break
-            texts = []
-            for i, c in enumerate(cells):
-                if isinstance(c, (int, float)) and not isinstance(c, bool):
-                    numeric_cols.add(i)
-                texts.append(_cell_text(c))
-            rows.append(texts)
-    except RuntimeError:
+            if task is not None:
+                task.checkpoint()
+            wb = load_workbook(stream, read_only=True, data_only=True, keep_links=False)
+            try:
+                return _read_sheet(wb.worksheets, task)
+            finally:
+                wb.close()
+    except (PermissionError, RuntimeError, TaskCancelled):
         raise
     except Exception as exc:
-        raise RuntimeError(f"Không đọc được nội dung trang tính: {exc}") from exc
-    finally:
-        wb.close()
-    if headers is None:
-        raise RuntimeError("File không có dữ liệu (không tìm thấy dòng tiêu đề).")
-    for i in sorted(numeric_cols):
-        h = headers[i] if i < len(headers) else ""
-        if any(k in norm(h) for k in LEADING_ZERO_KEYS):
-            warnings.append(f"Cột “{h}” có ô dạng số: số 0 ở đầu có thể đã bị mất. "
-                            "Hãy định dạng cột là Text (hoặc dùng file mẫu) rồi nhập lại.")
-    if truncated:
-        warnings.append(f"File có hơn {MAX_ROWS} dòng, chỉ nhập {MAX_ROWS} dòng đầu.")
-    return Table(headers, rows, warnings)
+        raise RuntimeError(f"Không đọc được file Excel: {exc}\n"
+                           "Kiểm tra định dạng, mật khẩu và trang tính rồi thử lại.") from exc
+
+
+def _read_sheet(sheets, task):
+    if not sheets:
+        raise RuntimeError("File Excel không có trang tính dữ liệu.")
+    sheet = sheets[0]
+    table = Table([], [])
+    if len(sheets) > 1:
+        table.warnings.append(f"File có {len(sheets)} sheet, chỉ đọc sheet đầu tiên “{sheet.title}”.")
+    sheet.reset_dimensions()
+    scanned_lines = MAX_ROWS * 4
+    for line, cells in enumerate(sheet.iter_rows(), 1):
+        _read_progress(task, len(table.rows), line)
+        if line > scanned_lines:
+            table.scope_notice = (f"Đã quét {scanned_lines} dòng đầu trang tính. "
+                                  f"Còn trang tính từ dòng {line} trở đi. "
+                                  "Chia trang tính nếu cần nhập phần còn lại.")
+            break
+        values = [_cell_text(cell.value) for cell in cells]
+        while values and not values[-1]:
+            values.pop()
+        if not values:
+            continue
+        _check_width(values, line)
+        if not table.headers:
+            table.headers = values
+            continue
+        if len(table.rows) >= MAX_ROWS:
+            table.scope_notice = _row_limit(line)
+            break
+        table.rows.append(values)
+        table.row_numbers.append(line)
+        numeric = tuple(i for i, cell in enumerate(cells[:len(values)])
+                        if cell.data_type == "n" and isinstance(cell.value, (int, float)))
+        errors = tuple(i for i, cell in enumerate(cells[:len(values)]) if cell.data_type == "e")
+        if numeric:
+            table.numeric_cells[line] = numeric
+        if errors:
+            table.error_cells[line] = errors
+    if not table.headers:
+        raise RuntimeError("File không có dữ liệu (không tìm thấy dòng tiêu đề trong phạm vi đọc).")
+    return table
 
 
 def _decode(raw):
@@ -148,9 +183,11 @@ def _decode(raw):
     return raw.decode("cp1252", errors="replace"), warnings
 
 
-def _read_csv(path):
+def _read_csv(path, task):
     with open(path, "rb") as f:
         raw = f.read(MAX_CSV_BYTES + 1)
+    if task is not None:
+        task.checkpoint()
     if len(raw) > MAX_CSV_BYTES:
         raise RuntimeError("File CSV vượt quá 16 MiB. Hãy chia file và nhập từng phần.")
     text, warnings = _decode(raw)
@@ -160,28 +197,43 @@ def _read_csv(path):
     except csv.Error:
         first = next((line for line in io.StringIO(text) if line.strip()), "")
         delim = max(delimiters, key=lambda d: len(next(csv.reader([first], delimiter=d), [])))
-    headers, rows, truncated = None, [], False
-    for cells in csv.reader(io.StringIO(text, newline=""), delimiter=delim, strict=True):
-        if len(cells) > MAX_COLS:
-            raise RuntimeError(f"Bảng vượt quá {MAX_COLS} cột.")
-        texts = [_nfc(c.replace("\xa0", " ").strip()) for c in cells]
-        if not any(texts):
-            continue
-        if headers is None:
-            headers = texts
-            continue
-        if len(rows) >= MAX_ROWS:
-            truncated = True
+    table = Table([], [], warnings)
+    reader = csv.reader(io.StringIO(text, newline=""), delimiter=delim, strict=True)
+    while True:
+        line = reader.line_num + 1
+        _read_progress(task, len(table.rows), line)
+        try:
+            cells = next(reader)
+        except StopIteration:
             break
-        rows.append(texts)
-    if headers is None:
+        except csv.Error as exc:
+            raise RuntimeError(f"Dòng {line}: cú pháp CSV không hợp lệ ({exc}). "
+                               "Kiểm tra dấu phân cách và dấu ngoặc kép rồi nhập lại.") from exc
+        _check_width(cells, line)
+        values = [_nfc(cell.replace("\xa0", " ").strip()) for cell in cells]
+        if not any(values):
+            continue
+        if not table.headers:
+            table.headers = values
+            continue
+        if len(table.rows) >= MAX_ROWS:
+            table.scope_notice = _row_limit(line)
+            break
+        table.rows.append(values)
+        table.row_numbers.append(line)
+    if not table.headers:
         raise RuntimeError("File không có dữ liệu (không tìm thấy dòng tiêu đề).")
-    if truncated:
-        warnings.append(f"File có hơn {MAX_ROWS} dòng, chỉ nhập {MAX_ROWS} dòng đầu.")
-    return Table(headers, rows, warnings)
+    return table
 
 
-def read_table(path):
+def _read_progress(task, rows, line):
+    if task is not None:
+        task.checkpoint()
+        if line == 1 or line % 128 == 0:
+            task.report(rows, None, f"Đã đọc {rows} dòng dữ liệu")
+
+
+def read_table(path, *, task=None):
     """Đọc .xlsx hoặc .csv -> Table. Lỗi dự kiến đều được đổi thành RuntimeError có lời nhắn dễ hiểu."""
     ext = os.path.splitext(path)[1].lower()
     if ext == ".xls":
@@ -194,7 +246,13 @@ def read_table(path):
     else:
         raise RuntimeError("Chỉ nhập được file .xlsx hoặc .csv.")
     try:
-        return reader(path)
+        if task is not None:
+            task.checkpoint()
+        table = reader(path, task)
+        if task is not None:
+            task.checkpoint()
+            task.report(len(table.rows), None, f"Đã đọc {len(table.rows)} dòng dữ liệu")
+        return table
     except PermissionError:
         raise RuntimeError("Không mở được file. Nếu file đang mở trong Excel, "
                            "hãy đóng lại rồi thử lại.")
@@ -248,17 +306,15 @@ def unmapped_columns(table, mapping, ignored=()):
 
 
 def validate_mapping(mapping):
-    """Danh sách lỗi: một trường (hoặc cột tên hồ sơ) bị chọn cho nhiều cột."""
-    seen, errors = {}, []
-    for i in sorted(mapping):
-        t = mapping[i]
-        if t is None:
-            continue
-        seen[t] = seen.get(t, 0) + 1
-    for t, n in seen.items():
-        if n > 1:
-            errors.append(f"{'“Tên hồ sơ”' if t == TARGET_NAME else '“' + t + '”'} đang được chọn cho {n} cột")
-    return errors
+    """Báo vị trí khi nhiều cột cùng ghép vào một trường."""
+    positions = {}
+    for index, target in sorted(mapping.items()):
+        if target is not None:
+            positions.setdefault(target, []).append(column_label(index))
+    return [
+        f"“{'Tên hồ sơ' if target == TARGET_NAME else target}” trùng ở cột {', '.join(columns)}"
+        for target, columns in positions.items() if len(columns) > 1
+    ]
 
 
 def _score(a, b):
@@ -305,8 +361,11 @@ def apply_suggestions(mapping, suggestions):
 def learn_columns(table, mapping):
     """Điều cần nhớ cho lần nhập sau: (cách ghép {tên cột chuẩn hóa: trường}, các cột chủ động bỏ qua)."""
     aliases, ignored = {}, set()
+    counts = Counter(norm(table.headers[i]) for i in mapping)
     for i, t in mapping.items():
         n = norm(table.headers[i])
+        if not n or counts[n] > 1:
+            continue
         if t is None:
             ignored.add(n)
         elif t == TARGET_NAME:
@@ -329,38 +388,75 @@ def sample_values(table, col, n=2, width=28):
     return " | ".join(out)
 
 
-def build_records(table, known_fields, mapping=None, aliases=None):
+def build_records(table, known_fields, mapping=None, aliases=None, *, task=None):
     """Dựng hồ sơ từ bảng. Không truyền `mapping` thì tự ghép cột theo tên (và các cách ghép đã nhớ)."""
     if mapping is None:
         mapping = auto_mapping(table, known_fields, aliases)
+    errors = validate_mapping(mapping)
+    if errors:
+        raise ValueError(". ".join(errors))
     cols = sorted(mapping)
     name_col = next((i for i in cols if mapping[i] == TARGET_NAME), None)
     colmap = {i: mapping[i] for i in cols if mapping[i] not in (None, TARGET_NAME)}
-    matched = [(table.headers[i], f) for i, f in colmap.items()]
-    unmatched = [table.headers[i] for i in cols if mapping[i] is None]
-
-    records, empty = [], 0
-    for row in table.rows:
+    selected = set(colmap)
+    if name_col is not None:
+        selected.add(name_col)
+    identifier_cols = set()
+    for i in selected:
+        header, target = norm(table.headers[i]), norm(colmap.get(i, ""))
+        if any(key in header or key in target for key in LEADING_ZERO_KEYS):
+            identifier_cols.add(i)
+    missing_headers = {i for i, header in enumerate(table.headers) if not header}
+    result = ImportResult([], [(table.headers[i], f) for i, f in colmap.items()],
+                          [table.headers[i] for i in cols if mapping[i] is None],
+                          warnings=list(table.warnings), scope_notice=table.scope_notice)
+    source_lines = table.row_numbers or range(2, len(table.rows) + 2)
+    if task is not None:
+        task.checkpoint()
+    for index, (line, row) in enumerate(zip(source_lines, table.rows, strict=True)):
+        if task is not None:
+            task.checkpoint()
+            if index % 128 == 0:
+                task.report(index, len(table.rows), "Đang đối chiếu cột và dòng dữ liệu")
+        unnamed = tuple(i for i, value in enumerate(row)
+                        if value and (i in missing_headers or i >= len(table.headers)))
+        if unnamed:
+            result.issues.append(RowIssue(line, unnamed,
+                                          "Bỏ giá trị ở cột thiếu tiêu đề. Thêm tiêu đề để ghép cột."))
+        bad = tuple(i for i in table.error_cells.get(line, ()) if i in selected)
+        if bad:
+            result.issues.append(RowIssue(line, bad, "Bỏ dòng do ô Excel báo lỗi. Hãy sửa ô rồi nhập lại."))
+            continue
+        numeric = tuple(i for i in table.numeric_cells.get(line, ()) if i in identifier_cols)
+        if numeric:
+            result.issues.append(RowIssue(line, numeric, "Ô dạng số có thể mất số 0 đầu. "
+                                          "Hãy kiểm tra dữ liệu gốc và dùng định dạng Text."))
         vals = {}
-        for i, f in colmap.items():
-            v = row[i].strip() if i < len(row) else ""
-            if v:
-                vals[f] = normalize_date(v) if is_date_field(f) else v
+        for i, field_name in colmap.items():
+            value = row[i].strip() if i < len(row) else ""
+            if value:
+                vals[field_name] = normalize_date(value) if is_date_field(field_name) else value
         if not vals:
-            empty += 1
+            result.empty_rows += 1
+            result.issues.append(RowIssue(line, (), "Bỏ dòng vì các cột đã ghép đều trống. "
+                                                    "Hãy kiểm tra cách ghép cột."))
             continue
         name = row[name_col].strip() if name_col is not None and name_col < len(row) else ""
-        if not name:  # tự đặt tên: ưu tiên "Họ và tên", không có thì ô đầu tiên có dữ liệu
-            pick = next((f for f in vals if fold(f) in FULLNAME_KEYS), None)
+        if not name:
+            pick = next((field_name for field_name in vals if fold(field_name) in FULLNAME_KEYS), None)
             name = vals[pick] if pick else next(iter(vals.values()))
-        records.append({"name": name, "values": vals})
-    return ImportResult(records, matched, unmatched, empty, list(table.warnings))
+        result.records.append({"name": name, "values": vals})
+        result.row_numbers.append(line)
+    if task is not None:
+        task.checkpoint()
+        task.report(len(table.rows), len(table.rows), "Đã chuẩn bị xem trước")
+    return result
 
 
 # ============================================================ CHỌN DÒNG TRƯỚC KHI NHẬP
 MODE_LABELS = {
     DUP_SKIP: "Bỏ qua hồ sơ trùng tên",
-    DUP_UPDATE: "Cập nhật hồ sơ cũ (ghi đè các trường có trong file, giữ nguyên trường khác)",
+    DUP_UPDATE: "Cập nhật trường có trong tệp, giữ các trường còn lại",
     DUP_RENAME: "Giữ cả hai (hồ sơ mới đổi tên thành “Tên (2)”)",
 }
 
@@ -396,8 +492,12 @@ class ImportSelection:
     def selected_indices(self):
         return [i for i, c in enumerate(self.checked) if c]
 
-    def selected_records(self):
-        return [self.records[i] for i in self.selected_indices()]
+    def confirm(self, plan, revision):
+        """Đóng băng chính những dòng và hành động đã hiển thị ở bản xem trước."""
+        return ImportBatch(revision, tuple(
+            ImportRow(record["name"], tuple(record["values"].items()), *item)
+            for record, item in zip(self.records, plan, strict=True) if item is not None
+        ))
 
     def plan(self, mode, existing_names):
         """Kế hoạch cho từng dòng: None nếu không tick, ngược lại (hành động, tên cuối cùng)."""
@@ -413,7 +513,7 @@ class ImportSelection:
         if item is None:
             return "—"
         action, name = item
-        return {"add": "Thêm mới", "skip": "Bỏ qua (trùng tên)", "update": "Cập nhật hồ sơ cũ",
+        return {"add": "Thêm mới", "skip": "Bỏ qua (trùng tên)", "update": "Cập nhật hồ sơ cùng tên",
                 "rename": f"Thêm mới với tên “{name}”"}[action]
 
     @staticmethod
@@ -460,12 +560,24 @@ def format_columns_info(result):
     return "\n".join(lines)
 
 
+def format_row_issues(result):
+    lines = []
+    for issue in result.issues:
+        address = f"Dòng {issue.line}"
+        if issue.columns:
+            address += ", cột " + ", ".join(column_label(i) for i in issue.columns)
+        lines.append(f"{address} — {issue.message}")
+    return "\n".join(lines)
+
+
 def format_nothing(result):
     lines = ["Không có dòng nào nhập được."]
     if not result.matched:
         lines.append("Không có tên cột nào khớp với trường của biểu mẫu."
                      + (f"\nCác cột trong file: {_join(result.unmatched)}" if result.unmatched else ""))
     lines.append("\nGợi ý: bấm “Tạo file Excel mẫu” để có đúng tên cột, điền dữ liệu rồi nhập lại.")
+    if result.scope_notice:
+        lines.append(result.scope_notice)
     lines += ["⚠ " + w for w in result.warnings]
     return "\n".join(lines)
 
@@ -475,7 +587,8 @@ def format_outcome(result, outcome):
     if outcome["added"]:
         lines.append(f"Đã thêm {outcome['added']} hồ sơ mới.")
     if outcome["updated"]:
-        lines.append(f"Đã cập nhật {outcome['updated']} hồ sơ cũ.")
+        count = len(set(outcome["updated_names"]))
+        lines.append(f"Đã áp dụng {outcome['updated']} dòng cập nhật cho {count} hồ sơ.")
     if outcome["renamed"]:
         lines.append(f"Đã thêm {outcome['renamed']} hồ sơ với tên mới (do trùng tên).")
     if outcome["skipped"]:
@@ -486,6 +599,10 @@ def format_outcome(result, outcome):
         lines.append(f"Đã loại {result.empty_rows} dòng không có dữ liệu ở cột nào khớp.")
     if result.unmatched:
         lines.append("Cột không khớp trường nào: " + _join(result.unmatched))
+    if result.issues:
+        lines.append(f"Báo cáo có {len(result.issues)} mục theo dòng/cột.")
+    if outcome.get("backup_path"):
+        lines.append(f"Bản sao trước khi nhập: {outcome['backup_path']}")
     lines += ["⚠ " + w for w in result.warnings]
     return "\n".join(lines)
 
