@@ -149,8 +149,20 @@ def _check_templates(window, work, templates, doc):
             window.add_template()
         ask.assert_called_once()
         assert list(target.parent.iterdir()) == [target]
+    source_name = "Nhóm thử/Bổ sung.docx"
+    window.store.save_required_fields({source_name: ["Mã riêng"]})
+    with (
+        patch.object(QInputDialog, "getItem", return_value=("Nhóm mới", True)),
+        patch.object(window.store, "save_required_fields", side_effect=OSError("Không ghi được")),
+        patch.object(QMessageBox, "warning") as warning,
+    ):
+        actions.move_template(window, source_name)
+        warning.assert_called_once()
+    assert target.is_file()
+    assert window.store.template_required_fields == {source_name: ["Mã riêng"]}
     with patch.object(QInputDialog, "getItem", return_value=("Nhóm mới", True)):
-        actions.move_template(window, "Nhóm thử/Bổ sung.docx")
+        actions.move_template(window, source_name)
+    assert window.store.template_required_fields == {"Nhóm mới/Bổ sung.docx": ["Mã riêng"]}
     assert not target.exists()
     assert (templates / "Nhóm mới" / extra.name).is_file()
     assert set(window.selected_templates()) == {"Mẫu.docx", "Nhóm mới/Bổ sung.docx"}
@@ -225,6 +237,146 @@ def _check_long_template_name(window, app, templates, doc):
     assert f"{group.name}/{filename}" not in window.template_items
     dock.setFloating(False)
     window.refresh_templates()
+
+
+def _check_template_sets(window, work, output):
+    from src.services.storage_service import Store
+    from src.ui_pyside.template_sets import TemplateSetDialog
+
+    short, grouped = "Mẫu.docx", "Nhóm mới/Bổ sung.docx"
+
+    def create(dialog):
+        assert dialog.paths() == [short, grouped]
+        dialog.name.setText("Tiếp nhận")
+        dialog.order.setCurrentRow(1)
+        dialog.up.click()
+        assert dialog.paths() == [grouped, short]
+        dialog.save.click()
+        return dialog.result()
+
+    with patch.object(TemplateSetDialog, "exec", create):
+        window.set_menu_button.menu().actions()[0].trigger()
+    assert window.set_combo.currentText() == "Tiếp nhận"
+    assert window.selected_templates() == [grouped, short]
+
+    def edit(dialog):
+        dialog.name.setText("Tiếp nhận hồ sơ")
+        dialog.order.setCurrentRow(1)
+        dialog.remove.click()
+        dialog.choices.setCurrentIndex(dialog.choices.findData(short))
+        dialog.add.click()
+        assert dialog.paths() == [grouped, short]
+        dialog.save.click()
+        return dialog.result()
+
+    with patch.object(TemplateSetDialog, "exec", edit):
+        window.edit_set_action.trigger()
+    active = "Tiếp nhận hồ sơ"
+    assert Store().template_sets == {active: [grouped, short]}
+    assert Store().active_template_set == active
+    window.template_items[short].setCheckState(0, Qt.CheckState.Unchecked)
+    assert window.set_combo.currentIndex() == 0
+    assert window.selected_templates() == [grouped]
+    window.set_combo.setCurrentIndex(window.set_combo.findData(active))
+    assert window.selected_templates() == [grouped, short]
+
+    with (
+        patch.object(QFileDialog, "getExistingDirectory", return_value=str(output)),
+        patch.object(window, "_show_export_results", return_value=[]) as report,
+    ):
+        window.export()
+    rows = report.call_args.args[0]
+    assert [row.name for row in rows] == [grouped, short]
+    assert all(row.path and Path(row.path).is_file() for row in rows)
+
+    path = work / "Templates" / grouped
+    moved = path.with_suffix(".tmp")
+    path.rename(moved)
+    try:
+        window.refresh_templates()
+        assert window.set_notice.isVisible()
+        assert window.selected_templates() == [short]
+        with patch.object(QMessageBox, "exec", autospec=True) as warning:
+            window.export()
+        assert warning.call_count == 1
+    finally:
+        moved.rename(path)
+    window.refresh_templates()
+    assert not window.set_notice.isVisible()
+    assert window.selected_templates() == [grouped, short]
+
+    def create_extra(dialog):
+        dialog.name.setText("Bộ thử xóa")
+        dialog.save.click()
+        return dialog.result()
+
+    with patch.object(TemplateSetDialog, "exec", create_extra):
+        window.set_menu_button.menu().actions()[0].trigger()
+    with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+        window.delete_set_action.trigger()
+    assert window.set_combo.currentIndex() == 0
+    assert path.is_file() and (work / "Templates" / short).is_file()
+    assert Store().template_sets == {active: [grouped, short]}
+    window.set_combo.setCurrentIndex(window.set_combo.findData(active))
+
+
+def _check_required_fields(window, app, output):
+    from src.services.storage_service import Store
+    from src.ui_pyside.required_fields import CompletionDialog, RequiredFieldsDialog
+
+    short, grouped = "Mẫu.docx", "Nhóm mới/Bổ sung.docx"
+    window.templates.setCurrentItem(window.template_items[short])
+
+    def configure(dialog):
+        for row in range(dialog.fields.count()):
+            item = dialog.fields.item(row)
+            if item.text() == "Mã riêng":
+                item.setCheckState(Qt.CheckState.Checked)
+        dialog.accept()
+        return dialog.result()
+
+    assert window.required_fields_action.isEnabled()
+    with patch.object(RequiredFieldsDialog, "exec", configure):
+        window.required_fields_action.trigger()
+    assert Store().template_required_fields == {short: ["Mã riêng"], grouped: ["Mã riêng"]}
+    original = window.edits["Mã riêng"].text()
+    assert original
+    window.edits["Mã riêng"].clear()
+    assert window.completion_button.isEnabled()
+    assert window.completion_button.text() == "Trường cần hoàn tất (2)"
+    assert window.template_items[short].text(1) == "Cần sửa 1"
+
+    def jump(dialog):
+        assert dialog.tree.topLevelItemCount() == 2
+        assert dialog.tree.topLevelItem(0).text(0) == grouped
+        assert dialog.tree.currentItem().text(0) == "Mã riêng"
+        assert dialog.go.isEnabled()
+        dialog.go.click()
+        return dialog.result()
+
+    window.activateWindow()
+    app.processEvents()
+    with patch.object(CompletionDialog, "exec", jump):
+        window.completion_button.click()
+    assert window.focusWidget() is window.edits["Mã riêng"]
+
+    with (
+        patch.object(QFileDialog, "getExistingDirectory") as choose_folder,
+        patch.object(CompletionDialog, "exec", return_value=0) as checklist,
+    ):
+        window.export()
+        checklist.assert_called_once()
+        choose_folder.assert_not_called()
+
+    window.edits["Mã riêng"].setText(original)
+    assert not window.completion_button.isEnabled()
+    assert window.completion_button.text() == "Trường cần hoàn tất (0)"
+    with (
+        patch.object(QFileDialog, "getExistingDirectory", return_value=str(output)),
+        patch.object(window, "_show_export_results", return_value=[]) as result,
+    ):
+        window.export()
+    assert all(row.path for row in result.call_args.args[0])
 
 
 def _check_backup(window, work):
@@ -380,6 +532,8 @@ def main():
                 _check_templates(window, work, templates, doc)
                 _check_template_double_click(window)
                 _check_long_template_name(window, app, templates, doc)
+                _check_template_sets(window, work, output)
+                _check_required_fields(window, app, output)
                 _check_backup(window, work)
                 assert window.template_dock.isVisible() and window.name.isVisible()
                 assert window.name.width() >= 90
@@ -387,7 +541,12 @@ def main():
                 _check_cancel(window, app)
                 median, p95 = _measure_filter(window, app)
                 assert window.close()
-                assert set(Store().ticked) == {"Mẫu.docx", "Nhóm mới/Bổ sung.docx"}
+                assert Store().ticked == ["Nhóm mới/Bổ sung.docx", "Mẫu.docx"]
+                assert Store().active_template_set == "Tiếp nhận hồ sơ"
+                restored = Store(work / "Phục hồi" / "data.json")
+                assert restored.template_sets == Store().template_sets
+                assert restored.template_required_fields == Store().template_required_fields
+                assert restored.active_template_set == Store().active_template_set
             finally:
                 window.executor.shutdown(wait=True)
             from main import main as launch

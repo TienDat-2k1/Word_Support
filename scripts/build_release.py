@@ -30,13 +30,17 @@ RELEASE_FILES = (
     "src/services/template_service.py",
     "src/services/template_validation_service.py",
     "src/services/word_service.py",
+    "src/services/xlsx_service.py",
     "src/ui_pyside/__init__.py",
     "src/ui_pyside/progress.py",
     "src/ui_pyside/backup_dialog.py",
     "src/ui_pyside/export_dialog.py",
     "src/ui_pyside/import_dialog.py",
     "src/ui_pyside/templates.py",
+    "src/ui_pyside/template_sets.py",
+    "src/ui_pyside/required_fields.py",
     "src/ui_pyside/window.py",
+    "src/ui_pyside/xlsx_dialog.py",
     "src/utils/__init__.py",
     "src/utils/file_utils.py",
     "src/utils/text_utils.py",
@@ -46,6 +50,7 @@ RELEASE_FILES = (
     "tests/test_tasks.py",
     "tests/test_word_export.py",
     "tests/test_workflows.py",
+    "tests/test_xlsx_export.py",
 )
 MAX_PACKAGE_BYTES = 16 * 1024 * 1024
 

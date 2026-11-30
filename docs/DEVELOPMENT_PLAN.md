@@ -9,7 +9,7 @@
 | Ứng dụng | `main.py` khởi động PySide6. Giao diện Qt Widgets gọi lớp lưu trữ và các dịch vụ nghiệp vụ dùng chung. Tác vụ đọc và ghi tệp chạy trong luồng nền, với trạng thái cập nhật trên giao diện. |
 | Hồ sơ | Bản cài mới lưu trong thư mục riêng theo tài khoản Windows. `WORD_SUPPORT_HOME` cho phép chọn thư mục và bản cài cũ giữ cách tìm dữ liệu cạnh ứng dụng. `Store` quản lý hồ sơ, lịch sử, ghép cột và lựa chọn biểu mẫu trong JSON. Menu **Dữ liệu** tạo bản sao có SHA-256 và khôi phục thông qua màn hình xem trước. |
 | Nhập và xuất | Có xem trước, ghép cột và lựa chọn xử lý trùng tên. Giới hạn mỗi lượt nhập là 5.000 dòng và 256 cột. Xuất DOCX giữ định dạng thẻ tách qua nhiều run và xử lý lỗi theo từng mẫu. Chuyển `.doc` qua Microsoft Word đã được kiểm chứng bằng dữ liệu giả trong đợt trước. Nhánh LibreOffice còn cần kiểm chứng. |
-| Kiểm thử | Bộ hồi quy gồm 49 bài. Gói Windows 1.1.0 chạy bộ hồi quy và kiểm tra luồng PySide6 sau khi giải nén và cài trong venv mới. |
+| Kiểm thử | Bộ hồi quy gồm 55 bài. Gói Windows 1.1.0 chạy bộ hồi quy và kiểm tra luồng PySide6 sau khi giải nén và cài trong venv mới. |
 | Gói và kho mã nguồn | Gói Windows có danh mục tệp được phép và SHA-256. Hồ sơ và mẫu được bàn giao riêng. Bản 1.1.4 đã dọn bộ nhớ đệm Python khỏi cây làm việc. Xem phần quản lý kho bên dưới về `data.json`. |
 
 ## Kiến trúc mục tiêu
@@ -108,6 +108,20 @@ G2, G3 và G4 có thể triển khai song song khi đạt các phụ thuộc tư
 `src/ui_pyside/window.py` quản lý cửa sổ, các phím tắt và biểu mẫu nhập hồ sơ. `import_dialog.py`, `backup_dialog.py`, `templates.py`, `export_dialog.py` và `progress.py` đảm nhiệm các luồng chuyên biệt. `main.py`, `requirements.txt` và hai script phát hành dùng PySide6. Từ bản 1.1.4, dùng `main.py --workspace` để mở thư mục từng dùng với bản thử.
 
 Kiểm tra bằng dữ liệu tổng hợp và bản sao đã xác minh trước khi dùng hồ sơ thật. Nếu cần quay lui, giữ bản sao dữ liệu mới nhất và mở một thư mục phục hồi riêng bằng gói cũ. Các mức DPI đang được kiểm tra qua chế độ Qt offscreen. Bố cục hộp thoại Windows trên màn hình thật thuộc phạm vi nghiệm thu máy đích.
+
+### G7 · Bộ biểu mẫu theo quy trình
+
+- **Ưu tiên P1**, phụ thuộc G0, G1, G4 và giao diện PySide6.
+- **Quản lý** — tạo, đổi tên, thay đổi danh sách có thứ tự và xóa bộ. Lưu trong JSON của kho hồ sơ và đọc được các kho cũ chưa có bộ.
+- **Sử dụng** — chọn bộ để đánh dấu đúng các mẫu. Tiền kiểm và xuất theo thứ tự đã lưu. Khi tệp bị đổi đường dẫn, hiển thị cảnh báo và yêu cầu sửa bộ trước khi xuất.
+- **Nghiệm thu** — kiểm tra thứ tự trong DOCX xuất theo lô, dữ liệu sau mở lại, xung đột khi ghi và sao lưu–khôi phục. Kiểm tra chọn thủ công và xóa cấu hình bộ mà giữ các tệp mẫu.
+
+### G8 · Danh sách trường cần hoàn tất
+
+- **Ưu tiên P1**, phụ thuộc G0, G4 và giao diện PySide6.
+- **Quản lý** — lưu danh sách trường bắt buộc theo đường dẫn tương đối của từng mẫu. Kho cũ mặc định chưa khai báo trường bắt buộc.
+- **Sử dụng** — báo theo mẫu và đưa focus tới trường đang thiếu hoặc sai định dạng. Kiểm tra trước khi xuất và đối chiếu lại với mẫu khi ghi.
+- **Nghiệm thu** — kiểm tra báo thiếu theo mẫu, điều hướng tới ô, ngày không hợp lệ, thẻ bị bỏ, giữ cấu hình khi chuyển nhóm và sao lưu–khôi phục. Cho phép tiếp tục xuất khi các trường bắt buộc đã đạt.
 
 ## Rủi ro triển khai
 

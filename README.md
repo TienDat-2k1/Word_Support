@@ -33,6 +33,22 @@ Có thể dùng `{{Ngày sinh|ngày}}`, `{{Ngày sinh|tháng}}`, `{{Ngày sinh|n
 
 Nếu một mẫu bị lỗi, sửa mẫu rồi chọn **Thử lại mẫu lỗi đã chọn** hoặc **Thử lại tất cả mẫu lỗi**. Nếu đã bấm **Dừng sau tệp hiện tại**, dùng **Tiếp tục mẫu chưa xuất** để hoàn thành phần còn lại. Các lượt này dùng dữ liệu hồ sơ và thư mục xuất của lô hiện tại. Muốn đổi dữ liệu, đóng bảng kết quả và bắt đầu lượt xuất mới.
 
+### Trường cần hoàn tất
+
+1. Bấm vào tên tệp trong ngăn **Biểu mẫu Word**, rồi chọn **Biểu mẫu → Trường bắt buộc của mẫu…**. Tick các trường phải nhập và bấm **Lưu cấu hình**. Mỗi mẫu có thiết lập riêng.
+2. Khi sửa hồ sơ, cột **Kiểm tra** báo mẫu nào còn trường cần sửa. Bấm **Trường cần hoàn tất** ở phần **Thông tin hồ sơ** để xem danh sách theo các mẫu đang tick.
+3. Chọn một trường rồi bấm **Đi tới ô nhập**. Ứng dụng cuộn đến đúng ô và đặt con trỏ ở đó. Điền xong, kiểm tra lại rồi bấm **Xuất Word…**.
+
+Ứng dụng yêu cầu hoàn tất các trường bắt buộc trước khi xuất. Nếu đã sửa tệp Word và bỏ một thẻ được khai báo bắt buộc, mở lại cấu hình của mẫu để bỏ chọn thẻ đó hoặc thêm lại thẻ vào Word. Cấu hình được lưu cùng hồ sơ và có trong bản sao lưu.
+
+### Bộ biểu mẫu theo quy trình
+
+1. Tick những mẫu thường dùng chung. Trong ngăn **Biểu mẫu Word**, bấm **Bộ mẫu → Tạo bộ…** và nhập tên quy trình, ví dụ **Tiếp nhận hồ sơ**. Trong cửa sổ này có thể thêm mẫu hoặc bỏ mẫu khỏi bộ.
+2. Chọn mẫu trong danh sách và dùng **Lên** hoặc **Xuống** để đặt thứ tự. Ứng dụng xuất từ trên xuống. Bấm **Lưu bộ**.
+3. Lần sau, chọn tên bộ trong danh sách thả xuống của ngăn **Biểu mẫu Word**. Các mẫu được tick tự động. Bấm **Xuất Word…** để xuất theo thứ tự đã lưu.
+
+Dùng **Bộ mẫu → Sửa bộ đang chọn…** để đổi tên, thay mẫu hoặc sắp xếp lại. **Xóa bộ đang chọn…** chỉ xóa cấu hình bộ. Nếu đổi ô tick sau khi chọn một bộ, ứng dụng chuyển sang **Chọn mẫu thủ công** và giữ bộ đã lưu. Nếu tệp trong bộ đã bị xóa, đổi tên hoặc chuyển nhóm, hãy sửa danh sách mẫu của bộ trước khi xuất.
+
 ## 4. Nhập nhiều hồ sơ từ Excel hoặc CSV
 
 1. Thêm ít nhất một biểu mẫu có trường cần nhập. Chọn **Hồ sơ → Tạo tệp Excel mẫu…** nếu cần bảng với các tiêu đề sẵn. Nếu dùng Excel, đặt dữ liệu trên trang tính đầu tiên và đặt cột mã có số 0 ở đầu ở định dạng **Văn bản**.
@@ -42,9 +58,17 @@ Nếu một mẫu bị lỗi, sửa mẫu rồi chọn **Thử lại mẫu lỗi
 
 Mỗi lượt đọc tối đa **5.000 dòng dữ liệu** và **256 cột**. Excel quét tối đa 20.000 dòng vật lý trên trang tính đầu tiên. CSV tối đa 16 MiB. Nếu ứng dụng báo dữ liệu đã thay đổi sau khi xem trước, mở lại và kiểm tra lại lô nhập trước khi xác nhận.
 
+### Xuất các chỉnh sửa về Excel
+
+1. Nhập tệp `.xlsx`, sửa và lưu hồ sơ. Chọn một hồ sơ thuộc tệp đó rồi vào **Hồ sơ → Xuất cập nhật Excel…**.
+2. Xem các ô sẽ đổi của những hồ sơ đã lưu cùng tệp nguồn. Ứng dụng dùng đúng dòng và cột đã ghép khi nhập. Ô công thức, ô gộp không chứa giá trị và ô bị khóa sẽ được bỏ qua.
+3. Chọn **Xuất bản sao…** để tạo tệp Excel đã cập nhật, hoặc chọn **Ghi vào tệp gốc…** để cập nhật trực tiếp. Khi ghi trực tiếp, bản sao trước khi cập nhật nằm cạnh tệp gốc.
+
+Tính năng dùng liên kết được lưu khi nhập `.xlsx`. Nếu tệp nguồn đã thay đổi bên ngoài Word Support, hãy đối chiếu trước khi nhập lại và giữ riêng các chỉnh sửa cần chuyển. Khi nhập lại cùng dòng, liên kết thuộc về hồ sơ nhận dòng đó trong lần nhập mới. Tệp có các đối tượng Excel nâng cao như hình vẽ hoặc bảng tổng hợp cần được xử lý riêng.
+
 ## 5. Sao lưu, khôi phục và nâng cấp
 
-1. Lưu hồ sơ đang sửa. Vào **Dữ liệu → Tạo bản sao lưu…** và lưu tệp `.wsbackup` ở nơi có quyền truy cập phù hợp. Bản sao chứa hồ sơ, thiết lập ghép cột, lựa chọn và biểu mẫu Word. Giữ riêng các tệp nhập và tài liệu đã xuất.
+1. Lưu hồ sơ đang sửa. Vào **Dữ liệu → Tạo bản sao lưu…** và lưu tệp `.wsbackup` ở nơi có quyền truy cập phù hợp. Bản sao chứa hồ sơ, thiết lập ghép cột, bộ biểu mẫu, trường bắt buộc, lựa chọn và biểu mẫu Word. Giữ riêng các tệp nhập và tài liệu đã xuất.
 2. Khi cần khôi phục, chọn **Dữ liệu → Khôi phục từ bản sao…**. Chọn tệp, kiểm tra số hồ sơ và mẫu trên màn hình xem trước rồi xác nhận một thư mục mới.
 3. Mở dữ liệu vừa khôi phục bằng đường dẫn thư mục đó. Thay đường dẫn trong lệnh dưới đây bằng thư mục bạn đã chọn.
 
@@ -75,14 +99,14 @@ Chọn **Giao diện → Sáng**, **Tối** hoặc **Theo hệ thống**. Lựa 
 
 ## Kiểm tra gói tải về
 
-Đặt ZIP và tệp `.sha256` từ cùng nguồn phát hành trong một thư mục. Ví dụ dưới đây dùng bản 1.1.4.
+Đặt ZIP và tệp `.sha256` từ cùng nguồn phát hành trong một thư mục. Ví dụ dưới đây dùng bản 1.3.0.
 
 ```powershell
-$package = Get-Item -LiteralPath '.\word-support-1.1.4-windows.zip'
+$package = Get-Item -LiteralPath '.\word-support-1.3.0-windows.zip'
 $expected = (Get-Content -LiteralPath ($package.FullName + '.sha256') -Raw).Split(' ')[0]
 $actual = (Get-FileHash -LiteralPath $package.FullName -Algorithm SHA256).Hash
 if ($actual -ne $expected) { throw 'SHA-256 không khớp. Hãy tải lại gói.' }
-Expand-Archive -LiteralPath $package.FullName -DestinationPath '.\WordSupport-1.1.4'
+Expand-Archive -LiteralPath $package.FullName -DestinationPath '.\WordSupport-1.3.0'
 ```
 
 Gói phát hành chứa ứng dụng và hướng dẫn. Hồ sơ và biểu mẫu nghiệp vụ được bàn giao riêng. Xem [ghi chú phát hành](CHANGELOG.md) để biết các thay đổi theo phiên bản.

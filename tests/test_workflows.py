@@ -133,6 +133,59 @@ class WorkflowTests(unittest.TestCase):
         self.assertTrue(store.backup())
         self.assertEqual(target.read_bytes(), target.with_suffix(".json.bak").read_bytes())
 
+    def test_template_required_fields_are_optional_in_legacy_store_and_save_atomically(self):
+        path = self.root / "data.json"
+        path.write_text('{"records": [], "ticked": []}', encoding="utf-8")
+        store = Store(path)
+        self.assertEqual(store.template_required_fields, {})
+        store.save_required_fields({"Nhóm/Mẫu.docx": ["Họ và tên", "Mã"]})
+        reopened = Store(path)
+        self.assertEqual(reopened.template_required_fields, {"Nhóm/Mẫu.docx": ["Họ và tên", "Mã"]})
+        with self.assertRaises(ValueError):
+            reopened.save_required_fields({"../Mẫu.docx": ["Mã"]})
+        with self.assertRaises(ValueError):
+            reopened.save_required_fields({"Mẫu.docx": ["Mã", "Mã"]})
+        with patch.object(reopened, "save", side_effect=OSError("Ghi thất bại")):
+            with self.assertRaises(OSError):
+                reopened.save_required_fields({})
+        self.assertEqual(reopened.template_required_fields, store.template_required_fields)
+        reopened.save_required_fields({})
+        self.assertEqual(Store(path).template_required_fields, {})
+
+    def test_template_set_round_trip_and_legacy_defaults(self):
+        path = self.root / "data.json"
+        path.write_text('{"records": [], "ticked": ["C.docx"]}', encoding="utf-8")
+        store = Store(path)
+        self.assertEqual((store.template_sets, store.active_template_set), ({}, ""))
+        paths = ["Nhóm/B.docx", "A.docx"]
+        store.save_template_sets({"Công việc": paths}, "Công việc")
+        paths.reverse()
+        reopened = Store(path)
+        self.assertEqual(reopened.template_sets, {"Công việc": ["Nhóm/B.docx", "A.docx"]})
+        self.assertEqual(reopened.active_template_set, "Công việc")
+        self.assertEqual(reopened.ticked, ["C.docx"])
+
+    def test_template_set_rejects_empty_duplicate_or_unsafe_paths(self):
+        store = Store(self.root / "data.json")
+        for sets, active in (
+            ({"Bộ": []}, "Bộ"), ({"Bộ": ["A.docx", "A.docx"]}, "Bộ"),
+            ({"Bộ": ["A.docx"], "BỘ": ["B.docx"]}, "Bộ"),
+            ({"Bộ": ["../A.docx"]}, "Bộ"), ({"Bộ": ["C:/A.docx"]}, "Bộ"),
+            ({"Bộ": ["A.docx"]}, "Bộ khác"),
+        ):
+            with self.subTest(sets=sets, active=active), self.assertRaises(ValueError):
+                store.save_template_sets(sets, active)
+        self.assertFalse(store.path.exists())
+
+    def test_stale_template_set_edit_keeps_other_writer(self):
+        path = self.root / "data.json"
+        stale, other = Store(path), Store(path)
+        other.save_template_sets({"Bộ khác": ["B.docx"]}, "Bộ khác")
+        with self.assertRaises(OSError):
+            stale.save_template_sets({"Bộ của tôi": ["A.docx"]}, "Bộ của tôi")
+        self.assertEqual((stale.template_sets, stale.active_template_set), ({}, ""))
+        self.assertEqual(Store(path).template_sets, {"Bộ khác": ["B.docx"]})
+
     def test_split_tag_in_merge_cell_header_and_hyperlink(self):
         source, output = self.root / "source.docx", self.root / "output.docx"
         doc = Document()

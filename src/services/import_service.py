@@ -12,7 +12,7 @@ from datetime import date, datetime, time
 from src.services.task_service import TaskCancelled
 from src.services.storage_service import DUP_RENAME, DUP_SKIP, DUP_UPDATE, ImportBatch, ImportRow, plan_import
 from src.services.word_service import is_date_field, normalize_date
-from src.utils.file_utils import staged_file, validate_office_archive
+from src.utils.file_utils import file_digest, staged_file, validate_office_archive
 from src.utils.text_utils import fold
 
 MAX_COLS = 256
@@ -34,6 +34,7 @@ class Table:
     numeric_cells: dict[int, tuple[int, ...]] = field(default_factory=dict)
     error_cells: dict[int, tuple[int, ...]] = field(default_factory=dict)
     scope_notice: str = ""
+    xlsx_source: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -109,14 +110,23 @@ def _read_xlsx(path, task):
         from openpyxl import load_workbook
     except ImportError as exc:
         raise RuntimeError("Chưa cài openpyxl. Hãy cài các thư viện trong requirements.txt.") from exc
+    path = os.path.realpath(path)
+    link_source = os.path.splitext(path)[1].lower() == ".xlsx"
     try:
         with open(path, "rb") as stream:
             validate_office_archive(stream)
             if task is not None:
                 task.checkpoint()
+            revision = file_digest(stream) if link_source else None
             wb = load_workbook(stream, read_only=True, data_only=True, keep_links=False)
             try:
-                return _read_sheet(wb.worksheets, task)
+                table = _read_sheet(wb.worksheets, task)
+                if link_source:
+                    if file_digest(stream) != revision:
+                        raise RuntimeError("Tệp Excel đã thay đổi trong lúc đọc. Hãy nhập lại.")
+                    table.xlsx_source = {"path": path, "sheet": wb.worksheets[0].title,
+                                         "revision": revision}
+                return table
             finally:
                 wb.close()
     except (PermissionError, RuntimeError, TaskCancelled):
@@ -264,6 +274,14 @@ def read_table(path, *, task=None):
 # ============================================================ KHỚP CỘT -> TRƯỜNG
 # mapping: {chỉ số cột: đích}. Đích là tên trường, TARGET_NAME (cột tên hồ sơ) hoặc None (bỏ qua cột).
 TARGET_NAME = "__ten_ho_so__"
+
+
+def xlsx_source_mapping(table, mapping):
+    if table.xlsx_source:
+        columns = {"" if key == TARGET_NAME else key: column + 1
+                   for column, key in mapping.items() if key is not None}
+        return {**table.xlsx_source, "columns": columns}
+    return None
 
 
 def auto_mapping(table, known_fields, aliases=None):
@@ -463,8 +481,9 @@ MODE_LABELS = {
 class ImportSelection:
     """Trạng thái tick từng dòng trong bảng xem trước (không phụ thuộc giao diện)."""
 
-    def __init__(self, records, existing_names):
+    def __init__(self, records, existing_names, row_numbers=None):
         self.records = records
+        self.row_numbers = row_numbers or [None] * len(records)
         seen = set(existing_names)
         self.dup = []                       # dòng này trùng tên với hồ sơ cũ / dòng trước trong file
         for rec in records:
@@ -494,8 +513,8 @@ class ImportSelection:
     def confirm(self, plan, revision):
         """Đóng băng chính những dòng và hành động đã hiển thị ở bản xem trước."""
         return ImportBatch(revision, tuple(
-            ImportRow(record["name"], tuple(record["values"].items()), *item)
-            for record, item in zip(self.records, plan, strict=True) if item is not None
+            ImportRow(record["name"], tuple(record["values"].items()), *item, line)
+            for record, item, line in zip(self.records, plan, self.row_numbers, strict=True) if item is not None
         ))
 
     def plan(self, mode, existing_names):

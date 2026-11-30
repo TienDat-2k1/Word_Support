@@ -37,7 +37,8 @@ def show_export_results(window, rows, output, notice=""):
         QTreeWidgetItem(tree, [row.name, status])
 
     def selected():
-        return [rows[tree.indexOfTopLevelItem(item)] for item in tree.selectedItems()]
+        indexes = sorted(tree.indexOfTopLevelItem(item) for item in tree.selectedItems())
+        return [rows[index] for index in indexes]
 
     def remember(names):
         if names:

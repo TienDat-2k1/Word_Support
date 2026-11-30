@@ -1,15 +1,14 @@
-"""Lưu hồ sơ, lịch sử nhập (để gợi ý), lựa chọn lần trước."""
+"""Lưu hồ sơ, lịch sử nhập, lựa chọn và bộ biểu mẫu."""
 import hashlib
 import json
 import os
 import tempfile
-from contextlib import contextmanager
 from dataclasses import dataclass
 from itertools import chain
 from pathlib import Path
 
 from src.config import DATA_FILE, LEGACY_DATA_FILENAME
-from src.utils.file_utils import reserve_path, staged_file
+from src.utils.file_utils import reserve_path, staged_file, write_lock
 from src.utils.text_utils import fold
 
 
@@ -29,6 +28,7 @@ class ImportRow:
     values: tuple[tuple[str, str], ...]
     action: str
     target_name: str
+    source_line: int | None = None
 
 
 @dataclass(frozen=True)
@@ -78,20 +78,64 @@ def _read_bytes(path):
         return None
 
 
-@contextmanager
-def _write_lock(path):
-    """Khóa giữa các tiến trình. Hệ điều hành nhả khóa khi tiến trình thoát."""
-    with open(str(path) + ".lock", "a+b") as lock:
-        if os.name == "nt":
-            import msvcrt
+def _valid_template_path(path):
+    if not isinstance(path, str) or not path.lower().endswith(".docx"):
+        return False
+    parts = path.split("/")
+    return (len(parts) <= 2 and all(part not in {"", ".", ".."} for part in parts)
+            and not any(char in path for char in "\\:\x00"))
 
-            lock.seek(0)
-            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
 
-            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        yield
+def _valid_required_fields(rules):
+    return isinstance(rules, dict) and all(
+        _valid_template_path(path) and isinstance(fields, list) and bool(fields)
+        and all(isinstance(field, str) and field.strip() and field == field.strip() for field in fields)
+        and len(fields) == len(set(fields))
+        for path, fields in rules.items()
+    )
+
+
+def _valid_template_sets(sets, active):
+    if not isinstance(sets, dict) or not isinstance(active, str) or (active and active not in sets):
+        return False
+    names = set()
+    for name, paths in sets.items():
+        if not isinstance(name, str) or not name or name != name.strip() or name.casefold() in names:
+            return False
+        names.add(name.casefold())
+        if not isinstance(paths, list) or not paths:
+            return False
+        if not all(_valid_template_path(path) for path in paths) or len(paths) != len(set(paths)):
+            return False
+    return True
+
+
+def _valid_digest(value):
+    return (isinstance(value, str) and len(value) == 64
+            and all(char in "0123456789abcdef" for char in value))
+
+
+def _valid_xlsx_source(source):
+    if not isinstance(source, dict):
+        return False
+    path, sheet, row = (source.get(key) for key in ("path", "sheet", "row"))
+    columns, edited = source.get("columns"), source.get("edited")
+    return (isinstance(path, str) and "\x00" not in path and Path(path).is_absolute()
+            and Path(path).suffix.lower() == ".xlsx"
+            and isinstance(sheet, str) and bool(sheet)
+            and type(row) is int and 1 <= row <= 1048576
+            and _valid_digest(source.get("revision"))
+            and isinstance(columns, dict) and bool(columns)
+            and all(type(column) is int and 1 <= column <= 16384 for column in columns.values())
+            and len(columns) == len(set(columns.values()))
+            and isinstance(edited, list) and all(isinstance(key, str) and key in columns for key in edited))
+
+
+def _valid_xlsx_writebacks(writebacks):
+    return isinstance(writebacks, dict) and all(
+        isinstance(entry, dict) and all(_valid_digest(entry.get(key)) for key in ("origin", "before", "after"))
+        for entry in writebacks.values()
+    )
 
 
 def _valid_data(data):
@@ -107,13 +151,16 @@ def _valid_data(data):
     history = data.get("history", {})
     return (
         isinstance(records, list)
-        and all(isinstance(r, dict) and isinstance(r.get("name"), str)
-                and string_map(r.get("values")) for r in records)
+        and all(isinstance(r, dict) and isinstance(r.get("name"), str) and string_map(r.get("values"))
+                and ("xlsx_source" not in r or _valid_xlsx_source(r["xlsx_source"])) for r in records)
         and isinstance(history, dict) and all(strings(v) for v in history.values())
         and strings(data.get("ticked", []))
         and isinstance(data.get("out_dir", ""), str)
         and string_map(data.get("aliases", {}))
         and strings(data.get("ignored_cols", []))
+        and _valid_template_sets(data.get("template_sets", {}), data.get("active_template_set", ""))
+        and _valid_required_fields(data.get("template_required_fields", {}))
+        and _valid_xlsx_writebacks(data.get("xlsx_writebacks", {}))
     )
 
 
@@ -137,9 +184,13 @@ class Store:
         self.records = []   # [{"name": str, "values": {trường: giá trị}}]
         self.history = {}   # {trường: [giá trị mới nhất ở đầu]}
         self.ticked = []    # tên file mẫu đang được tick
+        self.template_sets = {}
+        self.active_template_set = ""
+        self.template_required_fields = {}
         self.out_dir = ""
         self.aliases = {}      # {tên cột chuẩn hóa: trường} - cách ghép cột đã nhớ khi nhập Excel/CSV
         self.ignored_cols = [] # tên cột chuẩn hóa mà người dùng đã chủ động bỏ qua
+        self.xlsx_writebacks = {}
         self.load()
 
     def load(self):
@@ -163,9 +214,13 @@ class Store:
         self.records = data.get("records", [])
         self.history = data.get("history", {})
         self.ticked = data.get("ticked", [])
+        self.template_sets = data.get("template_sets", {})
+        self.active_template_set = data.get("active_template_set", "")
+        self.template_required_fields = data.get("template_required_fields", {})
         self.out_dir = data.get("out_dir", "")
         self.aliases = data.get("aliases", {})
         self.ignored_cols = data.get("ignored_cols", [])
+        self.xlsx_writebacks = data.get("xlsx_writebacks", {})
 
     @property
     def revision(self):
@@ -186,14 +241,17 @@ class Store:
             raise OSError(self.load_error)
         data = {**self._original, "records": self.records, "history": self.history,
                 "ticked": self.ticked, "out_dir": self.out_dir,
-                "aliases": self.aliases, "ignored_cols": self.ignored_cols}
+                "template_sets": self.template_sets, "active_template_set": self.active_template_set,
+                "template_required_fields": self.template_required_fields,
+                "aliases": self.aliases, "ignored_cols": self.ignored_cols,
+                "xlsx_writebacks": self.xlsx_writebacks}
         raw = json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8")
         revision = _fingerprint(raw)
         if not before_import and revision == self._revision:
             return
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         backup_path = None
-        with _write_lock(self.path):
+        with write_lock(self.path):
             previous = self._read_current()
             if before_import:
                 filename = self.path.name + ".before-import.bak"
@@ -207,6 +265,30 @@ class Store:
                 self._replace_file(raw)
                 self._revision, self._legacy_revision = revision, None
         return backup_path
+
+    def save_template_sets(self, sets, active):
+        """Ghi tên, thứ tự và bộ đang dùng trong cùng giao dịch với kho hồ sơ."""
+        if not _valid_template_sets(sets, active):
+            raise ValueError("Tên bộ phải khác nhau và mỗi bộ cần ít nhất một mẫu Word hợp lệ.")
+        previous = self.template_sets, self.active_template_set
+        self.template_sets = {name: paths.copy() for name, paths in sets.items()}
+        self.active_template_set = active
+        try:
+            self.save()
+        except OSError:
+            self.template_sets, self.active_template_set = previous
+            raise
+
+    def save_required_fields(self, rules):
+        if not _valid_required_fields(rules):
+            raise ValueError("Cấu hình trường bắt buộc không hợp lệ.")
+        previous = self.template_required_fields
+        self.template_required_fields = {path: fields.copy() for path, fields in rules.items()}
+        try:
+            self.save()
+        except OSError:
+            self.template_required_fields = previous
+            raise
 
     def _replace_file(self, raw):
         temp_path = None
@@ -230,6 +312,16 @@ class Store:
             index = len(records)
             self.records.append(record)
         else:
+            previous = records[index]
+            source = previous.get("xlsx_source")
+            if source:
+                edited = set(source["edited"])
+                for key in source["columns"]:
+                    old = previous["values"].get(key, "") if key else previous["name"]
+                    new = record["values"].get(key, "") if key else record["name"]
+                    if old != new:
+                        edited.add(key)
+                record = {**record, "xlsx_source": {**source, "edited": sorted(edited)}}
             self.records[index] = record
         for field, value in record["values"].items():
             self.add_history(field, value)
@@ -286,7 +378,7 @@ class Store:
         if self.load_error:
             return False
         try:
-            with _write_lock(self.path):
+            with write_lock(self.path):
                 raw = self._read_current()
                 if raw is not None:
                     with staged_file(str(self.path) + ".bak") as staging:
@@ -301,11 +393,18 @@ class Store:
     def plan(self, records, mode):
         return plan_import(self.names(), records, mode)
 
-    def commit_import(self, batch, aliases, ignored):
+    def commit_import(self, batch, aliases, ignored, xlsx_source=None):
         """Ghi đúng kế hoạch đã xác nhận và cách ghép cột trong cùng lần lưu."""
         if batch.revision != self.revision:
             raise ImportConflict("Dữ liệu đã thay đổi sau khi xem trước. Hãy xem lại kế hoạch nhập.")
         records = [{"name": row.source_name, "values": dict(row.values)} for row in batch.rows]
+        if xlsx_source:
+            path = xlsx_source["path"]
+            revision = self.xlsx_origin(path, xlsx_source["revision"])
+            for record, row in zip(records, batch.rows, strict=True):
+                if row.source_line is not None:
+                    record["xlsx_source"] = {**xlsx_source, "revision": revision,
+                                             "row": row.source_line, "edited": []}
         plan = [(row.action, row.target_name) for row in batch.rows]
         return self._apply_import(records, plan, aliases, ignored, before_import=True)
 
@@ -319,26 +418,42 @@ class Store:
         old_records, old_aliases, old_ignored = self.records, self.aliases, self.ignored_cols
         work = [{**record, "values": dict(record["values"])} for record in old_records]
         positions = {}
+        source_positions = {}
         for i, record in enumerate(work):
             positions.setdefault(record["name"], i)
+            if source := record.get("xlsx_source"):
+                source_positions[(source["path"], source["sheet"], source["row"])] = i
         out = {"added": 0, "updated": 0, "renamed": 0, "skipped": [], "updated_names": []}
         for rec, (action, name) in zip(records, plan, strict=True):
             if action == "skip":
                 out["skipped"].append(rec["name"])
+                continue
             elif action == "update":
                 if name not in positions:
                     raise ImportConflict("Hồ sơ cần cập nhật đã thay đổi. Hãy xem lại kế hoạch nhập.")
-                work[positions[name]]["values"].update(rec["values"])
+                index = positions[name]
+                work[index]["values"].update(rec["values"])
                 out["updated"] += 1
                 out["updated_names"].append(name)
             elif action in ("add", "rename"):
                 if name in positions:
                     raise ImportConflict("Tên đích đã tồn tại. Hãy xem lại kế hoạch nhập.")
-                positions[name] = len(work)
+                index = positions[name] = len(work)
                 work.append({"name": name, "values": dict(rec["values"])})
                 out["renamed" if action == "rename" else "added"] += 1
             else:
                 raise ValueError(f"Hành động nhập không hợp lệ: {action}")
+
+            previous_source = work[index].pop("xlsx_source", None)
+            if previous_source:
+                key = (previous_source["path"], previous_source["sheet"], previous_source["row"])
+                source_positions.pop(key, None)
+            if source := rec.get("xlsx_source"):
+                key = (source["path"], source["sheet"], source["row"])
+                if key in source_positions:
+                    work[source_positions[key]].pop("xlsx_source", None)
+                source_positions[key] = index
+                work[index]["xlsx_source"] = source
         if not (out["added"] or out["updated"] or out["renamed"]):
             return out
 
@@ -353,6 +468,22 @@ class Store:
             self.records, self.aliases, self.ignored_cols = old_records, old_aliases, old_ignored
             raise
         return out
+
+    def xlsx_origin(self, path, revision):
+        writeback = self.xlsx_writebacks.get(path)
+        if writeback and revision in (writeback["before"], writeback["after"]):
+            return writeback["origin"]
+        return revision
+
+    def register_xlsx_writeback(self, path, origin, before, after):
+        """Chấp nhận cả phiên bản trước và sau nếu việc thay tệp bị gián đoạn."""
+        previous = self.xlsx_writebacks
+        self.xlsx_writebacks = {**previous, path: {"origin": origin, "before": before, "after": after}}
+        try:
+            self.save()
+        except (OSError, ValueError):
+            self.xlsx_writebacks = previous
+            raise
 
     def add_records(self, records):
         """Tương thích giai đoạn 1: thêm hồ sơ mới, bỏ qua trùng tên. Trả về (số đã thêm, tên bị bỏ qua)."""

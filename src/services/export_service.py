@@ -15,26 +15,28 @@ class ExportResult:
     stopped: bool = False
 
 
-def check_export(names, values, *, task=None):
+def check_export(names, values, required_fields=None, *, task=None):
     names = list(names)
+    required_fields = required_fields or {}
     reports = {}
     for name in names:
         if task is not None:
             task.checkpoint()
             task.report(len(reports), len(names), f"Đang kiểm tra {name}")
-        reports[name] = check_values(inspect_named_template(name), values)
+        reports[name] = check_values(inspect_named_template(name), values, required_fields.get(name, ()))
     if task is not None:
         task.checkpoint()
         task.report(len(reports), len(names), "Đã kiểm tra biểu mẫu")
     return reports
 
 
-def _export_one(name, values, rec_name, out_dir, approved_missing):
+def _export_one(name, values, rec_name, out_dir, approved_missing, required):
     try:
         doc = open_document(tpl_path(name))
-        report = check_values(inspect_document(doc), values)
-        if report.errors:
-            reason = "\n".join(f"{issue.location} — {issue.message}" for issue in report.errors)
+        report = check_values(inspect_document(doc), values, required)
+        errors = report.errors + report.required_issues
+        if errors:
+            reason = "\n".join(f"{issue.location} — {issue.message}" for issue in errors)
             return ExportResult(name, error=reason)
         if approved_missing is not None:
             unapproved = [field for field in report.missing
@@ -53,17 +55,18 @@ def _export_one(name, values, rec_name, out_dir, approved_missing):
         return ExportResult(name, error=f"Không thể xuất mẫu. {exc}")
 
 
-def export_batch(names, values, rec_name, out_dir, approved_missing, *, task=None):
+def export_batch(names, values, rec_name, out_dir, approved_missing, required_fields=None, *, task=None):
     """Chỉ dừng giữa hai tệp. Mỗi mẫu có kết quả đúng với phần đã xử lý."""
     names = list(names)
     results = []
+    required_fields = required_fields or {}
     for index, name in enumerate(names):
         if task is not None:
             if task.stop_requested:
                 results.extend(ExportResult(pending, stopped=True) for pending in names[index:])
                 break
             task.report(index, len(names), f"Đang xuất {name}")
-        results.append(_export_one(name, values, rec_name, out_dir, approved_missing))
+        results.append(_export_one(name, values, rec_name, out_dir, approved_missing, required_fields.get(name, ())))
         if task is not None:
             task.report(index + 1, len(names), f"Đã xử lý {index + 1}/{len(names)} mẫu")
     return results

@@ -117,7 +117,7 @@ class PreviewRows(QAbstractTableModel):
         super().__init__(parent)
         self.result = result
         self.existing = existing_names
-        self.selection = services.ImportSelection(result.records, existing_names)
+        self.selection = services.ImportSelection(result.records, existing_names, result.row_numbers)
         self.mode = services.DUP_SKIP
         self.plan = self.selection.plan(self.mode, self.existing)
         self.samples = [" · ".join(list(row["values"].values())[:3])[:140] for row in result.records]
@@ -310,7 +310,8 @@ def import_records(window):
             break
         aliases, ignored = services.learn_columns(table, mapping)
         outcome = window._run_task("Đang sao lưu và ghi hồ sơ…", store.commit_import,
-                                   batch, aliases, ignored, cancellable=False)
+                                   batch, aliases, ignored, services.xlsx_source_mapping(table, mapping),
+                                   cancellable=False)
     except TaskCancelled:
         window.statusBar().showMessage("Đã hủy nhập trước khi ghi")
         return

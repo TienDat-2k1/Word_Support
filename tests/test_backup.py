@@ -31,6 +31,9 @@ class BackupTests(unittest.TestCase):
             "ticked": ["Nhóm/Mẫu.docx"],
             "aliases": {"ma ho so": "Mã"},
             "ignored_cols": ["nhap thu"],
+            "template_sets": {"Quy trình thử": ["Nhóm/Mẫu.docx"]},
+            "active_template_set": "Quy trình thử",
+            "template_required_fields": {"Nhóm/Mẫu.docx": ["Mã"]},
         }
 
     def write_source(self, name="data.json"):

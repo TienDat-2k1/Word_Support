@@ -1,5 +1,17 @@
 # Ghi chú phát hành Word Support
 
+## 1.3.0
+
+- Khai báo trường bắt buộc theo từng mẫu Word và hiển thị số trường còn cần sửa.
+- Xem các trường cần hoàn tất theo mẫu và nhảy trực tiếp tới ô nhập.
+- Kiểm tra cấu hình trường bắt buộc trước khi xuất và kiểm tra lại khi ghi từng tài liệu. Bản sao lưu chứa cấu hình của các mẫu.
+
+## 1.2.0
+
+- Lưu bộ biểu mẫu theo từng công việc với thứ tự xuất riêng.
+- Chọn, sửa tên, đổi thứ tự hoặc xóa bộ ngay từ ngăn biểu mẫu. Kho hồ sơ ghi nhớ bộ đang dùng và lưu cùng bản sao lưu.
+- Cảnh báo khi bộ thiếu tệp và giữ khả năng chọn mẫu thủ công.
+
 ## 1.1.4
 
 - Viết lại README theo trình tự cài đặt, thêm mẫu, quản lý hồ sơ, xuất Word, nhập Excel/CSV và sao lưu.

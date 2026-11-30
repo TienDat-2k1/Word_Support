@@ -111,6 +111,7 @@ def move_template(window, name):
     if not name:
         return
     old = tpl_group(name)
+    rule_error = None
     try:
         group = _group(window, old)
         if group is None or group == old:
@@ -124,8 +125,23 @@ def move_template(window, name):
             if reserved.name != target.name:
                 raise FileExistsError("Nhóm đích vừa nhận mẫu cùng tên.")
             source.replace(reserved)
+            rules = window.store.template_required_fields.copy()
+            if name in rules:
+                rules[renamed] = rules.pop(name)
+                try:
+                    window.store.save_required_fields(rules)
+                except (OSError, ValueError) as exc:
+                    rule_error = str(exc)
+                    try:
+                        reserved.rename(source)
+                    except OSError as error:
+                        rule_error += f"\nTệp đang ở {reserved}. Không thể chuyển lại. {error}"
     except (OSError, ValueError) as exc:
         QMessageBox.warning(window, "Không chuyển được mẫu", str(exc))
+        return
+    if rule_error is not None:
+        QMessageBox.warning(window, "Không chuyển được cấu hình trường bắt buộc", rule_error)
+        window.refresh_templates()
         return
     _clear_group(old)
     window.refresh_templates([renamed if item == name else item for item in window.selected_templates()])
@@ -135,8 +151,11 @@ def remove_template(window, name):
     if not name:
         return
     buttons = QMessageBox.StandardButton
-    answer = QMessageBox.question(window, "Xóa biểu mẫu", f"Xóa vĩnh viễn mẫu “{name}”?",
-                                  buttons.Yes | buttons.No, buttons.No)
+    message = f"Xóa vĩnh viễn mẫu “{name}”?"
+    linked = sum(name in paths for paths in window.store.template_sets.values())
+    if linked:
+        message += f"\nMẫu này thuộc {linked} bộ. Cần sửa các bộ đó trước khi xuất lại."
+    answer = QMessageBox.question(window, "Xóa biểu mẫu", message, buttons.Yes | buttons.No, buttons.No)
     if answer != buttons.Yes:
         return
     try:
@@ -166,7 +185,8 @@ def check_templates(window):
         QMessageBox.information(window, "Chưa có mẫu", "Thêm một tệp Word để kiểm tra.")
         return
     try:
-        reports = window._run_task("Đang kiểm tra biểu mẫu…", check_export, names, window._snapshot()[1])
+        reports = window._run_task("Đang kiểm tra biểu mẫu…", check_export, names, window._snapshot()[1],
+                                   window.store.template_required_fields)
     except TaskCancelled:
         return
     lines = [SCOPE, ""]
@@ -174,9 +194,11 @@ def check_templates(window):
         lines.append(name)
         lines.extend(f"  {'Lỗi' if issue.error else 'Lưu ý'} · {issue.location} — {issue.message}"
                      for issue in report.issues)
-        if report.missing:
-            lines.append("  Trường trống — " + ", ".join(report.missing))
-        if not report.issues and not report.missing:
+        lines.extend(f"  Bắt buộc · {issue.location} — {issue.message}" for issue in report.required_issues)
+        optional = [field for field in report.missing if field not in window.store.template_required_fields.get(name, ())]
+        if optional:
+            lines.append("  Trường trống — " + ", ".join(optional))
+        if not report.issues and not report.missing and not report.required_issues:
             lines.append("  Hợp lệ")
         lines.append("")
     show_report(window, "Kiểm tra biểu mẫu", "\n".join(lines))

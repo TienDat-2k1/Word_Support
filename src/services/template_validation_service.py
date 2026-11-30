@@ -36,6 +36,7 @@ class TemplateReport:
     issues: tuple[TemplateIssue, ...] = ()
     missing: tuple[str, ...] = ()
     readable: bool = True
+    required_issues: tuple[TemplateIssue, ...] = ()
 
     @property
     def errors(self):
@@ -115,10 +116,29 @@ def inspect_document(doc):
     return TemplateReport(tuple(fields), tuple(date_fields), tuple(dict.fromkeys(issues)))
 
 
-def check_values(report, values):
+def check_required_fields(report, values, required):
+    if not report.readable:
+        return ()
+    issues = []
+    for field in required:
+        value = (values.get(field) or "").strip()
+        if field not in report.fields:
+            message = "Thẻ không còn trong mẫu. Hãy sửa cấu hình trường bắt buộc."
+        elif not value:
+            message = "Chưa nhập giá trị bắt buộc."
+        elif field in report.date_fields and parse_date(value) is None:
+            message = "Cần nhập ngày hợp lệ theo dạng dd/mm/yyyy."
+        else:
+            continue
+        issues.append(TemplateIssue(field, message))
+    return tuple(issues)
+
+
+def check_values(report, values, required=()):
     missing = tuple(field for field in report.fields if not (values.get(field) or "").strip())
     invalid_dates = tuple(
         TemplateIssue(field, "Nhập ngày hợp lệ theo dạng dd/mm/yyyy để tách ngày, tháng hoặc năm.")
         for field in report.date_fields if field not in missing and parse_date(values[field]) is None
     )
-    return replace(report, issues=report.issues + invalid_dates, missing=missing)
+    return replace(report, issues=report.issues + invalid_dates, missing=missing,
+                   required_issues=check_required_fields(report, values, required))

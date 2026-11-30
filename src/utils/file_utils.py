@@ -1,3 +1,4 @@
+import hashlib
 import os
 import re
 import subprocess
@@ -32,6 +33,30 @@ def staged_file(path):
         os.replace(staging, target)
     finally:
         staging.unlink(missing_ok=True)
+
+
+def file_digest(stream):
+    """Băm nội dung tệp và đưa con trỏ về đầu."""
+    stream.seek(0)
+    digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    stream.seek(0)
+    return digest
+
+
+@contextmanager
+def write_lock(path):
+    """Khóa ghi giữa các tiến trình của ứng dụng."""
+    with open(str(path) + ".lock", "a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
 
 
 @contextmanager

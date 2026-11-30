@@ -819,7 +819,8 @@
     ]
   },
   "ticked": [
-    "3. Lấy lời khai/3. 140. Biên bản ghi lời khai - LD.62.docx"
+    "3. Biên bản/3. 142. Biên bản nhận dạng.docx",
+    "3. Biên bản/3. 142. Bản ảnh nhận dạng.docx"
   ],
   "out_dir": "C:/Users/Admin/Downloads",
   "aliases": {
@@ -851,5 +852,14 @@
     "yob",
     "yoid",
     "yokx"
-  ]
+  ],
+  "template_sets": {
+    "Nhận dạng": [
+      "3. Biên bản/3. 142. Biên bản nhận dạng.docx",
+      "3. Biên bản/3. 142. Bản ảnh nhận dạng.docx"
+    ]
+  },
+  "active_template_set": "Nhận dạng",
+  "template_required_fields": {},
+  "xlsx_writebacks": {}
 }

@@ -32,6 +32,31 @@ class WordExportTests(unittest.TestCase):
         doc.save(path)
         return path
 
+    def test_required_fields_block_export_even_when_empty_fields_are_approved(self):
+        path = self.make_doc("Mẫu.docx", "{{Mã}} {{Ngày sinh|năm}} {{Ghi chú}}")
+        rules = {path.name: ["Mã", "Ngày sinh"]}
+        values = {"Mã": "  ", "Ngày sinh": "31/02/2000"}
+        report = check_export([path.name], values, rules)[path.name]
+        self.assertEqual([issue.location for issue in report.required_issues], ["Mã", "Ngày sinh"])
+        approved = {path.name: report.missing}
+        result, = export_batch([path.name], values, "A", self.out, approved, rules)
+        self.assertIsNone(result.path)
+        self.assertEqual(list(self.out.iterdir()), [])
+        values = {"Mã": "007", "Ngày sinh": "29/02/2000"}
+        result, = export_batch([path.name], values, "A", self.out, approved, rules)
+        self.assertIsNone(result.error)
+        self.assertEqual(Document(result.path).paragraphs[0].text.strip(), "007 2000")
+
+    def test_removed_required_tag_is_detected_at_write_time(self):
+        path = self.make_doc("Mẫu.docx", "{{Mã}}")
+        rules = {path.name: ["Mã"]}
+        values = {"Mã": "007"}
+        self.assertFalse(check_export([path.name], values, rules)[path.name].required_issues)
+        self.make_doc(path.name, "{{Tên}}")
+        result, = export_batch([path.name], values, "A", self.out, {path.name: ("Tên",)}, rules)
+        self.assertIn("Thẻ không còn trong mẫu", result.error)
+        self.assertIsNone(result.path)
+
     def test_supported_parts_keep_formatting_and_date_variants(self):
         doc = Document()
         paragraph = doc.add_paragraph()
