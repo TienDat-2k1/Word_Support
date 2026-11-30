@@ -1,7 +1,7 @@
 """Đọc thẻ {{...}} và điền dữ liệu vào file Word."""
 import re
 from bisect import bisect_right
-from datetime import date, datetime
+from datetime import date
 
 from docx import Document
 from docx.oxml import OxmlElement
@@ -9,7 +9,8 @@ from docx.oxml.ns import qn
 from docx.blkcntnr import BlockItemContainer
 from docx.table import Table
 
-from src.config import TAG, AUTO_KEYS, DATE_KEYWORDS
+from src.config import AUTO_KEYS, TAG
+from src.utils.date_utils import is_date_field, normalize_date, parse_date
 from src.utils.file_utils import validate_office_archive
 from src.utils.text_utils import fold
 
@@ -23,37 +24,6 @@ def auto_values():
         "month": f"{t.month:02d}",
         "year": str(t.year),
     }
-
-
-# ------------------------------------------------------------ chuẩn hóa ngày
-_DATE_SEP = re.compile(r"^(\d{1,2})[/\-.\s](\d{1,2})[/\-.\s](\d{4})$")
-_DATE_COMPACT = re.compile(r"^(\d{2})(\d{2})(\d{4})$")
-
-
-def is_date_field(name):
-    """Trường có tên chứa 'ngày' (không phân biệt dấu) được coi là trường ngày."""
-    n = fold(name)
-    return any(k in n for k in DATE_KEYWORDS)
-
-
-def parse_date(s):
-    """'11/2/2026' -> (11, 2, 2026). Không phải ngày hợp lệ -> None."""
-    s = (s or "").strip()
-    m = _DATE_SEP.match(s) or _DATE_COMPACT.match(s)
-    if not m:
-        return None
-    d, mo, y = (int(x) for x in m.groups())
-    try:
-        datetime(y, mo, d)  # kiểm tra ngày có tồn tại không
-    except ValueError:
-        return None
-    return d, mo, y
-
-
-def normalize_date(s):
-    """'11/2/2026' -> '11/02/2026'. Không phải ngày hợp lệ thì trả nguyên văn."""
-    p = parse_date(s)
-    return f"{p[0]:02d}/{p[1]:02d}/{p[2]}" if p else (s or "").strip()
 
 
 # Tách ngày/tháng/năm:  {{Ngày sinh|ngày}}  {{Ngày sinh|tháng}}  {{Ngày sinh|năm}}
@@ -84,12 +54,10 @@ def iter_paragraphs(container):
         if not isinstance(item, Table):
             yield item
             continue
-        seen = set()
-        for row in item.rows:
-            for cell in row.cells:
-                if cell._tc not in seen:
-                    seen.add(cell._tc)
-                    yield from iter_paragraphs(cell)
+        # Duyệt ô XML một lần, kể cả khi ô trải qua nhiều cột hoặc hàng.
+        for cell in item._tbl.iter_tcs():
+            if cell.vMerge != "continue":
+                yield from iter_paragraphs(BlockItemContainer(cell, item))
 
 
 def iter_document_containers(doc):
@@ -239,8 +207,10 @@ def fill_template(template_path, values, out_path):
     fill_document(open_document(template_path), values, out_path)
 
 
-def fill_document(doc, values, out_path):
+def fill_document(doc, values, out_path, *, paragraphs=None):
     auto = auto_values()
-    for p in iter_all_paragraphs(doc):
+    if paragraphs is None:
+        paragraphs = iter_all_paragraphs(doc)
+    for p in paragraphs:
         replace_in_paragraph(p, values, auto)
     doc.save(str(out_path))

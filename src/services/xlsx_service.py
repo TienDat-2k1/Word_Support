@@ -115,6 +115,8 @@ def prepare_xlsx_export(store, source, *, task=None):
                 seen.add(key)
                 changes.append(XlsxChange(record["name"], *key, old, new))
     changes.sort(key=lambda item: (item.sheet, item.row, item.column))
+    if task is not None:
+        task.checkpoint()
     return XlsxPlan(path, origin, revision, tuple(changes), tuple(skipped))
 
 
@@ -152,8 +154,10 @@ def _write_cell(cell, text):
     cell.data_type = "s"
 
 
-def write_xlsx_export(store, plan, destination, overwrite):
+def write_xlsx_export(store, plan, destination, overwrite, *, task=None):
     """Ghi đúng bản xem trước. Trả về đường dẫn bản sao lưu khi ghi vào nguồn."""
+    if task is not None:
+        task.checkpoint()
     if not plan.changes:
         raise XlsxError("Chưa có ô nào cần cập nhật.")
     destination = Path(destination).resolve()
@@ -169,18 +173,28 @@ def write_xlsx_export(store, plan, destination, overwrite):
 
     if overwrite:
         with write_lock(plan.path):
-            return _write_export(store, plan, destination, check_revision, overwrite)
-    return _write_export(store, plan, destination, check_revision, overwrite)
+            return _write_export(store, plan, destination, check_revision, overwrite, task)
+    return _write_export(store, plan, destination, check_revision, overwrite, task)
 
 
-def _write_export(store, plan, destination, check_revision, overwrite):
+def _write_export(store, plan, destination, check_revision, overwrite, task):
     backup = None
     with staged_file(destination) as staging:
         with _open_workbook(plan.path, check_revision) as (workbook, _):
-            for item in plan.changes:
+            total = len(plan.changes)
+            for index, item in enumerate(plan.changes):
+                if task is not None:
+                    task.checkpoint()
+                    if index % 128 == 0:
+                        task.report(index, total, f"Đang cập nhật ô {index + 1}/{total}")
                 _write_cell(workbook[item.sheet].cell(item.row, item.column), item.after)
+            if task is not None:
+                task.checkpoint()
+                task.report(total, total, "Đang tạo tệp Excel…")
             workbook.save(staging)
 
+        if task is not None:
+            task.checkpoint()
         if overwrite:
             with reserve_path(plan.path.parent, f"{plan.path.stem}.truoc-khi-cap-nhat.xlsx") as backup:
                 with staged_file(backup) as backup_stage:

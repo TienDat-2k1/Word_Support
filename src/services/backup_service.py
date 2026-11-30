@@ -7,6 +7,7 @@ import unicodedata
 import zlib
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from itertools import islice
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
@@ -113,10 +114,12 @@ def _source_data(root):
     return b"{}"
 
 
-def _copy_entry(source, output, max_size):
+def _copy_entry(source, output, max_size, task):
     digest = hashlib.sha256()
     total = 0
     while chunk := source.read(CHUNK):
+        if task is not None:
+            task.checkpoint()
         total += len(chunk)
         if total > max_size:
             raise BackupError("Tệp vượt giới hạn kích thước khai báo hoặc giới hạn sao lưu.")
@@ -126,34 +129,43 @@ def _copy_entry(source, output, max_size):
     return total, digest.hexdigest()
 
 
-def _write_template(archive, path, name, limit):
+def _write_template(archive, path, name, limit, task):
     _safe_archive_name(name)
     with path.open("rb") as source, archive.open(name, "w") as output:
         before = os.fstat(source.fileno())
-        size, checksum = _copy_entry(source, output, min(limit, MAX_FILE_BYTES))
+        size, checksum = _copy_entry(source, output, min(limit, MAX_FILE_BYTES), task)
         after = os.fstat(source.fileno())
     if before.st_size != size or after.st_size != size or before.st_mtime_ns != after.st_mtime_ns:
         raise BackupError(f"Biểu mẫu {path.name} đã thay đổi trong lúc sao lưu. Hãy thử lại.")
     return {"path": name, "size": size, "sha256": checksum}
 
 
-def create_backup(work_dir, output):
+def create_backup(work_dir, output, *, task=None):
     """Chụp hồ sơ đã ghi và mẫu Word. Trả về đường dẫn bản sao đã kiểm tra."""
     root, target = Path(work_dir), Path(output)
     if target.suffix.lower() != BACKUP_EXTENSION:
         raise BackupError(f"Bản sao lưu cần có đuôi {BACKUP_EXTENSION}.")
+    if task is not None:
+        task.checkpoint()
+    templates = list(islice(_templates(root / TEMPLATE_FOLDER), MAX_FILES))
+    if len(templates) >= MAX_FILES:
+        raise BackupError("Bản sao lưu vượt giới hạn số tệp.")
     raw = _source_data(root)
     total = len(raw)
     entries = [{"path": DATA_FILENAME, "size": total, "sha256": hashlib.sha256(raw).hexdigest()}]
     with reserve_path(target.parent, target.name) as reserved:
         with staged_file(reserved) as staging:
             with ZipFile(staging, "w", compression=ZIP_DEFLATED) as archive:
+                if task is not None:
+                    task.checkpoint()
+                    task.report(0, len(templates) + 1, "Đang sao lưu hồ sơ…")
                 archive.writestr(DATA_FILENAME, raw)
-                for path in _templates(root / TEMPLATE_FOLDER):
-                    if len(entries) >= MAX_FILES:
-                        raise BackupError("Bản sao lưu vượt giới hạn số tệp.")
+                for index, path in enumerate(templates, 1):
+                    if task is not None:
+                        task.checkpoint()
+                        task.report(index, len(templates) + 1, f"Đang sao lưu mẫu {index}/{len(templates)}")
                     name = path.relative_to(root).as_posix()
-                    entry = _write_template(archive, path, name, MAX_BACKUP_BYTES - total)
+                    entry = _write_template(archive, path, name, MAX_BACKUP_BYTES - total, task)
                     entries.append(entry)
                     total += entry["size"]
                 manifest = {
@@ -162,7 +174,7 @@ def create_backup(work_dir, output):
                     "files": entries,
                 }
                 archive.writestr(MANIFEST, json.dumps(manifest, ensure_ascii=False).encode("utf-8"))
-            preview_backup(staging)
+            preview_backup(staging, task=task)
     return reserved
 
 
@@ -220,8 +232,10 @@ def _manifest_entries(archive):
     return created_at, tuple(sorted(entries, key=lambda entry: entry.path))
 
 
-def _read_backup(path, staging=None, expected=None):
+def _read_backup(path, staging=None, expected=None, *, task=None):
     try:
+        if task is not None:
+            task.checkpoint()
         with Path(path).open("rb") as stream:
             if os.fstat(stream.fileno()).st_size > MAX_BACKUP_BYTES + MAX_MANIFEST_BYTES:
                 raise BackupError("Tệp bản sao lưu vượt giới hạn kích thước.")
@@ -234,17 +248,23 @@ def _read_backup(path, staging=None, expected=None):
                 if expected is not None and preview != expected:
                     raise BackupError("Bản sao lưu đã thay đổi sau khi xem trước. Hãy kiểm tra lại.")
 
-                for entry in entries:
+                operation = "Đang kiểm tra" if staging is None else "Đang khôi phục"
+                for index, entry in enumerate(entries):
+                    if task is not None:
+                        task.checkpoint()
+                        task.report(index, len(entries), f"{operation} tệp {index + 1}/{len(entries)}")
                     with archive.open(entry.path) as item:
                         if staging is None:
-                            size, checksum = _copy_entry(item, None, entry.size)
+                            size, checksum = _copy_entry(item, None, entry.size, task)
                         else:
                             destination = staging.joinpath(*entry.path.split("/"))
                             destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
                             with destination.open("xb") as output:
-                                size, checksum = _copy_entry(item, output, entry.size)
+                                size, checksum = _copy_entry(item, output, entry.size, task)
                     if size != entry.size or checksum != entry.sha256:
                         raise BackupError("Mã kiểm tra SHA-256 không khớp với danh mục sao lưu.")
+                if task is not None:
+                    task.checkpoint()
                 return preview
     except BackupError:
         raise
@@ -252,12 +272,12 @@ def _read_backup(path, staging=None, expected=None):
         raise BackupError("Bản sao lưu hỏng hoặc có định dạng không hợp lệ.") from exc
 
 
-def preview_backup(path):
+def preview_backup(path, *, task=None):
     """Xác minh toàn vẹn mà không ghi dữ liệu ra đĩa."""
-    return _read_backup(path)
+    return _read_backup(path, task=task)
 
 
-def restore_backup(path, destination, expected):
+def restore_backup(path, destination, expected, *, task=None):
     """Khôi phục vào thư mục mới sau khi xác minh lại bản đã xem trước."""
     if not isinstance(expected, BackupPreview):
         raise BackupError("Hãy xem trước và kiểm tra bản sao lưu trước khi khôi phục.")
@@ -270,8 +290,10 @@ def restore_backup(path, destination, expected):
         staging = Path(temporary) / "payload"
         staging.mkdir(mode=0o700)
         (staging / TEMPLATE_FOLDER).mkdir(mode=0o700)
-        _read_backup(path, staging, expected)
+        _read_backup(path, staging, expected, task=task)
         if target.exists() or target.is_symlink():
             raise BackupError("Thư mục đích vừa được tạo. Hãy chọn tên khác.")
+        if task is not None:
+            task.checkpoint()
         staging.rename(target)
     return target

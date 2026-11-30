@@ -7,8 +7,9 @@ from unittest.mock import patch
 from docx import Document
 from openpyxl import Workbook
 
-from src.services import export_service, import_service, template_service
+from src.services import backup_service, export_service, import_service, template_import_service, template_service
 from src.services.task_service import Progress, TaskCancelled, TaskContext
+from src.services.template_validation_service import inspect_template
 
 
 class StopOnProgress(TaskContext):
@@ -60,7 +61,7 @@ class TaskTests(unittest.TestCase):
 
         def inspect(name):
             task.request_stop()
-            return template_service.inspect_template(self.root / name)
+            return inspect_template(self.root / name)
 
         with patch.object(export_service, "inspect_named_template", side_effect=inspect) as check:
             with self.assertRaises(TaskCancelled):
@@ -80,9 +81,9 @@ class TaskTests(unittest.TestCase):
         task = TaskContext()
         fill = export_service.fill_document
 
-        def fill_and_stop(doc, values, path):
+        def fill_and_stop(doc, values, path, **kwargs):
             task.request_stop()
-            fill(doc, values, path)
+            fill(doc, values, path, **kwargs)
 
         with patch.object(template_service, "TEMPLATE_DIR", templates):
             with patch.object(export_service, "fill_document", side_effect=fill_and_stop):
@@ -111,3 +112,37 @@ class TaskTests(unittest.TestCase):
         path.assert_not_called()
         self.assertTrue(rows[0].stopped)
         self.assertIsNone(rows[0].error)
+
+    def test_add_templates_stops_between_files_and_keeps_existing_if_validation_fails(self):
+        templates = self.root / "Templates"
+        templates.mkdir()
+        source = self.root / "mau.docx"
+        Document().save(source)
+        jobs = [(source, "mau.docx", False), (source, "mau-khac.docx", False)]
+        with patch.object(template_service, "TEMPLATE_DIR", templates):
+            result = template_import_service.add_template_batch(jobs, task=StopOnProgress())
+            self.assertEqual(result.added, ["mau.docx"])
+            self.assertEqual(result.stopped, 1)
+            target = templates / "mau.docx"
+            before = target.read_bytes()
+            source.write_bytes(b"invalid")
+            result = template_import_service.add_template_batch([(source, target.name, True)])
+            self.assertFalse(result.added)
+            self.assertEqual(len(result.errors), 1)
+            self.assertEqual(target.read_bytes(), before)
+            self.assertEqual(list(templates.iterdir()), [target])
+
+    def test_cancelled_backup_and_restore_leave_no_partial_output(self):
+        workspace = self.root / "workspace"
+        workspace.mkdir()
+        archive = self.root / "backup.wsbackup"
+        with self.assertRaises(TaskCancelled):
+            backup_service.create_backup(workspace, archive, task=StopOnProgress())
+        self.assertEqual(list(self.root.iterdir()), [workspace])
+
+        backup_service.create_backup(workspace, archive)
+        preview = backup_service.preview_backup(archive)
+        target = self.root / "restore"
+        with self.assertRaises(TaskCancelled):
+            backup_service.restore_backup(archive, target, preview, task=StopOnProgress())
+        self.assertEqual(set(self.root.iterdir()), {workspace, archive})

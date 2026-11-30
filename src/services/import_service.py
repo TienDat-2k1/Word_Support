@@ -2,6 +2,7 @@
 import csv
 import difflib
 import io
+import logging
 import os
 import re
 import unicodedata
@@ -9,11 +10,13 @@ from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime, time
 
-from src.services.task_service import TaskCancelled
 from src.services.storage_service import DUP_RENAME, DUP_SKIP, DUP_UPDATE, ImportBatch, ImportRow, plan_import
-from src.services.word_service import is_date_field, normalize_date
-from src.utils.file_utils import file_digest, staged_file, validate_office_archive
+from src.services.task_service import TaskCancelled
+from src.utils.date_utils import is_date_field, normalize_date
+from src.utils.file_utils import file_digest, file_error_message, staged_file, validate_office_archive
 from src.utils.text_utils import fold
+
+logger = logging.getLogger(__name__)
 
 MAX_COLS = 256
 MAX_CSV_BYTES = 16 * 1024 * 1024
@@ -129,7 +132,7 @@ def _read_xlsx(path, task):
                 return table
             finally:
                 wb.close()
-    except (PermissionError, RuntimeError, TaskCancelled):
+    except (OSError, RuntimeError, TaskCancelled):
         raise
     except Exception as exc:
         raise RuntimeError(f"Không đọc được file Excel: {exc}\n"
@@ -261,14 +264,17 @@ def read_table(path, *, task=None):
         if task is not None:
             task.checkpoint()
             task.report(len(table.rows), None, f"Đã đọc {len(table.rows)} dòng dữ liệu")
+        logger.info("Đã đọc bảng nhập: %d dòng, %d cột", len(table.rows), len(table.headers))
         return table
-    except PermissionError:
-        raise RuntimeError("Không mở được file. Nếu file đang mở trong Excel, "
-                           "hãy đóng lại rồi thử lại.")
+    except RuntimeError as exc:
+        logger.warning("Không đọc được bảng nhập (%s)", type(exc).__name__)
+        raise
     except (csv.Error, UnicodeError, ValueError) as exc:
+        logger.warning("Nội dung bảng nhập không hợp lệ (%s)", type(exc).__name__)
         raise RuntimeError(f"Nội dung bảng không hợp lệ: {exc}") from exc
-    except OSError as e:
-        raise RuntimeError(f"Không mở được file: {e}") from e
+    except OSError as exc:
+        logger.warning("Không mở được bảng nhập (%s)", type(exc).__name__)
+        raise RuntimeError(file_error_message(exc)) from exc
 
 
 # ============================================================ KHỚP CỘT -> TRƯỜNG

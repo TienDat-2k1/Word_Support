@@ -8,6 +8,7 @@ from openpyxl.styles import Font
 
 from src.services.import_service import ImportSelection, auto_mapping, build_records, read_table, xlsx_source_mapping
 from src.services.storage_service import DUP_RENAME, DUP_UPDATE, Store
+from src.services.task_service import TaskCancelled, TaskContext
 from src.services.xlsx_service import XlsxError, prepare_xlsx_export, write_xlsx_export
 from src.utils import file_utils
 
@@ -94,6 +95,26 @@ class XlsxExportTests(unittest.TestCase):
         self.addCleanup(workbook.close)
         self.assertEqual(workbook.active["B2"].value, "0001")
         self.assertIsNone(workbook.active["B4"].value)
+
+    def test_cancel_xlsx_before_commit_preserves_original_and_link(self):
+        self.import_rows()
+        self.edit(0, **{"Mã": "9999"})
+        plan = self.plan()
+        before = self.path.read_bytes()
+        revision = self.store.revision
+        save = Workbook.save
+        task = TaskContext()
+
+        def save_then_cancel(workbook, path):
+            save(workbook, path)
+            task.request_stop()
+
+        with patch.object(Workbook, "save", save_then_cancel), self.assertRaises(TaskCancelled):
+            write_xlsx_export(self.store, plan, self.path, True, task=task)
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual(self.store.revision, revision)
+        self.assertFalse(list(self.root.glob("*.truoc-khi-cap-nhat.xlsx")))
+        self.assertFalse(list(self.root.glob(".word-support-*.tmp")))
 
     def test_external_changes_block_preview_and_confirmed_write(self):
         self.import_rows()

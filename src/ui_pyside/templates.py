@@ -1,18 +1,14 @@
 """Chọn nhóm, kiểm tra và cập nhật các tệp biểu mẫu."""
-import shutil
 from pathlib import Path
 
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
 
-from src.services.converter_service import convert_doc_to_docx
-from src.services.export_service import check_export
 from src.services.task_service import TaskCancelled
 from src.services.template_service import all_groups, tpl_folder, tpl_group, tpl_path
-from src.services.template_validation_service import SCOPE, inspect_template
-from src.ui_pyside.import_dialog import show_report
-from src.utils.file_utils import reserve_path, safe_filename, staged_file
+from src.ui_pyside.messages import show_report
+from src.utils.file_utils import file_error_message, reserve_path, safe_filename
 
 
 def _group(window, current=""):
@@ -32,34 +28,6 @@ def _name(group, filename):
     return f"{group}/{filename}" if group else filename
 
 
-def _check_add(source):
-    report = inspect_template(source)
-    if not report.readable:
-        raise ValueError(report.errors[0].message)
-    return report
-
-
-def _copy_template(window, source, target):
-    target.parent.mkdir(parents=True, exist_ok=True)
-    if target.exists():
-        if target.samefile(source):
-            return True
-        buttons = QMessageBox.StandardButton
-        chosen = QMessageBox.question(window, "Tệp cùng tên", f"Thay mẫu “{target.name}” bằng tệp vừa chọn?",
-                                      buttons.Yes | buttons.No, buttons.No)
-        if chosen != buttons.Yes:
-            return False
-        with staged_file(target) as temporary:
-            shutil.copyfile(source, temporary)
-        return True
-    with reserve_path(target.parent, target.name) as reserved:
-        if reserved.name != target.name:
-            raise FileExistsError("Một phiên khác đã thêm mẫu cùng tên. Hãy làm mới rồi thử lại.")
-        with staged_file(reserved) as temporary:
-            shutil.copyfile(source, temporary)
-    return True
-
-
 def add_templates(window):
     paths, _ = QFileDialog.getOpenFileNames(window, "Thêm biểu mẫu Word", "", "Word (*.docx *.doc)")
     if not paths:
@@ -69,34 +37,42 @@ def add_templates(window):
         if group is None:
             return
     except (OSError, ValueError) as exc:
-        QMessageBox.warning(window, "Không mở được nhóm", str(exc))
+        QMessageBox.warning(window, "Không mở được nhóm", file_error_message(exc))
         return
-    added, warnings = [], []
+    jobs, planned, errors = [], set(), []
+    buttons = QMessageBox.StandardButton
     for filename in paths:
-        temporary = None
+        source = Path(filename)
         try:
-            source = Path(filename)
-            if source.suffix.lower() == ".doc":
-                source = Path(window._run_task("Đang chuyển DOC sang DOCX…", convert_doc_to_docx,
-                                               source, cancellable=False))
-                temporary = source.parent
-            name = _name(group, source.name)
-            report = window._run_task("Đang đọc mẫu Word…", _check_add, source, cancellable=False)
-            if _copy_template(window, source, tpl_path(name)):
-                added.append(name)
-                if report.issues:
-                    warnings.append(name)
-        except (OSError, RuntimeError, ValueError) as exc:
-            QMessageBox.warning(window, "Không thêm được biểu mẫu", f"{Path(filename).name}\n{exc}")
-        finally:
-            if temporary is not None:
-                shutil.rmtree(temporary, ignore_errors=True)
-    if added:
-        window.refresh_templates([*window.selected_templates(), *added])
-        window.statusBar().showMessage(f"Đã thêm {len(added)} mẫu")
-    if warnings:
-        QMessageBox.information(window, "Có lưu ý về mẫu",
-                                "Dùng Kiểm tra biểu mẫu để xem chi tiết.\n" + "\n".join(warnings))
+            basename = source.with_suffix(".docx").name if source.suffix.lower() == ".doc" else source.name
+            name = _name(group, basename)
+            target = tpl_path(name)
+            overwrite = target in planned or (target.exists() and not target.samefile(source))
+            if overwrite and QMessageBox.question(
+                window, "Tệp cùng tên", f"Thay mẫu “{target.name}” bằng tệp vừa chọn?",
+                buttons.Yes | buttons.No, buttons.No,
+            ) != buttons.Yes:
+                continue
+            planned.add(target)
+            jobs.append((source, name, overwrite))
+        except (OSError, ValueError) as exc:
+            errors.append(f"{source.name} · {file_error_message(exc)}")
+    if jobs:
+        from src.services.template_import_service import add_template_batch
+
+        result = window._run_task("Đang thêm biểu mẫu Word…", add_template_batch, jobs, stop_after_file=True)
+        if result.added:
+            window.refresh_templates([*window.selected_templates(), *result.added])
+        summary = f"Đã thêm {len(result.added)}/{len(jobs)} mẫu"
+        if result.stopped:
+            summary += f" · Còn {result.stopped} mẫu chưa xử lý"
+        window.statusBar().showMessage(summary)
+        errors.extend(result.errors)
+        if result.warnings:
+            errors.append("Dùng Kiểm tra biểu mẫu để xem chi tiết các mẫu cần xem lại.")
+            errors.extend(result.warnings)
+    if errors:
+        show_report(window, "Kết quả thêm biểu mẫu", "\n".join(errors))
 
 
 def _clear_group(group):
@@ -137,7 +113,7 @@ def move_template(window, name):
                     except OSError as error:
                         rule_error += f"\nTệp đang ở {reserved}. Không thể chuyển lại. {error}"
     except (OSError, ValueError) as exc:
-        QMessageBox.warning(window, "Không chuyển được mẫu", str(exc))
+        QMessageBox.warning(window, "Không chuyển được mẫu", file_error_message(exc))
         return
     if rule_error is not None:
         QMessageBox.warning(window, "Không chuyển được cấu hình trường bắt buộc", rule_error)
@@ -162,7 +138,7 @@ def remove_template(window, name):
         tpl_path(name).unlink()
         _clear_group(tpl_group(name))
     except (OSError, ValueError) as exc:
-        QMessageBox.warning(window, "Không xóa được mẫu", str(exc))
+        QMessageBox.warning(window, "Không xóa được mẫu", file_error_message(exc))
         return
     window.refresh_templates([item for item in window.selected_templates() if item != name])
     window.statusBar().showMessage(f"Đã xóa mẫu “{name}”")
@@ -176,17 +152,20 @@ def open_template(window, name):
         if not path.is_file() or not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
             raise OSError("Kiểm tra lại tệp và ứng dụng Word trên máy.")
     except (OSError, ValueError) as exc:
-        QMessageBox.warning(window, "Không mở được mẫu", str(exc))
+        QMessageBox.warning(window, "Không mở được mẫu", file_error_message(exc))
 
 
 def check_templates(window):
+    from src.services.export_service import check_export
+    from src.services.template_validation_service import SCOPE
+
     names = window.selected_templates() or list(window.reports)
     if not names:
         QMessageBox.information(window, "Chưa có mẫu", "Thêm một tệp Word để kiểm tra.")
         return
     try:
         reports = window._run_task("Đang kiểm tra biểu mẫu…", check_export, names, window._snapshot()[1],
-                                   window.store.template_required_fields)
+                                   window.store.template_required_fields, window.report_cache)
     except TaskCancelled:
         return
     lines = [SCOPE, ""]

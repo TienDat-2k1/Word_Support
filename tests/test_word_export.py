@@ -140,6 +140,19 @@ class WordExportTests(unittest.TestCase):
         allowed = export_batch([path.name], {"Tên": "A"}, "A", self.out, {path.name: ("CCCD",)})
         self.assertEqual(Document(allowed[0].path).paragraphs[0].text, "A ")
 
+    def test_preflight_reuses_matching_catalog_and_rechecks_replaced_template(self):
+        path = self.make_doc("mẫu.docx", "{{Tên}}")
+        _, cache, _ = template_service.scan_template_reports({})
+        with patch("src.services.template_validation_service.inspect_template", wraps=inspect_template) as scan:
+            report = check_export([path.name], {}, cache=cache)[path.name]
+            self.assertEqual(report.missing, ("Tên",))
+            scan.assert_not_called()
+            changed = self.make_doc("thay-the.docx", "{{Mã hồ sơ}}")
+            changed.replace(path)
+            report = check_export([path.name], {}, cache=cache)[path.name]
+            self.assertEqual(report.missing, ("Mã hồ sơ",))
+            scan.assert_called_once_with(path)
+
     def test_partial_batch_can_retry_failed_template_without_touching_success(self):
         good = self.make_doc("tốt.docx", "{{Tên}}")
         corrupt = self.templates / "lỗi.docx"
@@ -159,6 +172,16 @@ class WordExportTests(unittest.TestCase):
         self.assertEqual(success.read_bytes(), before)
         self.assertEqual(existing.read_bytes(), b"existing output")
         self.assertEqual(len(list(self.out.iterdir())), 3)
+
+    def test_export_logs_exclude_record_template_and_exception_details(self):
+        path = self.make_doc("Mẫu riêng.docx", "{{Nội dung}}")
+        with (
+            patch("src.services.export_service.fill_document", side_effect=OSError("Đường dẫn riêng")),
+            self.assertLogs("src.services.export_service", level="INFO") as logs,
+        ):
+            result, = export_batch([path.name], {"Nội dung": "Giá trị riêng"}, "Tên riêng", self.out, {})
+        self.assertIsNotNone(result.error)
+        self.assertNotIn("riêng", "\n".join(logs.output))
 
     def test_plain_template_warns_and_still_exports(self):
         path = self.make_doc("tĩnh.docx", "Văn bản cố định")

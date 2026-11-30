@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (
 
 from src.services.task_service import TaskCancelled
 from src.services.xlsx_service import XlsxError, prepare_xlsx_export, write_xlsx_export
+from src.utils.file_utils import file_error_message
 
 
 class XlsxChanges(QAbstractTableModel):
@@ -112,15 +113,16 @@ def export_linked_xlsx(window):
                 return
             destination = filename if filename.lower().endswith(".xlsx") else filename + ".xlsx"
         backup = window._run_task("Đang ghi tệp Excel…", write_xlsx_export, store, plan, destination,
-                                  preview.overwrite, cancellable=False)
+                                  preview.overwrite)
     except TaskCancelled:
+        window.statusBar().showMessage("Đã hủy cập nhật Excel")
         return
     except PermissionError:
         QMessageBox.warning(window, "Không truy cập được tệp Excel",
                             "Kiểm tra quyền truy cập. Nếu tệp đang mở trong Excel, hãy đóng tệp rồi thử lại.")
         return
     except (XlsxError, OSError, ValueError) as exc:
-        QMessageBox.warning(window, "Không xuất được Excel", str(exc))
+        QMessageBox.warning(window, "Không xuất được Excel", file_error_message(exc))
         return
     message = f"Đã cập nhật {len(plan.changes)} ô.\n{destination}"
     if backup:

@@ -12,7 +12,7 @@ from unittest.mock import patch
 from docx import Document
 from openpyxl import load_workbook
 from PySide6.QtCore import QPoint, QSettings, Qt, QTimer
-from PySide6.QtGui import QDesktopServices, QPalette
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontDatabase, QPalette
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QMessageBox, QPushButton, QStyle, QStyleOptionViewItem, QTreeWidget
 
@@ -26,7 +26,7 @@ def _measure_filter(window, app):
         window.search.setText(f"dang nguyen 0{number:02d}")
         app.processEvents()
         timings.append((perf_counter() - start) * 1000)
-    assert window.filtered.rowCount() == 100
+    assert window.names.rowCount() == 100
     window.search.clear()
     window._update_record_list()
     timings.sort()
@@ -275,9 +275,14 @@ def _check_template_sets(window, work, output):
     assert Store().template_sets == {active: [grouped, short]}
     assert Store().active_template_set == active
     window.template_items[short].setCheckState(0, Qt.CheckState.Unchecked)
+    QApplication.processEvents()
     assert window.set_combo.currentIndex() == 0
     assert window.selected_templates() == [grouped]
+    window.template_filter.setCurrentIndex(window.template_filter.findData("selected"))
+    assert window.template_items[short].isHidden()
+    assert not window.template_items[grouped].isHidden()
     window.set_combo.setCurrentIndex(window.set_combo.findData(active))
+    assert not window.template_items[short].isHidden()
     assert window.selected_templates() == [grouped, short]
 
     with (
@@ -450,20 +455,53 @@ def _check_export_results(window, app, output, exported):
 
 
 def _check_theme(window, app, settings_file):
+    from src.ui_pyside.appearance import contrast_ratio, widget_styles
+
     menu = next(action.menu() for action in window.menuBar().actions() if action.text() == "Giao diện")
     system, light, dark = menu.actions()
-    background = QPalette.ColorRole.Window
+    roles = QPalette.ColorRole
+
+    def check_colors():
+        palette = app.palette()
+        pairs = (
+            (roles.WindowText, roles.Window), (roles.Text, roles.Base), (roles.Text, roles.AlternateBase),
+            (roles.PlaceholderText, roles.Base), (roles.ButtonText, roles.Button),
+            (roles.HighlightedText, roles.Highlight), (roles.ToolTipText, roles.ToolTipBase),
+        )
+        for group in (QPalette.ColorGroup.Active, QPalette.ColorGroup.Inactive, QPalette.ColorGroup.Disabled):
+            for text, background in pairs:
+                assert contrast_ratio(palette.color(group, text), palette.color(group, background)) >= 4.5
+        window.name_error.ensurePolished()
+        error_color = window.name_error.palette().color(roles.WindowText)
+        assert error_color != palette.color(roles.WindowText)
+        assert contrast_ratio(error_color, palette.color(roles.Window)) >= 4.5
+        assert window.name.font().family() == app.font().family()
+
     assert dark.isChecked()
-    assert app.palette().color(background).lightness() < 128
+    assert app.palette().color(roles.Window).lightness() < 128
+    check_colors()
     light.trigger()
     assert light.isChecked() and not dark.isChecked()
-    assert app.palette().color(background).lightness() >= 128
+    assert app.palette().color(roles.Window).lightness() >= 128
+    check_colors()
     dark.trigger()
     window.settings.sync()
     assert QSettings(str(settings_file), QSettings.Format.IniFormat).value("appearance/theme") == "dark"
     system.trigger()
     assert system.isChecked()
     assert window.settings.value("appearance/theme") == "system"
+    assert window.styleSheet() == widget_styles(app.palette())
+
+    native = app.palette()
+    changed = QPalette(native)
+    switched_background = "#111111" if native.color(roles.Window).lightness() >= 128 else "#f8f8f8"
+    changed.setColor(roles.Window, QColor(switched_background))
+    try:
+        app.setPalette(changed)
+        app.processEvents()
+        assert window.styleSheet() == widget_styles(changed)
+    finally:
+        app.setPalette(QPalette())
 
 
 def main():
@@ -475,7 +513,9 @@ def main():
         output.mkdir()
         data = {"records": [
             {"name": "Hồ sơ Ánh", "values": {"Họ và tên": "Ánh", "Mã riêng": "00001"}},
-            {"name": "Hồ sơ Bình", "values": {"Họ và tên": "Bình"}},
+            {"name": "Hồ sơ Bình", "values": {"Họ và tên": "Bình"},
+             "xlsx_source": {"path": str(work / "nguon.xlsx"), "sheet": "Dữ liệu", "row": 2,
+                             "revision": "0" * 64, "columns": {"Họ và tên": 1}, "edited": []}},
         ]}
         legacy = work / "du_lieu.json"
         original = json.dumps(data, ensure_ascii=False).encode("utf-8")
@@ -489,6 +529,12 @@ def main():
             from src.ui_pyside.window import MainWindow
 
             app = QApplication([])
+            if os.name == "nt" and app.platformName() == "offscreen" and not QFontDatabase.families():
+                fonts = Path(os.environ["WINDIR"]) / "Fonts"
+                for filename in ("segoeui.ttf", "segoeuib.ttf"):
+                    QFontDatabase.addApplicationFont(str(fonts / filename))
+                if "Segoe UI" in QFontDatabase.families():
+                    app.setFont(QFont("Segoe UI", 9))
             settings_file = work / "appearance.ini"
             settings = QSettings(str(settings_file), QSettings.Format.IniFormat)
             settings.setValue("appearance/theme", "dark")
@@ -498,11 +544,23 @@ def main():
             window.show()
             window.refresh_templates()
             try:
+                window.record_sort.setCurrentIndex(window.record_sort.findData("descending"))
+                window.search.returnPressed.emit()
+                assert window.name.text() == "Hồ sơ Bình"
+                window.record_filter.setCurrentIndex(1)
+                assert window.names.rowCount() == 1
+                window.record_filter.setCurrentIndex(2)
+                assert window.names.rowCount() == 1
+                window.search.returnPressed.emit()
+                assert window.name.text() == "Hồ sơ Ánh"
+                window.record_filter.setCurrentIndex(0)
+                window.record_sort.setCurrentIndex(0)
                 window.search.setText("ho so anh")
-                assert window.filtered.rowCount() == 1
+                assert window.names.rowCount() == 1
                 window.search.returnPressed.emit()
                 assert window.name.text() == "Hồ sơ Ánh"
                 window.template_items["Mẫu.docx"].setCheckState(0, Qt.CheckState.Checked)
+                app.processEvents()
                 window.edits["Họ và tên"].setText("Nguyễn Ánh")
                 window.search.setText("binh")
                 with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Cancel):

@@ -4,7 +4,7 @@ from threading import Event, Lock
 
 
 class TaskCancelled(Exception):
-    """Tác vụ chuẩn bị kết thúc trước bước ghi."""
+    """Tác vụ dừng trước khi công bố kết quả."""
 
 
 @dataclass(frozen=True)

@@ -29,7 +29,7 @@ class ProgressDialog(QDialog):
             self.future = executor.submit(function, *args, task=self.task)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._poll)
-        self.timer.start(35)
+        self.timer.start(25)
 
     def reject(self):
         if self.task is None:
@@ -42,17 +42,19 @@ class ProgressDialog(QDialog):
             self.message.setText("Đang hủy…")
 
     def _poll(self):
+        progress = self.task.progress() if self.task is not None else None
+        if progress is not None and not self.task.stop_requested:
+            self.message.setText(progress.message)
+            if progress.total is not None and progress.total > 0:
+                self.bar.setRange(0, progress.total)
+                self.bar.setValue(progress.completed)
         if self.future.done():
             self.timer.stop()
             self.accept()
-        elif self.task is not None and not self.task.stop_requested and (progress := self.task.progress()) is not None:
-            self.message.setText(progress.message)
-            if progress.total:
-                self.bar.setRange(0, progress.total)
-                self.bar.setValue(progress.completed)
 
     def result_value(self):
-        self.exec()
-        if self.task is not None and not self.stop_after_file:
-            self.task.checkpoint()
+        if not self.future.done():
+            self.exec()
+        else:
+            self.timer.stop()
         return self.future.result()

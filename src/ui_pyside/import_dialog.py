@@ -5,32 +5,14 @@ from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QHeaderView, QHBoxLayout,
-    QLabel, QMessageBox, QPlainTextEdit, QPushButton, QTableView, QTableWidget, QTableWidgetItem,
+    QLabel, QMessageBox, QPushButton, QTableView, QTableWidget, QTableWidgetItem,
     QVBoxLayout,
 )
 
 from src.services import import_service as services
-from src.services.storage_service import ImportConflict
 from src.services.task_service import TaskCancelled
-from src.utils.file_utils import open_path
-
-
-def show_report(parent, title, text, confirm=False):
-    dialog = QDialog(parent)
-    dialog.setWindowTitle(title)
-    dialog.resize(720, 450)
-    layout = QVBoxLayout(dialog)
-    content = QPlainTextEdit(text)
-    content.setReadOnly(True)
-    layout.addWidget(content)
-    choices = QDialogButtonBox.StandardButton
-    box = QDialogButtonBox(choices.Ok | choices.Cancel if confirm else choices.Close)
-    box.accepted.connect(dialog.accept)
-    box.rejected.connect(dialog.reject)
-    if confirm:
-        box.button(choices.Cancel).setDefault(True)
-    layout.addWidget(box)
-    return dialog.exec() == QDialog.DialogCode.Accepted
+from src.ui_pyside.messages import show_report
+from src.utils.file_utils import file_error_message, open_path
 
 
 class MappingDialog(QDialog):
@@ -315,8 +297,8 @@ def import_records(window):
     except TaskCancelled:
         window.statusBar().showMessage("Đã hủy nhập trước khi ghi")
         return
-    except (ImportConflict, RuntimeError, OSError, ValueError) as exc:
-        QMessageBox.warning(window, "Không nhập được hồ sơ", str(exc))
+    except (RuntimeError, OSError, ValueError) as exc:
+        QMessageBox.warning(window, "Không nhập được hồ sơ", file_error_message(exc))
         return
 
     window._update_record_list()
@@ -342,7 +324,7 @@ def make_sample(window):
         count = window._run_task("Đang tạo tệp Excel mẫu…", services.export_sample_xlsx,
                                  filename, fields, cancellable=False)
     except (RuntimeError, OSError, ValueError) as exc:
-        QMessageBox.warning(window, "Không tạo được tệp mẫu", str(exc))
+        QMessageBox.warning(window, "Không tạo được tệp mẫu", file_error_message(exc))
         return
     choice = QMessageBox.question(window, "Đã tạo mẫu", f"Đã tạo {count} cột. Mở tệp Excel ngay?")
     if choice == QMessageBox.StandardButton.Yes:

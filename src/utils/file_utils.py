@@ -1,3 +1,4 @@
+import errno
 import hashlib
 import os
 import re
@@ -12,6 +13,19 @@ from zipfile import ZipFile
 _WINDOWS_DEVICES = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"} | {
     f"{prefix}{number}" for prefix in ("COM", "LPT") for number in "123456789¹²³"
 }
+
+
+def file_error_message(exc):
+    """Giải thích lỗi hệ điều hành bằng tiếng Việt và giữ thông báo nghiệp vụ."""
+    if not isinstance(exc, OSError) or exc.errno is None:
+        return str(exc)
+    return {
+        errno.ENOENT: "Không tìm thấy tệp hoặc thư mục. Hãy kiểm tra đường dẫn và thử lại.",
+        errno.EACCES: "Không truy cập được tệp. Kiểm tra quyền và đóng tệp nếu đang mở trong ứng dụng khác.",
+        errno.EPERM: "Thao tác bị từ chối. Hãy kiểm tra quyền truy cập và thử lại.",
+        errno.ENOSPC: "Ổ đĩa không đủ dung lượng. Hãy giải phóng dung lượng rồi thử lại.",
+        errno.EEXIST: "Tệp hoặc thư mục cùng tên đã tồn tại. Hãy chọn tên khác.",
+    }.get(exc.errno, "Không thể đọc hoặc ghi tệp. Hãy kiểm tra quyền truy cập và thử lại.")
 
 
 def safe_filename(s):

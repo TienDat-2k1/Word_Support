@@ -1,15 +1,22 @@
 """Lưu hồ sơ, lịch sử nhập, lựa chọn và bộ biểu mẫu."""
 import hashlib
 import json
+import logging
 import os
-import tempfile
 from dataclasses import dataclass
 from itertools import chain
 from pathlib import Path
 
 from src.config import DATA_FILE, LEGACY_DATA_FILENAME
-from src.utils.file_utils import reserve_path, staged_file, write_lock
+from src.utils.file_utils import file_error_message, reserve_path, staged_file, write_lock
 from src.utils.text_utils import fold
+
+logger = logging.getLogger(__name__)
+
+_STORED_FIELDS = (
+    "records", "history", "ticked", "out_dir", "template_sets", "active_template_set",
+    "template_required_fields", "aliases", "ignored_cols", "xlsx_writebacks",
+)
 
 
 # Cách xử lý khi tên hồ sơ nhập vào trùng với hồ sơ đã có
@@ -180,7 +187,7 @@ class Store:
         self._legacy_revision = None
         self._legacy_path = (self.path.with_name(LEGACY_DATA_FILENAME)
                              if self.path == Path(DATA_FILE) else None)
-        self._original = {}
+        self._extra_data = {}
         self.records = []   # [{"name": str, "values": {trường: giá trị}}]
         self.history = {}   # {trường: [giá trị mới nhất ở đầu]}
         self.ticked = []    # tên file mẫu đang được tick
@@ -198,19 +205,24 @@ class Store:
             source = self.path
             raw = _read_bytes(source)
             self._revision = _fingerprint(raw)
+            self._legacy_revision = None
             if raw is None and self._legacy_path is not None:
                 source = self._legacy_path
                 raw = _read_bytes(source)
                 self._legacy_revision = _fingerprint(raw)
             data = decode_data(raw) if raw is not None else {}
         except (OSError, ValueError, RecursionError) as exc:
+            logger.warning("Không đọc được kho hồ sơ (%s)", type(exc).__name__)
+            detail = ("Tệp JSON bị lỗi hoặc có cấu trúc quá sâu."
+                      if isinstance(exc, (json.JSONDecodeError, UnicodeError, RecursionError)) else file_error_message(exc))
             self.load_error = (
-                f"Không đọc được dữ liệu từ {source.name}. {exc}\n"
+                f"Không đọc được dữ liệu từ {source.name}. {detail}\n"
                 "Hãy giữ lại tệp này, kiểm tra bản sao lưu và mở lại ứng dụng sau khi khôi phục."
             )
             return
 
-        self._original = data
+        self.load_error = None
+        self._extra_data = {key: value for key, value in data.items() if key not in _STORED_FIELDS}
         self.records = data.get("records", [])
         self.history = data.get("history", {})
         self.ticked = data.get("ticked", [])
@@ -226,44 +238,51 @@ class Store:
     def revision(self):
         return self._revision, self._legacy_revision
 
-    def _read_current(self):
-        raw = _read_bytes(self.path)
-        if _fingerprint(raw) != self._revision:
+    @staticmethod
+    def _read_version(path, retain):
+        if retain:
+            raw = _read_bytes(path)
+            return _fingerprint(raw), raw
+        try:
+            with path.open("rb") as stream:
+                return hashlib.file_digest(stream, "sha256").digest(), None
+        except FileNotFoundError:
+            return None, None
+
+    def _read_current(self, *, retain=True):
+        revision, raw = self._read_version(self.path, retain)
+        if revision != self._revision:
             raise ImportConflict("Dữ liệu đã thay đổi trên đĩa. Hãy mở lại ứng dụng trước khi lưu.")
-        if raw is None and self._legacy_path is not None:
-            raw = _read_bytes(self._legacy_path)
-            if _fingerprint(raw) != self._legacy_revision:
+        if revision is None and self._legacy_path is not None:
+            revision, raw = self._read_version(self._legacy_path, retain)
+            if revision != self._legacy_revision:
                 raise ImportConflict("Tệp hồ sơ cũ đã thay đổi. Hãy mở lại ứng dụng trước khi lưu.")
         return raw
 
     def save(self, *, before_import=False):
         if self.load_error:
             raise OSError(self.load_error)
-        data = {**self._original, "records": self.records, "history": self.history,
-                "ticked": self.ticked, "out_dir": self.out_dir,
-                "template_sets": self.template_sets, "active_template_set": self.active_template_set,
-                "template_required_fields": self.template_required_fields,
-                "aliases": self.aliases, "ignored_cols": self.ignored_cols,
-                "xlsx_writebacks": self.xlsx_writebacks}
-        raw = json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8")
+        data = {**self._extra_data, **{name: getattr(self, name) for name in _STORED_FIELDS}}
+        raw = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         revision = _fingerprint(raw)
         if not before_import and revision == self._revision:
             return
-        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         backup_path = None
-        with write_lock(self.path):
-            previous = self._read_current()
-            if before_import:
-                filename = self.path.name + ".before-import.bak"
-                with reserve_path(self.path.parent, filename) as reserved:
-                    with staged_file(reserved) as staging, staging.open("wb") as backup:
-                        backup.write(previous if previous is not None else b"{}")
-                        backup.flush()
-                        os.fsync(backup.fileno())
-                backup_path = reserved
-            if revision != self._revision:
-                self._replace_file(raw)
-                self._revision, self._legacy_revision = revision, None
+        try:
+            self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            with write_lock(self.path):
+                previous = self._read_current(retain=before_import)
+                if before_import:
+                    filename = self.path.name + ".before-import.bak"
+                    with reserve_path(self.path.parent, filename) as reserved:
+                        self._write_bytes(reserved, previous if previous is not None else b"{}")
+                    backup_path = reserved
+                if revision != self._revision:
+                    self._replace_file(raw)
+                    self._revision, self._legacy_revision = revision, None
+        except OSError as exc:
+            logger.warning("Không ghi được kho hồ sơ (%s)", type(exc).__name__)
+            raise
         return backup_path
 
     def save_template_sets(self, sets, active):
@@ -291,23 +310,19 @@ class Store:
             raise
 
     def _replace_file(self, raw):
-        temp_path = None
-        try:
-            with tempfile.NamedTemporaryFile(dir=self.path.parent, prefix=".word-support-",
-                                             suffix=".tmp", delete=False) as temp:
-                temp_path = Path(temp.name)
-                temp.write(raw)
-                temp.flush()
-                os.fsync(temp.fileno())
-            os.replace(temp_path, self.path)
-        finally:
-            if temp_path is not None:
-                temp_path.unlink(missing_ok=True)
+        self._write_bytes(self.path, raw)
+
+    @staticmethod
+    def _write_bytes(path, raw):
+        with staged_file(path) as staging, staging.open("wb") as stream:
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
 
     def save_record(self, record, index=None):
         records, history = self.records, self.history
         self.records = records.copy()
-        self.history = {field: values.copy() for field, values in history.items()}
+        self.history = history.copy()
         if index is None:
             index = len(records)
             self.records.append(record)
@@ -324,6 +339,8 @@ class Store:
                 record = {**record, "xlsx_source": {**source, "edited": sorted(edited)}}
             self.records[index] = record
         for field, value in record["values"].items():
+            if field in history:
+                self.history[field] = history[field].copy()
             self.add_history(field, value)
         try:
             self.save()
@@ -416,7 +433,7 @@ class Store:
         if self.load_error:
             raise OSError(self.load_error)
         old_records, old_aliases, old_ignored = self.records, self.aliases, self.ignored_cols
-        work = [{**record, "values": dict(record["values"])} for record in old_records]
+        work = old_records.copy()
         positions = {}
         source_positions = {}
         for i, record in enumerate(work):
@@ -432,7 +449,8 @@ class Store:
                 if name not in positions:
                     raise ImportConflict("Hồ sơ cần cập nhật đã thay đổi. Hãy xem lại kế hoạch nhập.")
                 index = positions[name]
-                work[index]["values"].update(rec["values"])
+                current = work[index]
+                work[index] = {**current, "values": {**current["values"], **rec["values"]}}
                 out["updated"] += 1
                 out["updated_names"].append(name)
             elif action in ("add", "rename"):
@@ -451,7 +469,9 @@ class Store:
             if source := rec.get("xlsx_source"):
                 key = (source["path"], source["sheet"], source["row"])
                 if key in source_positions:
-                    work[source_positions[key]].pop("xlsx_source", None)
+                    previous_index = source_positions[key]
+                    work[previous_index] = work[previous_index].copy()
+                    work[previous_index].pop("xlsx_source", None)
                 source_positions[key] = index
                 work[index]["xlsx_source"] = source
         if not (out["added"] or out["updated"] or out["renamed"]):

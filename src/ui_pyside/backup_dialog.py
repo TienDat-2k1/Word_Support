@@ -4,7 +4,8 @@ from pathlib import Path
 from PySide6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
 
 from src.services.backup_service import BACKUP_EXTENSION, BackupError, create_backup, preview_backup, restore_backup
-from src.utils.file_utils import safe_filename
+from src.services.task_service import TaskCancelled
+from src.utils.file_utils import file_error_message, safe_filename
 
 FILE_TYPES = f"Bản sao Word Support (*{BACKUP_EXTENSION})"
 
@@ -18,11 +19,14 @@ def save_backup(window):
         filename += BACKUP_EXTENSION
     try:
         window.store.ticked = window.selected_templates()
-        window.store.save()
+        window._run_task("Đang lưu lựa chọn biểu mẫu…", window.store.save, cancellable=False)
         result = window._run_task("Đang sao lưu hồ sơ và mẫu…", create_backup,
-                                  window.store.path.parent, filename, cancellable=False)
+                                  window.store.path.parent, filename)
+    except TaskCancelled:
+        window.statusBar().showMessage("Đã hủy tạo bản sao lưu")
+        return
     except (BackupError, OSError) as exc:
-        QMessageBox.warning(window, "Không tạo được bản sao", str(exc))
+        QMessageBox.warning(window, "Không tạo được bản sao", file_error_message(exc))
         return
     QMessageBox.information(window, "Đã sao lưu", f"Đã kiểm tra bản sao lưu tại\n{result}")
 
@@ -32,8 +36,7 @@ def restore_from_backup(window):
     if not archive:
         return
     try:
-        preview = window._run_task("Đang kiểm tra bản sao lưu…", preview_backup,
-                                   archive, cancellable=False)
+        preview = window._run_task("Đang kiểm tra bản sao lưu…", preview_backup, archive)
         parent = QFileDialog.getExistingDirectory(window, "Chọn nơi tạo thư mục khôi phục")
         if not parent:
             return
@@ -51,9 +54,12 @@ def restore_from_backup(window):
                                 buttons.Yes | buttons.No, buttons.No) != buttons.Yes:
             return
         result = window._run_task("Đang khôi phục hồ sơ và mẫu…", restore_backup,
-                                  archive, target, preview, cancellable=False)
+                                  archive, target, preview)
+    except TaskCancelled:
+        window.statusBar().showMessage("Đã hủy khôi phục")
+        return
     except (BackupError, OSError) as exc:
-        QMessageBox.warning(window, "Không khôi phục được", str(exc))
+        QMessageBox.warning(window, "Không khôi phục được", file_error_message(exc))
         return
     QMessageBox.information(window, "Đã khôi phục",
                             f"Dữ liệu đã được kiểm tra tại\n{result}\n\n"

@@ -1,4 +1,5 @@
 """Kiểm tra cú pháp thẻ và dữ liệu trước khi tạo tài liệu Word."""
+import logging
 from dataclasses import dataclass, replace
 from pathlib import PurePosixPath
 
@@ -7,9 +8,12 @@ from lxml import etree
 
 from src.config import AUTO_KEYS, TAG
 from src.services.word_service import (
-    group_text, iter_document_containers, iter_paragraphs, open_document, parse_date,
+    group_text, iter_document_containers, iter_paragraphs, open_document,
     split_tag, text_groups,
 )
+from src.utils.date_utils import parse_date
+
+logger = logging.getLogger(__name__)
 
 SCOPE = ("Hỗ trợ thẻ trong đoạn văn, bảng (kể cả ô gộp), đầu/chân trang và phần chữ của liên kết. "
          "Đặt trọn thẻ trong một đoạn. Chuyển thẻ trong hộp chữ, ghi chú, trường Word, "
@@ -44,8 +48,9 @@ class TemplateReport:
 
 
 def unreadable_report(exc):
+    logger.warning("Không đọc được biểu mẫu Word (%s)", type(exc).__name__)
     return TemplateReport(issues=(TemplateIssue(
-        "Tệp Word", f"Không đọc được mẫu. Kiểm tra tệp, quyền truy cập và định dạng DOCX. {exc}",
+        "Tệp Word", "Không đọc được mẫu. Kiểm tra tệp, quyền truy cập và định dạng DOCX.",
     ),), readable=False)
 
 
@@ -92,17 +97,22 @@ def _inspect_unsupported(root, location, covered, issues):
                                               "Chuyển thẻ sang đoạn văn, bảng hoặc đầu/chân trang."))
 
 
-def inspect_document(doc):
+def inspect_document(doc, *, tagged_paragraphs=None):
     fields, date_fields, issues = {}, {}, []
     found = False
     for label, container in iter_document_containers(doc):
         covered = set()
         for number, paragraph in enumerate(iter_paragraphs(container), 1):
+            has_tag = False
             for nodes in text_groups(paragraph):
                 covered.update(nodes)
                 text = group_text(nodes)
                 if "{{" in text or "}}" in text:
-                    found |= _inspect_group(text, f"{label}, đoạn {number}", fields, date_fields, issues)
+                    has_tag |= _inspect_group(text, f"{label}, đoạn {number}", fields, date_fields, issues)
+            if has_tag:
+                found = True
+                if tagged_paragraphs is not None:
+                    tagged_paragraphs.append(paragraph)
         _inspect_unsupported(container._element, label, covered, issues)
 
     for part in doc.part.package.parts:

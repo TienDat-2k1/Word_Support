@@ -88,6 +88,10 @@ Trước khi nâng cấp, tạo bản sao lưu rồi giải nén bản mới và
 
 Chọn **Giao diện → Sáng**, **Tối** hoặc **Theo hệ thống**. Lựa chọn có hiệu lực ngay và được lưu cho lần mở sau. Có thể ẩn hoặc hiện ngăn **Biểu mẫu Word** từ menu **Biểu mẫu**.
 
+Trong ngăn **Hồ sơ đã lưu**, tìm theo tên có dấu hoặc không dấu, lọc theo liên kết Excel và chọn thứ tự đã lưu, A–Z hoặc Z–A. Ngăn **Biểu mẫu Word** hỗ trợ tìm theo tên hoặc nhóm và lọc theo trạng thái. **Chọn tất cả** và **Bỏ chọn** tác động đến các mẫu đang hiển thị. **Xuất Word** dùng mọi mẫu đã tick, kể cả các mẫu đang ẩn bởi bộ lọc.
+
+Khi thêm hoặc xuất nhiều mẫu, **Dừng sau tệp hiện tại** giữ các tệp đã hoàn tất. Trong lúc sao lưu, khôi phục hoặc tạo tệp Excel cập nhật, **Hủy** có hiệu lực trước khi ghi kết quả vào đích.
+
 | Phím | Thao tác |
 | --- | --- |
 | `Ctrl+O` | Tìm hồ sơ. Nhấn `↓` để vào danh sách và `Enter` để mở. |
@@ -96,6 +100,8 @@ Chọn **Giao diện → Sáng**, **Tối** hoặc **Theo hệ thống**. Lựa 
 | `F6` / `Shift+F6` | Chuyển giữa danh sách hồ sơ, ô nhập và mẫu Word. |
 | `Space` | Bật hoặc tắt ô tick đang chọn. |
 | `Ctrl+Enter` | Xác nhận trong hộp thoại ghép cột hoặc xem trước lô nhập. |
+
+Khi cần chẩn đoán, mở ứng dụng từ PowerShell với `main.py --verbose`. Nhật ký trên cửa sổ lệnh ghi loại lỗi và số lượng mục xử lý. Đo hiệu năng bằng dữ liệu tổng hợp với `.\.venv\Scripts\python.exe -B -X utf8 -m scripts.benchmark_performance`.
 
 ## Kiểm tra gói tải về
 

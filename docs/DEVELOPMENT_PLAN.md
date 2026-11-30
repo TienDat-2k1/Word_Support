@@ -96,6 +96,25 @@ G2, G3 và G4 có thể triển khai song song khi đạt các phụ thuộc tư
 - **Nghiệm thu** — có kết quả trước/sau trên cùng máy và dữ liệu thử. Đề xuất mục tiêu ban đầu là p95 tìm hồ sơ dưới 200 ms với 10.000 hồ sơ giả và giao diện tiếp tục nhận thao tác khi đọc lô 5.000 dòng. Các ngưỡng được xác nhận trên máy mục tiêu trước khi dùng làm cổng phát hành. Nếu thử SQLite, đối chiếu số hồ sơ, trường động, lựa chọn và ghép cột sau chuyển đổi và sau khi quay lui.
 - **Khôi phục** — giữ JSON làm bản chụp trước chuyển đổi. Nếu đã phát sinh dữ liệu mới trong SQLite, xuất và đối chiếu phần thay đổi trước khi quay lại JSON.
 
+#### Kết quả đo trước và sau
+
+Chạy `.\.venv\Scripts\python.exe -B -X utf8 -m scripts.benchmark_performance` trước và sau trên cùng máy để đối chiếu. Số liệu dưới đây dùng Windows 11 build 26200, Intel Family 6 Model 186 với 12 CPU logic, Python 3.15.2 và Qt offscreen. Mỗi phép đo chạy 20 lượt, với mốc trước tại commit `011281b`. Dữ liệu được tạo trong thư mục tạm gồm 10.000 hồ sơ có 16 trường, CSV 5.000 dòng và 38 mẫu Word chứa văn bản và bảng.
+
+| Tác vụ | Trước, trung vị / p95 (ms) | Sau, trung vị / p95 (ms) |
+| --- | ---: | ---: |
+| Tạo tiến trình và mở cửa sổ đầu tiên | 678,2 / 905,7 | 386,1 / 417,9 |
+| Tìm theo tên trong 10.000 hồ sơ | 25,7 / 27,8 | 2,5 / 3,9 |
+| Đọc JSON định dạng cũ | 61,3 / 70,1 | 64,3 / 73,1 |
+| Ghi JSON 10.000 hồ sơ | 73,5 / 84,4 | 69,7 / 77,4 |
+| Đọc lại JSON sau khi ghi | 59,6 / 65,5 | 58,5 / 69,2 |
+| Đọc và chuẩn bị xem trước 5.000 dòng CSV | 20,9 / 46,9 | 22,3 / 43,9 |
+| Quét 38 mẫu lần đầu | 339,3 / 433,0 | 375,5 / 421,6 |
+| Quét lại 38 mẫu với bộ nhớ đệm | 7,4 / 8,9 | 7,7 / 9,4 |
+| Kiểm tra trước khi xuất 38 mẫu sau khi quét | 321,8 / 350,7 | 6,6 / 10,2 |
+| Ghi 38 tài liệu Word | 736,6 / 804,0 | 687,2 / 765,8 |
+
+Khởi động và quét mẫu được đo riêng. Bước kiểm tra trước khi xuất dùng báo cáo đã quét nếu thông tin tệp khớp. Bước ghi kiểm tra bản mẫu hiện tại. JSON sau khi ghi giảm từ 8.802.463 còn 6.872.419 byte. Trung vị đọc JSON cũ, xem trước CSV và quét mẫu lần đầu cao hơn ở lượt đo sau. Các số liệu này dùng để đối chiếu trên máy thử.
+
 ## G5.1 · Chuyển hoàn toàn sang PySide6
 
 | Bước | Ưu tiên | Phụ thuộc | Tiêu chí nghiệm thu |

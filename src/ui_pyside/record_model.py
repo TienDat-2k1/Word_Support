@@ -1,0 +1,69 @@
+"""Danh sách hồ sơ Qt với bộ lọc và ánh xạ về thứ tự trong kho."""
+from PySide6.QtCore import QAbstractListModel, QModelIndex, Qt
+
+from src.utils.text_utils import fold
+
+
+class RecordNames(QAbstractListModel):
+    def __init__(self, parent):
+        super().__init__(parent)
+        self._records = []
+        self._ordered = range(0)
+        self._visible = []
+        self._query = ""
+        self._linked = None
+        self._order = "stored"
+
+    def refresh(self, records):
+        entries = [(record["name"], fold(record["name"]), bool(record.get("xlsx_source")))
+                   for record in records]
+        self.beginResetModel()
+        self._records = entries
+        self._update_order()
+        self._visible = self._matching_rows()
+        self.endResetModel()
+
+    def filter(self, query, linked):
+        self._query = fold(query.strip())
+        self._linked = linked
+        self._update_visible()
+
+    def sort_by(self, order):
+        self._order = order
+        self._update_order()
+        self._update_visible()
+
+    def _update_order(self):
+        self._ordered = range(len(self._records))
+        if self._order != "stored":
+            self._ordered = sorted(self._ordered, key=lambda row: self._records[row][1],
+                                   reverse=self._order == "descending")
+
+    def _matching_rows(self):
+        query, linked = self._query, self._linked
+        return [row for row in self._ordered if query in self._records[row][1]
+                and (linked is None or self._records[row][2] == linked)]
+
+    def _update_visible(self):
+        visible = self._matching_rows()
+        if visible != self._visible:
+            self.beginResetModel()
+            self._visible = visible
+            self.endResetModel()
+
+    def rowCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else len(self._visible)
+
+    def data(self, index, role=Qt.ItemDataRole.DisplayRole):
+        if index.isValid() and role == Qt.ItemDataRole.DisplayRole:
+            return self._records[self.source_row(index)][0]
+        return None
+
+    def source_row(self, index):
+        return self._visible[index.row()]
+
+    def index_for_record(self, row):
+        try:
+            return self.index(self._visible.index(row), 0)
+        except ValueError:
+            return QModelIndex()

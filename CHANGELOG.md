@@ -1,5 +1,13 @@
 # Ghi chú phát hành Word Support
 
+## Chưa phát hành
+
+- Dùng phông chữ hệ thống và tăng độ tương phản cho chữ, gợi ý nhập, thông báo lỗi và mục đang chọn trong giao diện sáng và tối.
+- Thêm bộ lọc hồ sơ theo liên kết Excel, sắp xếp theo tên và lọc biểu mẫu theo trạng thái. Làm rõ nút xuất Word, nhãn nhập và hướng dẫn định dạng ngày.
+- Tăng tốc khởi động, tìm hồ sơ và kiểm tra mẫu trước khi xuất. Dùng JSON gọn hơn và tiếp tục đọc được các tệp dữ liệu đã lưu.
+- Thêm tiến trình và khả năng dừng khi thêm nhiều mẫu. Cho phép hủy sao lưu, khôi phục và chuẩn bị tệp Excel trước bước ghi kết quả.
+- Chuẩn hóa thông báo lỗi tệp bằng tiếng Việt và thêm chẩn đoán qua `--verbose` với số lượng xử lý và loại lỗi.
+
 ## 1.3.0
 
 - Khai báo trường bắt buộc theo từng mẫu Word và hiển thị số trường còn cần sửa.

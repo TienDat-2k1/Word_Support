@@ -3,20 +3,20 @@ import os
 from pathlib import Path
 
 from src.config import TEMPLATE_DIR
-from src.services.template_validation_service import inspect_template, unreadable_report
 
 
-def _files_in(folder, suffix):
+def _files_in(folder, suffixes):
     with os.scandir(folder) as entries:
-        return sorted(entry.name for entry in entries if entry.name.lower().endswith(suffix)
+        return sorted(entry.name for entry in entries if entry.name.lower().endswith(suffixes)
                       and not entry.name.startswith("~$") and entry.is_file(follow_symlinks=False))
 
 
 def _group_dirs():
+    root = Path(TEMPLATE_DIR).resolve()
     with os.scandir(TEMPLATE_DIR) as entries:
         return sorted(entry.name for entry in entries if not entry.name.startswith((".", "_"))
                       and entry.is_dir(follow_symlinks=False)
-                      and Path(entry.path).resolve() == Path(TEMPLATE_DIR).resolve() / entry.name)
+                      and Path(entry.path).resolve() == root / entry.name)
 
 
 def list_templates():
@@ -73,32 +73,40 @@ def all_groups():
     return _group_dirs() if os.path.isdir(TEMPLATE_DIR) else []
 
 
-def inspect_named_template(name):
+def _read_report(name, previous):
+    from src.services.template_validation_service import inspect_template, unreadable_report
+
     try:
-        return inspect_template(tpl_path(name))
+        path = tpl_path(name)
+        if previous is None:
+            return inspect_template(path), None
+        stat = path.stat()
+        version = stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size
+        cached = previous.get(name)
+        report = cached[1] if cached and cached[0] == version else inspect_template(path)
+        return report, version
     except (OSError, ValueError) as exc:
-        return unreadable_report(exc)
+        return unreadable_report(exc), None
+
+
+def inspect_named_template(name, previous=None):
+    return _read_report(name, previous)[0]
 
 
 def scan_template_reports(previous, *, task=None):
-    names = list_templates()
-    legacy = legacy_docs()
+    files = _list_files((".doc", ".docx"))
+    names = [name for name in files if name.lower().endswith(".docx")]
+    legacy = [name for name in files if name.lower().endswith(".doc")]
     reports, cache = {}, {}
     for index, name in enumerate(names):
         if task is not None:
             task.checkpoint()
-            task.report(index, len(names), f"Đang đọc {name}")
-        try:
-            path = tpl_path(name)
-            stat = path.stat()
-            version = stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size
-            cached = previous.get(name)
-            report = cached[1] if cached and cached[0] == version else inspect_template(path)
-            if report.readable:
-                cache[name] = (version, report)
-        except (OSError, ValueError) as exc:
-            report = unreadable_report(exc)
+            task.report(index, len(names), f"Đang đọc mẫu {index + 1}/{len(names)}")
+        report, version = _read_report(name, previous)
+        if report.readable:
+            cache[name] = (version, report)
         reports[name] = report
     if task is not None:
         task.checkpoint()
+        task.report(len(names), len(names), "Đã đọc danh sách biểu mẫu")
     return reports, cache, legacy

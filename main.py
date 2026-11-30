@@ -1,5 +1,6 @@
 """Khởi chạy Word Support bằng PySide6."""
 import argparse
+import logging
 import os
 from pathlib import Path
 
@@ -7,7 +8,10 @@ from pathlib import Path
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workspace", type=Path, help="Thư mục chứa hồ sơ và biểu mẫu.")
+    parser.add_argument("--verbose", action="store_true", help="Hiện thêm thông tin chẩn đoán trong cửa sổ lệnh.")
     args = parser.parse_args()
+    logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING,
+                        format="%(levelname)s %(name)s %(message)s")
     if args.workspace is not None:
         os.environ["WORD_SUPPORT_HOME"] = str(args.workspace.expanduser().resolve())
 
