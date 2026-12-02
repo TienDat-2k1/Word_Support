@@ -10,11 +10,14 @@ from src.services.word_service import open_document
 
 
 def _find_soffice():
-    cands = [shutil.which("soffice"), shutil.which("libreoffice"),
-             r"C:\Program Files\LibreOffice\program\soffice.exe",
-             r"C:\Program Files (x86)\LibreOffice\program\soffice.exe",
-             "/Applications/LibreOffice.app/Contents/MacOS/soffice"]
-    return next((c for c in cands if c and os.path.exists(c)), None)
+    candidates = [shutil.which("soffice"), shutil.which("libreoffice")]
+    if sys.platform == "win32":
+        for name in ("ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"):
+            if folder := os.environ.get(name):
+                candidates.append(Path(folder) / "LibreOffice/program/soffice.exe")
+    elif sys.platform == "darwin":
+        candidates.append(Path("/Applications/LibreOffice.app/Contents/MacOS/soffice"))
+    return next((str(path) for path in candidates if path and Path(path).is_file()), None)
 
 
 _WORD_CONVERT = (

@@ -3,6 +3,7 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
 
+from src.config import BACKUP_DIR, FROZEN
 from src.services.backup_service import BACKUP_EXTENSION, BackupError, create_backup, preview_backup, restore_backup
 from src.services.task_service import TaskCancelled
 from src.utils.file_utils import file_error_message, safe_filename
@@ -12,7 +13,7 @@ FILE_TYPES = f"Bản sao Word Support (*{BACKUP_EXTENSION})"
 
 def save_backup(window):
     filename, _ = QFileDialog.getSaveFileName(window, "Tạo bản sao lưu",
-                                               "WordSupport" + BACKUP_EXTENSION, FILE_TYPES)
+                                               str(BACKUP_DIR / ("WordSupport" + BACKUP_EXTENSION)), FILE_TYPES)
     if not filename:
         return
     if Path(filename).suffix.lower() != BACKUP_EXTENSION:
@@ -61,6 +62,7 @@ def restore_from_backup(window):
     except (BackupError, OSError) as exc:
         QMessageBox.warning(window, "Không khôi phục được", file_error_message(exc))
         return
+    command = 'Word_Support.exe' if FROZEN else 'python main.py'
     QMessageBox.information(window, "Đã khôi phục",
                             f"Dữ liệu đã được kiểm tra tại\n{result}\n\n"
-                            "Mở lại main.py với --workspace trỏ tới thư mục này.")
+                            f'Mở lại bằng {command} --workspace "{result}".')

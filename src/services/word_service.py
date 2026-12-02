@@ -119,6 +119,7 @@ _RUN = qn("w:r")
 _INVISIBLE_MARKUP = {qn(f"w:{name}") for name in (
     "pPr", "rPr", "proofErr", "bookmarkStart", "bookmarkEnd",
     "commentRangeStart", "commentRangeEnd", "permStart", "permEnd",
+    "lastRenderedPageBreak",
 )}
 _HYPERLINK = qn("w:hyperlink")
 

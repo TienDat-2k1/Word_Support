@@ -21,6 +21,7 @@ RELEASE_FILES = (
     "scripts/smoke_pyside.py",
     "src/__init__.py",
     "src/config.py",
+    "src/diagnostics.py",
     "src/services/__init__.py",
     "src/services/backup_service.py",
     "src/services/converter_service.py",

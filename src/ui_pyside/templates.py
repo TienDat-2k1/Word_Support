@@ -5,6 +5,7 @@ from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
 
+from src.config import BACKUP_DIR
 from src.services.task_service import TaskCancelled
 from src.services.template_service import all_groups, tpl_folder, tpl_group, tpl_path
 from src.ui_pyside.messages import show_report
@@ -75,25 +76,57 @@ def add_templates(window):
         show_report(window, "Kết quả thêm biểu mẫu", "\n".join(errors))
 
 
-def _clear_group(group):
-    if group:
-        try:
-            tpl_folder(group).rmdir()
-        except OSError:
-            pass
+def open_template_folder(window):
+    try:
+        folder = tpl_folder()
+        folder.mkdir(parents=True, exist_ok=True)
+        if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
+            raise OSError("Không mở được thư mục trong trình quản lý tệp.")
+    except OSError as exc:
+        QMessageBox.warning(window, "Không mở được thư mục biểu mẫu", file_error_message(exc))
 
 
 def move_template(window, name):
     if not name:
         return
     old = tpl_group(name)
-    rule_error = None
     try:
         group = _group(window, old)
         if group is None or group == old:
             return
-        renamed = _name(group, name.split("/")[-1])
-        source, target = tpl_path(name), tpl_path(renamed)
+        _relocate_template(window, name, _name(group, Path(name).name))
+    except (OSError, ValueError) as exc:
+        QMessageBox.warning(window, "Không chuyển được mẫu", file_error_message(exc))
+
+
+def rename_template(window, name):
+    if not name:
+        return
+    stem, accepted = QInputDialog.getText(window, "Đổi tên biểu mẫu", "Tên mới", text=Path(name).stem)
+    if not accepted:
+        return
+    try:
+        if not stem or stem.startswith("~$") or safe_filename(stem) != stem:
+            raise ValueError("Tên biểu mẫu không hợp lệ.")
+        renamed = _name(tpl_group(name), stem + Path(name).suffix)
+        if renamed != name:
+            _relocate_template(window, name, renamed)
+    except (OSError, ValueError) as exc:
+        QMessageBox.warning(window, "Không đổi được tên mẫu", file_error_message(exc))
+
+
+def _relocate_template(window, name, renamed):
+    selected = window.selected_templates()
+    source, target = tpl_path(name), tpl_path(renamed)
+    if source == target:
+        # Windows nhận cùng tệp khi chỉ đổi chữ hoa/thường.
+        source.rename(target)
+        try:
+            window.store.rename_template_references(name, renamed)
+        except (OSError, ValueError):
+            target.rename(source)
+            raise
+    else:
         target.parent.mkdir(parents=True, exist_ok=True)
         if target.exists():
             raise FileExistsError("Nhóm đích đã có mẫu cùng tên.")
@@ -101,33 +134,29 @@ def move_template(window, name):
             if reserved.name != target.name:
                 raise FileExistsError("Nhóm đích vừa nhận mẫu cùng tên.")
             source.replace(reserved)
-            rules = window.store.template_required_fields.copy()
-            if name in rules:
-                rules[renamed] = rules.pop(name)
+            try:
+                window.store.rename_template_references(name, renamed)
+            except (OSError, ValueError) as exc:
                 try:
-                    window.store.save_required_fields(rules)
-                except (OSError, ValueError) as exc:
-                    rule_error = str(exc)
-                    try:
-                        reserved.rename(source)
-                    except OSError as error:
-                        rule_error += f"\nTệp đang ở {reserved}. Không thể chuyển lại. {error}"
-    except (OSError, ValueError) as exc:
-        QMessageBox.warning(window, "Không chuyển được mẫu", file_error_message(exc))
-        return
-    if rule_error is not None:
-        QMessageBox.warning(window, "Không chuyển được cấu hình trường bắt buộc", rule_error)
-        window.refresh_templates()
-        return
-    _clear_group(old)
-    window.refresh_templates([renamed if item == name else item for item in window.selected_templates()])
+                    reserved.rename(source)
+                except OSError as rollback:
+                    # Thoát khối giữ chỗ bình thường để giữ lại tệp ở vị trí mới.
+                    error = ValueError(f"Tệp đang ở {reserved}. {file_error_message(rollback)}")
+                else:
+                    error = exc
+            else:
+                error = None
+        if error:
+            window.refresh_templates()
+            raise error
+    window.refresh_templates([renamed if item == name else item for item in selected])
 
 
 def remove_template(window, name):
     if not name:
         return
     buttons = QMessageBox.StandardButton
-    message = f"Xóa vĩnh viễn mẫu “{name}”?"
+    message = f"Chuyển mẫu “{name}” vào thư mục Backups/Deleted Templates?"
     linked = sum(name in paths for paths in window.store.template_sets.values())
     if linked:
         message += f"\nMẫu này thuộc {linked} bộ. Cần sửa các bộ đó trước khi xuất lại."
@@ -135,13 +164,16 @@ def remove_template(window, name):
     if answer != buttons.Yes:
         return
     try:
-        tpl_path(name).unlink()
-        _clear_group(tpl_group(name))
+        source = tpl_path(name)
+        folder = BACKUP_DIR / "Deleted Templates" / tpl_group(name)
+        folder.mkdir(parents=True, exist_ok=True)
+        with reserve_path(folder, source.name) as reserved:
+            source.replace(reserved)
     except (OSError, ValueError) as exc:
         QMessageBox.warning(window, "Không xóa được mẫu", file_error_message(exc))
         return
     window.refresh_templates([item for item in window.selected_templates() if item != name])
-    window.statusBar().showMessage(f"Đã xóa mẫu “{name}”")
+    window.statusBar().showMessage(f"Đã chuyển mẫu vào {reserved.parent}")
 
 
 def open_template(window, name):

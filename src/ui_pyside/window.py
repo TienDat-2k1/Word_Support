@@ -2,15 +2,15 @@
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray, QEvent, QModelIndex, QSettings, QSignalBlocker, QSize, QStringListModel, Qt, QTimer, QUrl
-from PySide6.QtGui import QAction, QActionGroup, QDesktopServices, QFont, QKeySequence
+from PySide6.QtCore import QByteArray, QEvent, QModelIndex, QSettings, QSignalBlocker, QSize, QStringListModel, Qt, QTimer
+from PySide6.QtGui import QAction, QActionGroup, QFont, QKeySequence
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QCompleter, QDialog, QDockWidget, QFileDialog, QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
     QListView, QMainWindow, QMessageBox, QPushButton, QScrollArea, QSplitter, QStyle,
     QToolButton, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
-from src.config import WORK_DIR
+from src.config import FROZEN, LOGS_DIR, OUTPUT_DIR, TEMPLATE_DIR, WORK_DIR, prepare_workspace
 from src.services.storage_service import Store
 from src.services.task_service import TaskCancelled
 from src.services.template_service import scan_template_reports, tpl_group, tpl_path
@@ -34,7 +34,10 @@ class MainWindow(QMainWindow):
         if app.style().objectName() != "fusion":
             app.setStyle("Fusion")
         super().__init__()
-        self.settings = settings if settings is not None else QSettings("WordSupport", "WordSupport")
+        if settings is None:
+            settings = (QSettings(str(WORK_DIR / "settings.ini"), QSettings.Format.IniFormat)
+                        if FROZEN else QSettings("WordSupport", "WordSupport"))
+        self.settings = settings
         self.store = Store()
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="word-support-qt")
         self.report_cache = {}
@@ -55,7 +58,7 @@ class MainWindow(QMainWindow):
                     min(730, max(1, screen.height() - 64)))
         workspace = QLabel(f"Dữ liệu · {Path(WORK_DIR).name or WORK_DIR}")
         workspace.setTextFormat(Qt.TextFormat.PlainText)
-        workspace.setToolTip(WORK_DIR)
+        workspace.setToolTip(f"{WORK_DIR}\nBiểu mẫu · {TEMPLATE_DIR}")
         self.statusBar().addPermanentWidget(workspace)
         self._build_layout()
         self._build_toolbar()
@@ -251,15 +254,17 @@ class MainWindow(QMainWindow):
         bar.widgetForAction(export_action).setProperty("primaryAction", True)
         records.addAction(self._action("Xóa hồ sơ", self.delete_record))
         records.addAction(self._action("Tạo tệp Excel mẫu…", self._make_sample))
-        records.addAction(self._action("Xuất cập nhật Excel…", self._export_linked_xlsx))
+        records.addAction(self._action("Xuất cập nhật Excel…", self._export_xlsx))
         records.addAction(self._action("Chuyển vùng", self._cycle_focus, "F6"))
         records.addAction(self._action("Về vùng trước", lambda: self._cycle_focus(-1), "Shift+F6"))
         for title, callback in (
             ("Thêm biểu mẫu…", self.add_template),
-            ("Mở mẫu", self._open_current_template),
+            ("Mở để chỉnh sửa", self._open_current_template),
+            ("Đổi tên mẫu…", lambda: template_actions.rename_template(self, self._current_template())),
             ("Chuyển nhóm…", lambda: template_actions.move_template(self, self._current_template())),
             ("Kiểm tra biểu mẫu…", lambda: template_actions.check_templates(self)),
-            ("Mở thư mục mẫu", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(WORK_DIR) / "Templates")))),
+            ("Mở thư mục biểu mẫu", lambda: template_actions.open_template_folder(self)),
+            ("Sao lưu biểu mẫu và hồ sơ…", self._save_backup),
         ):
             templates.addAction(self._action(title, callback))
         self.delete_template_action = self._action("Xóa mẫu…", self._delete_current_template)
@@ -308,10 +313,10 @@ class MainWindow(QMainWindow):
 
         make_sample(self)
 
-    def _export_linked_xlsx(self):
-        from src.ui_pyside.xlsx_dialog import export_linked_xlsx
+    def _export_xlsx(self):
+        from src.ui_pyside.xlsx_dialog import export_xlsx
 
-        export_linked_xlsx(self)
+        export_xlsx(self)
 
     def _save_backup(self):
         from src.ui_pyside.backup_dialog import save_backup
@@ -873,8 +878,11 @@ class MainWindow(QMainWindow):
             if not self._approve_export(reports):
                 return
             if output is None:
-                output = QFileDialog.getExistingDirectory(self, "Thư mục xuất Word",
-                                                           self.store.out_dir or str(Path.home()))
+                saved_dir = Path(self.store.out_dir) if self.store.out_dir else OUTPUT_DIR
+                if not saved_dir.is_absolute():
+                    saved_dir = WORK_DIR / saved_dir
+                output = QFileDialog.getExistingDirectory(
+                    self, "Thư mục xuất Word", str(saved_dir if saved_dir.is_dir() else OUTPUT_DIR))
                 if not output:
                     return
                 if self._snapshot() != self.saved or self.record_index is None:
@@ -885,7 +893,7 @@ class MainWindow(QMainWindow):
             approved = {template: report.missing for template, report in reports.items()}
             attempt = self._run_task("Đang xuất Word…", export_batch, pending, values, name or "HoSo",
                                      output, approved, required_fields, stop_after_file=True)
-            self.store.out_dir = output
+            self.store.out_dir = "Output" if Path(output).resolve() == OUTPUT_DIR else output
             results.update((row.name, row) for row in attempt)
             pending = self._show_export_results(list(results.values()), output, notice)
 
@@ -915,11 +923,41 @@ class MainWindow(QMainWindow):
         event.accept()
 
 
-def run_gui():
+def run_gui(verbose=False, diagnostics=None):
     app = QApplication([])
+    try:
+        created_templates = prepare_workspace()
+        if FROZEN and verbose:
+            import logging
+            from logging.handlers import RotatingFileHandler
+
+            logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s",
+                                handlers=[RotatingFileHandler(LOGS_DIR / "Word_Support.log", encoding="utf-8",
+                                                              maxBytes=512 * 1024, backupCount=2)], force=True)
+    except OSError as exc:
+        QMessageBox.critical(None, "Không mở được thư mục làm việc",
+                             f"{WORK_DIR}\n{file_error_message(exc)}\n"
+                             "Hãy chuyển ứng dụng đến thư mục có quyền đọc và ghi.")
+        return 1
     window = MainWindow()
     window.show()
-    if window.store.load_error:
+    if window.store.load_error and diagnostics is None:
         QMessageBox.warning(window, "Không đọc được dữ liệu", window.store.load_error)
-    QTimer.singleShot(0, window.refresh_templates)
+    def load_templates():
+        window.refresh_templates()
+        if created_templates:
+            window.statusBar().showMessage(f"Đã tạo thư mục biểu mẫu tại {TEMPLATE_DIR}")
+        if diagnostics is not None:
+            from src.diagnostics import write_diagnostics
+
+            try:
+                ok = write_diagnostics(diagnostics, window, app, created_templates)
+            except (OSError, ValueError, RuntimeError) as exc:
+                import logging
+
+                logging.getLogger(__name__).warning("Không ghi được chẩn đoán (%s)", type(exc).__name__)
+                ok = False
+            app.exit(0 if ok else 1)
+
+    QTimer.singleShot(0, load_templates)
     return app.exec()

@@ -4,7 +4,9 @@ Word Support là ứng dụng Windows để quản lý hồ sơ, nhập dữ li�
 
 ## 1. Cài đặt và mở ứng dụng
 
-Cài **CPython 3.15 x64** trên Windows. Nếu nhận bản ZIP phát hành, kiểm tra SHA-256 rồi giải nén gói. Mở PowerShell trong thư mục có tệp `main.py` và chạy các lệnh sau.
+**Windows Portable x64.** Giải nén toàn bộ gói `Word_Support_vX.Y.Z_Windows_x64_Portable.zip` vào nơi có quyền ghi. Mở `Word_Support.exe` và giữ `_internal` cạnh EXE. Ứng dụng chạy ngoại tuyến và đã có Python trong gói. Xem [hướng dẫn Portable](docs/RELEASE_GUIDE.md).
+
+**Chạy từ mã nguồn.** Cài CPython 3.15 x64 trên Windows. Mở PowerShell trong thư mục có `main.py` và chạy những lệnh sau.
 
 ```powershell
 py -3.15 -m venv .venv
@@ -21,7 +23,7 @@ Từ lần sau, chạy lệnh cuối để mở ứng dụng. Bạn có thể t�
 2. Chọn **Biểu mẫu → Thêm biểu mẫu…**, chọn tệp Word rồi chọn hoặc nhập tên nhóm. Có thể để trống nhóm để lưu mẫu ở thư mục chính.
 3. Tick những mẫu muốn dùng. Các trường tương ứng sẽ xuất hiện ở phần **Thông tin hồ sơ**. Chọn **Biểu mẫu → Kiểm tra biểu mẫu…** để xem lỗi thẻ và trường còn trống.
 
-Danh sách hiển thị đầy đủ tên tệp kèm đuôi `.docx`. Bấm đúp vào **tên tệp** để mở mẫu. Dùng ô tick để chọn mẫu xuất. Muốn chuyển nhóm, chọn tên tệp rồi vào **Biểu mẫu → Chuyển nhóm…**. Muốn xóa, chọn tên tệp rồi bấm **Xóa mẫu…** phía dưới danh sách và xác nhận. Thao tác này xóa vĩnh viễn tệp mẫu.
+Danh sách hiển thị đầy đủ tên tệp kèm đuôi `.docx`. Bấm đúp vào **tên tệp** để mở mẫu. Dùng ô tick để chọn mẫu xuất. Menu **Biểu mẫu** có mục mở thư mục, đổi tên và chuyển nhóm. Có thể chép trực tiếp DOCX vào `Templates` hoặc một cấp thư mục con, rồi nhấn **F5**. Khi xác nhận **Xóa mẫu…**, ứng dụng chuyển mẫu vào `Backups/Deleted Templates` để có thể lấy lại.
 
 Có thể dùng `{{Ngày sinh|ngày}}`, `{{Ngày sinh|tháng}}`, `{{Ngày sinh|năm}}` để tách phần ngày, hoặc `{{today|năm}}` để lấy năm hiện tại. Nhập ngày theo dạng `dd/mm/yyyy`. Thẻ có thể nằm trong thân tài liệu, bảng, đầu trang hoặc chân trang. Nếu thẻ nằm trong hộp chữ, chú thích hoặc vùng theo dõi thay đổi, hãy chuyển thẻ vào phần nội dung được hỗ trợ.
 
@@ -60,11 +62,12 @@ Mỗi lượt đọc tối đa **5.000 dòng dữ liệu** và **256 cột**. Ex
 
 ### Xuất các chỉnh sửa về Excel
 
-1. Nhập tệp `.xlsx`, sửa và lưu hồ sơ. Chọn một hồ sơ thuộc tệp đó rồi vào **Hồ sơ → Xuất cập nhật Excel…**.
-2. Xem các ô sẽ đổi của những hồ sơ đã lưu cùng tệp nguồn. Ứng dụng dùng đúng dòng và cột đã ghép khi nhập. Ô công thức, ô gộp không chứa giá trị và ô bị khóa sẽ được bỏ qua.
-3. Chọn **Xuất bản sao…** để tạo tệp Excel đã cập nhật, hoặc chọn **Ghi vào tệp gốc…** để cập nhật trực tiếp. Khi ghi trực tiếp, bản sao trước khi cập nhật nằm cạnh tệp gốc.
+1. Mở hồ sơ cần điền rồi chọn **Hồ sơ → Xuất cập nhật Excel…**. Chọn tệp `.xlsx`, trang tính và dòng tiêu đề. Nếu hồ sơ có tệp liên kết còn truy cập được, ứng dụng điền sẵn tệp và trang tính đó.
+2. Kiểm tra các cột đã ghép rồi bấm **Tiếp tục**. Word Support ưu tiên cách ghép đã lưu từ những lần xuất trước và lần nhập tệp liên kết. Các cột còn lại được ghép theo tiêu đề. Bạn có thể sửa cách ghép hoặc bỏ qua cột. Khi xuất bản sao, cách ghép cũng được lưu cho bản sao đó.
+3. Ứng dụng tìm dòng theo mã hồ sơ. Nếu chỉ tìm được theo tên hoặc có nhiều dòng trùng mã, chọn dòng trong danh sách. Nếu chưa khớp dòng nào, chọn một dòng có sẵn hoặc **Thêm dòng mới**.
+4. Xem trước các ô thay đổi. Chọn **Xuất bản sao…** hoặc **Ghi vào tệp gốc…**. Khi ghi tệp gốc, ứng dụng lưu một bản sao bên cạnh tệp.
 
-Tính năng dùng liên kết được lưu khi nhập `.xlsx`. Nếu tệp nguồn đã thay đổi bên ngoài Word Support, hãy đối chiếu trước khi nhập lại và giữ riêng các chỉnh sửa cần chuyển. Khi nhập lại cùng dòng, liên kết thuộc về hồ sơ nhận dòng đó trong lần nhập mới. Tệp có các đối tượng Excel nâng cao như hình vẽ hoặc bảng tổng hợp cần được xử lý riêng.
+Word Support giữ định dạng của ô Excel và ghi ngày, giờ, số tiền hoặc phần trăm theo kiểu dữ liệu tương ứng. Dòng mới ưu tiên định dạng đặt sẵn, sau đó lấy định dạng theo dòng dữ liệu liền trước hoặc theo cột. Mã và CCCD giữ số 0 đầu. Trường trống trong hồ sơ giữ nguyên giá trị Excel. Ô không thể chuyển theo định dạng đích, ô công thức, ô gộp không chứa giá trị và ô bị khóa được báo trong bản xem trước. Nếu tệp thay đổi trong lúc xem trước, mở lại tệp để đối chiếu. Với bảng có dòng tổng cộng hoặc cột tính toán, hãy thêm dòng trong Excel rồi dùng Word Support để cập nhật dòng vừa thêm.
 
 ## 5. Sao lưu, khôi phục và nâng cấp
 
@@ -76,7 +79,7 @@ Tính năng dùng liên kết được lưu khi nhập `.xlsx`. Nếu tệp ngu�
 .\.venv\Scripts\python.exe main.py --workspace 'C:\DuLieuRieng\WordSupport-PhucHoi'
 ```
 
-Bản cài mới mặc định dùng `%LOCALAPPDATA%\WordSupport`. Nếu có `data.json`, `du_lieu.json` hoặc `Templates` cạnh ứng dụng, Word Support tiếp tục dùng thư mục đó. `--workspace` ưu tiên hơn biến môi trường `WORD_SUPPORT_HOME`. Nếu từng dùng bản thử PySide6, chọn thư mục cũ bằng lệnh sau.
+Bản Portable mặc định dùng thư mục chứa EXE. Bản chạy từ mã nguồn dùng thư mục dự án nếu có kho hồ sơ hoặc mẫu, và dùng `%LOCALAPPDATA%\WordSupport` nếu chưa có kho. Cả hai hỗ trợ `--workspace` với mức ưu tiên cao hơn biến môi trường `WORD_SUPPORT_HOME`. Nếu từng dùng bản thử PySide6, có thể mở kho cũ bằng lệnh sau.
 
 ```powershell
 .\.venv\Scripts\python.exe main.py --workspace "$env:LOCALAPPDATA\WordSupport-PySide6"
@@ -101,18 +104,18 @@ Khi thêm hoặc xuất nhiều mẫu, **Dừng sau tệp hiện tại** giữ c
 | `Space` | Bật hoặc tắt ô tick đang chọn. |
 | `Ctrl+Enter` | Xác nhận trong hộp thoại ghép cột hoặc xem trước lô nhập. |
 
-Khi cần chẩn đoán, mở ứng dụng từ PowerShell với `main.py --verbose`. Nhật ký trên cửa sổ lệnh ghi loại lỗi và số lượng mục xử lý. Đo hiệu năng bằng dữ liệu tổng hợp với `.\.venv\Scripts\python.exe -B -X utf8 -m scripts.benchmark_performance`.
+Khi cần chẩn đoán, chạy `.\Word_Support.exe --verbose` và xem `Logs/Word_Support.log`. Bản chạy từ mã nguồn hỗ trợ `main.py --verbose` để in các thông tin này trên cửa sổ lệnh. Đo hiệu năng bằng dữ liệu tổng hợp với `.\.venv\Scripts\python.exe -B -X utf8 -m scripts.benchmark_performance`.
 
 ## Kiểm tra gói tải về
 
 Đặt ZIP và tệp `.sha256` từ cùng nguồn phát hành trong một thư mục. Ví dụ dưới đây dùng bản 1.3.0.
 
 ```powershell
-$package = Get-Item -LiteralPath '.\word-support-1.3.0-windows.zip'
+$package = Get-Item -LiteralPath '.\Word_Support_v1.3.0_Windows_x64_Portable.zip'
 $expected = (Get-Content -LiteralPath ($package.FullName + '.sha256') -Raw).Split(' ')[0]
 $actual = (Get-FileHash -LiteralPath $package.FullName -Algorithm SHA256).Hash
 if ($actual -ne $expected) { throw 'SHA-256 không khớp. Hãy tải lại gói.' }
 Expand-Archive -LiteralPath $package.FullName -DestinationPath '.\WordSupport-1.3.0'
 ```
 
-Gói phát hành chứa ứng dụng và hướng dẫn. Hồ sơ và biểu mẫu nghiệp vụ được bàn giao riêng. Xem [ghi chú phát hành](CHANGELOG.md) để biết các thay đổi theo phiên bản.
+Gói phát hành chứa ứng dụng, kho mẫu trống và hướng dẫn. Hồ sơ và biểu mẫu nghiệp vụ được bàn giao riêng. Xem [hướng dẫn build](docs/BUILD_GUIDE.md) và [ghi chú phát hành](CHANGELOG.md).

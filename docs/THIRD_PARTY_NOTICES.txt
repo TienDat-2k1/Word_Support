@@ -1,0 +1,32 @@
+THIRD-PARTY SOFTWARE IN WORD SUPPORT
+
+Word Support uses Qt 6.12.0 (Qt Base, Qt SVG, Qt Image Formats) and
+Qt for Python 6.12.0 (PySide6 Essentials and Shiboken6), copyright
+The Qt Company Ltd and contributors, under LGPL-3.0. See Licenses/Qt
+for the license texts. The unmodified corresponding library sources
+and their component notices are provided alongside this distribution in
+@QT_SOURCE_ARCHIVE@. Distribute that archive with the Portable ZIP.
+
+The Qt libraries are dynamically loaded. To use an ABI-compatible
+build of these libraries, build Qt from the included Qt component
+sources and build the PySide6 Essentials/Shiboken6 Windows x64 wheels
+from the included pyside-setup source against that Qt build. Use the
+same Qt/PySide versions, x64 MSVC toolchain and Python 3.15 ABI. In a
+copy of the unpacked application, close Word Support and replace the
+corresponding DLLs, plugins and extension modules in _internal/PySide6
+and _internal/shiboken6, keeping the layout. Then launch Word_Support.exe.
+See https://doc.qt.io/qt-6.12/windows-building.html and
+https://doc.qt.io/qtforpython-6/building_from_source/index.html.
+Recipients may modify these libraries and reverse engineer to debug
+their modifications under the terms of the LGPL.
+
+CPython 3.15 and bundled components are covered in Licenses/CPython.
+This Windows build uses Microsoft Visual C++ redistributable runtime
+components. See the Microsoft Distributable Code terms in that notice.
+The Python runtime carries OpenSSL 3.x, copyright The OpenSSL Project
+Authors and others, under Apache-2.0 (text in Licenses/Qt).
+
+python-docx, openpyxl and et-xmlfile use MIT terms. lxml and its bundled
+libraries have separate notices. defusedxml uses PSF terms.
+typing-extensions uses PSF terms. The PyInstaller bootloader is included
+under its GPL exception. The corresponding notices are in Licenses.

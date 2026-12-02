@@ -39,10 +39,7 @@ jobs:
           & $auditPython -m pip_audit --strict --no-deps --disable-pip -r requirements.txt
 
       - name: Build, extract and test the Windows release
-        run: |
-          $zip = python -B scripts/build_release.py
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python -B scripts/check_release.py $zip
+        run: python -B -X utf8 scripts/build_portable.py
 
       - name: Upload verified release
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
@@ -50,7 +47,9 @@ jobs:
         with:
           name: word-support-windows
           path: |
-            dist/*/word-support-*-windows.zip
-            dist/*/word-support-*-windows.zip.sha256
+            dist/Portable-*/Word_Support_*.zip
+            dist/Portable-*/Word_Support_*.zip.sha256
+            dist/Portable-*/BUILD_LOG.txt
+            dist/Portable-*/RUNTIME_TESTS.json
           if-no-files-found: error
           compression-level: 0

@@ -1,0 +1,229 @@
+"""Mở EXE thực tế từ gói ZIP trong thư mục kiểm thử dùng dữ liệu tổng hợp."""
+import argparse
+import ctypes
+import json
+import os
+import subprocess
+import sys
+from contextlib import contextmanager
+from ctypes import wintypes
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import perf_counter, sleep
+
+from docx import Document
+
+from verify_release import EXE, verify_release
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def runtime_env():
+    env = {key: value for key, value in os.environ.items()
+           if not key.upper().startswith(("PYTHON", "QT_", "QML", "PYINSTALLER", "_PYI"))
+           and key.upper() != "WORD_SUPPORT_HOME"}
+    windows = Path(env["SYSTEMROOT"])
+    env["PATH"] = os.pathsep.join((str(windows / "System32"), str(windows)))
+    return env
+
+
+def _wait_window(process):
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user32.EnumWindows.argtypes = callback_type, wintypes.LPARAM
+    user32.GetWindowThreadProcessId.argtypes = wintypes.HWND, ctypes.POINTER(wintypes.DWORD)
+    user32.IsWindowVisible.argtypes = wintypes.HWND,
+    user32.GetWindowTextW.argtypes = wintypes.HWND, wintypes.LPWSTR, ctypes.c_int
+    windows = []
+
+    @callback_type
+    def find(hwnd, _):
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if pid.value == process.pid and user32.IsWindowVisible(hwnd):
+            title = ctypes.create_unicode_buffer(256)
+            user32.GetWindowTextW(hwnd, title, len(title))
+            if title.value == "Word Support":
+                windows.append(hwnd)
+        return True
+
+    start = perf_counter()
+    while perf_counter() - start < 30:
+        require(process.poll() is None, f"EXE thoát sớm với mã {process.returncode}.")
+        user32.EnumWindows(find, 0)
+        if windows:
+            return windows[0]
+        sleep(0.05)
+    raise RuntimeError("Không thấy cửa sổ Word Support trên desktop kiểm thử.")
+
+
+def working_set(pid):
+    class Counters(ctypes.Structure):
+        _fields_ = [
+            ("cb", wintypes.DWORD), ("page_faults", wintypes.DWORD),
+            ("peak_working_set", ctypes.c_size_t), ("working_set", ctypes.c_size_t),
+            ("peak_paged_pool", ctypes.c_size_t), ("paged_pool", ctypes.c_size_t),
+            ("peak_nonpaged_pool", ctypes.c_size_t), ("nonpaged_pool", ctypes.c_size_t),
+            ("pagefile_usage", ctypes.c_size_t), ("peak_pagefile", ctypes.c_size_t),
+        ]
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.argtypes = wintypes.DWORD, wintypes.BOOL, wintypes.DWORD
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.CloseHandle.argtypes = wintypes.HANDLE,
+    psapi = ctypes.WinDLL("psapi", use_last_error=True)
+    psapi.GetProcessMemoryInfo.argtypes = wintypes.HANDLE, ctypes.POINTER(Counters), wintypes.DWORD
+    handle = kernel.OpenProcess(0x0410, False, pid)
+    if not handle:
+        return None
+    try:
+        counters = Counters(cb=ctypes.sizeof(Counters))
+        if psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb):
+            return counters.working_set
+        return None
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def native_window(exe, cwd):
+    start = perf_counter()
+    process = subprocess.Popen([exe], cwd=cwd, env=runtime_env())
+    try:
+        window = _wait_window(process)
+        seconds = perf_counter() - start
+        # Làm mới xong danh sách trống trước khi yêu cầu đóng cửa sổ chính.
+        sleep(0.5)
+        ram = working_set(process.pid)
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        user32.PostMessageW.argtypes = wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM
+        require(user32.PostMessageW(window, 0x0010, 0, 0), "Không gửi được WM_CLOSE.")
+        require(process.wait(timeout=15) == 0, "Ứng dụng thoát với lỗi.")
+        return round(seconds, 3), ram
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+
+
+def _verify_diagnostics(report, **expected):
+    result = json.loads(report.read_text(encoding="utf-8"))
+    for key, value in {"frozen": True, "platform": "windows", "catalog_loaded": True, "templates_adjacent": True,
+                       "storage": True, "write_lock": True, "word": True, "xlsx": True, **expected}.items():
+        require(result[key] == value, f"{report.stem}: {key} = {result[key]!r}, cần {value!r}.")
+    return result
+
+
+def diagnose(exe, cwd, run_name, **expected):
+    report = cwd / (run_name + ".json")
+    subprocess.run([exe, "--diagnostics", report], cwd=cwd, env=runtime_env(), check=True, timeout=45)
+    return _verify_diagnostics(report, **expected)
+
+
+def shortcut(exe, cwd):
+    report = cwd / "shortcut.json"
+    env = {**runtime_env(), "WS_EXE": str(exe), "WS_CWD": str(cwd), "WS_REPORT": str(report)}
+    script = r"""
+$ErrorActionPreference = 'Stop'
+$shell = New-Object -ComObject WScript.Shell
+$shortcut = $shell.CreateShortcut((Join-Path $env:WS_CWD 'Word Support.lnk'))
+$shortcut.TargetPath = $env:WS_EXE
+$shortcut.Arguments = '--diagnostics "' + $env:WS_REPORT + '"'
+$shortcut.WorkingDirectory = $env:WS_CWD
+$shortcut.Save()
+exit $shell.Run(('"' + $shortcut.FullName + '"'), 1, $true)
+"""
+    powershell = Path(env["SYSTEMROOT"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    subprocess.run([powershell, "-NoProfile", "-NonInteractive", "-Command", script], cwd=cwd,
+                   env=env, timeout=60, check=True)
+    _verify_diagnostics(report, records=0, data_error=False)
+
+
+@contextmanager
+def exclusive(path):
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateFileW.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                                   wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
+    kernel.CreateFileW.restype = wintypes.HANDLE
+    kernel.CloseHandle.argtypes = wintypes.HANDLE,
+    handle = kernel.CreateFileW(str(path), 0x80000000, 0, None, 3, 0x80, None)
+    if handle == ctypes.c_void_p(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        yield
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def save_template(path, labels):
+    document = Document()
+    for label in labels:
+        document.add_paragraph().add_run("{{" + label + "}}").italic = True
+    document.save(path)
+
+
+def check_portable(archive):
+    with TemporaryDirectory(prefix="word-support-frozen-") as temporary:
+        scratch = Path(temporary)
+        app = scratch / "Portable test app"
+        cwd = scratch / "Separate working directory"
+        cwd.mkdir()
+        version = verify_release(archive, app)
+        startup, ram = native_window(app / EXE, cwd)
+        require((app / "settings.ini").is_file(), "Thiếu cấu hình đã lưu cạnh EXE.")
+        require(json.loads((app / "data.json").read_text(encoding="utf-8")).get("records") == [],
+                "EXE chưa lưu kho hồ sơ hợp lệ khi đóng.")
+        # WScript.Shell dùng bộ mã Windows khi đặt đích .lnk. Đường dẫn Unicode
+        # được kiểm tra ở các lần chạy trực tiếp bên dưới.
+        shortcut(app / EXE, cwd)
+        app.rename(scratch / "Đã di chuyển bản Portable")
+        app = scratch / "Đã di chuyển bản Portable"
+        cwd = scratch / "Thư mục khởi chạy"
+        cwd.mkdir()
+        exe = app / EXE
+        templates = app / "Templates"
+        templates.rename(app / "Biểu mẫu cũ")
+        data = app / "data.json"
+        data.unlink()
+        diagnose(exe, cwd, "missing", created_templates=True, records=0, data_error=False, templates=0)
+        require(templates.is_dir(), "Ứng dụng chưa khởi tạo lại Templates.")
+        group = templates / "Nhóm thử"
+        group.mkdir()
+        sample = group / "Mẫu tiếng Việt.docx"
+        save_template(sample, ["Tên"])
+        (group / "~$Bỏ qua.docx").write_bytes(b"Word temp")
+        corrupt = group / "Mẫu hỏng.docx"
+        corrupt.write_bytes(b"Not a Word document")
+        record = {"records": [{"name": "Hồ sơ thử", "values": {"Tên": "Kiểm tra"}}]}
+        data.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
+        diagnose(exe, cwd, "added", templates=2, readable_templates=1, template_fields=1, records=1)
+        save_template(sample, ["Tên", "Mã"])
+        renamed = templates / "Đổi tên.docx"
+        sample.rename(renamed)
+        source = renamed.read_bytes()
+        with exclusive(renamed):
+            diagnose(exe, cwd, "locked", templates=2, readable_templates=0, records=1)
+        diagnose(exe, cwd, "edited", templates=2, readable_templates=1, template_fields=2, records=1)
+        require(renamed.read_bytes() == source, "Tệp mẫu gốc thay đổi sau khi đọc.")
+        renamed.unlink()
+        corrupt.unlink()
+        diagnose(exe, cwd, "removed", templates=0, records=1)
+        data.write_bytes(b"{ JSON hong")
+        diagnose(exe, cwd, "corrupt", data_error=True, records=0)
+        require(data.read_bytes() == b"{ JSON hong", "Tệp JSON hỏng đã bị thay thế.")
+    return {"version": version, "native_window_seconds": startup, "working_set_bytes": ram,
+            "windows_release": sys.getwindowsversion().build,
+            "shortcut": "PASSED", "binary_tests": "PASSED"}
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("archive", type=Path)
+    parser.add_argument("--report", type=Path)
+    args = parser.parse_args()
+    result = json.dumps(check_portable(args.archive), ensure_ascii=False)
+    print(result)
+    if args.report:
+        args.report.write_text(result, encoding="utf-8")

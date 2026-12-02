@@ -1,0 +1,43 @@
+# Word Support Portable
+
+Word Support lưu hồ sơ trên máy, nhập Excel/CSV và tạo tài liệu Word từ biểu mẫu.
+
+## Khởi chạy
+
+1. Nếu nhận tệp `.sha256` từ cùng nguồn, dùng `Get-FileHash -Algorithm SHA256 -LiteralPath <tệp ZIP>` để đối chiếu mã băm.
+2. Giải nén toàn bộ ZIP vào thư mục riêng có quyền đọc và ghi, ví dụ một thư mục trong Documents. Giữ `_internal` cạnh `Word_Support.exe`.
+3. Mở `Word_Support.exe` hoặc tạo shortcut trỏ đến tệp này. Có thể chuyển cả thư mục sang ổ đĩa khác khi ứng dụng đã đóng.
+
+Ứng dụng hướng tới Windows 10 (1809 trở lên) và Windows 11 x64. Gói chứa Python và thư viện chạy cục bộ. Xuất DOCX và làm việc với Excel/CSV hoạt động ngoại tuyến. Microsoft Word hoặc trình soạn thảo tương thích dùng để xem, sửa mẫu và tài liệu. Nhập mẫu DOC cũ cần Microsoft Word hoặc LibreOffice. Ứng dụng xuất DOCX và XLSX. Muốn tạo PDF, dùng chức năng lưu PDF trong trình soạn thảo.
+
+EXE chưa ký số. SmartScreen có thể hiển thị cảnh báo. Kiểm tra nguồn nhận gói và SHA-256 trước khi mở.
+
+## Biểu mẫu và hồ sơ
+
+- Chọn **Biểu mẫu → Mở thư mục biểu mẫu** để mở kho `Templates`. Dán mẫu DOCX vào đây hoặc đặt trong một cấp thư mục con. Gói ban đầu cung cấp kho trống.
+- Đặt thẻ như `{{Họ và tên}}` trong một đoạn văn hoặc ô bảng. Chọn các mẫu cần dùng rồi điền trường hồ sơ. Có thể bấm đúp tên mẫu hoặc chọn **Mở để chỉnh sửa** để mở bằng trình soạn thảo mặc định.
+- Lưu thay đổi trong Word rồi nhấn **F5** để đọc lại danh sách. Dùng **Thêm biểu mẫu…**, **Đổi tên mẫu…**, **Chuyển nhóm…** hoặc **Xóa mẫu…** trong menu **Biểu mẫu**. Để phục hồi mẫu đã xóa, chép tệp từ `Backups/Deleted Templates` về `Templates` rồi nhấn F5. Khi đổi tên hoặc di chuyển bằng Explorer, sửa các bộ mẫu và cấu hình trường bắt buộc có tham chiếu cũ.
+- Bấm **Lưu hồ sơ** hoặc `Ctrl+S`. Tick các mẫu rồi bấm **Xuất Word…**. Thư mục ban đầu là `Output`. Kết quả của mỗi mẫu xuất hiện trong cửa sổ kết quả lô.
+- Bấm **Nhập Excel/CSV…** để xem trước và xác nhận nhập. Dùng **Hồ sơ → Xuất cập nhật Excel…** để tự ghép cột, tìm dòng hoặc thêm dòng trong tệp XLSX cho hồ sơ đang mở.
+
+## Sao lưu, nâng cấp và quay lui
+
+1. Lưu hồ sơ đang sửa rồi chọn **Dữ liệu → Tạo bản sao lưu…**. Tệp `.wsbackup` gồm JSON và biểu mẫu Word ở thư mục chính hoặc một cấp thư mục con. Để giữ mọi tệp và thư mục, đóng ứng dụng và sao chép cả thư mục cũ sang nơi lưu trữ riêng.
+2. Giải nén bản mới vào một thư mục riêng. Trong **bản mới vừa giải nén**, thay kho `Templates` trống và `data.json` rỗng bằng bản sao từ bản cũ. Sao chép thêm `Output`, `Backups`, `Logs` nếu cần, và `settings.ini` nếu có. Nếu kho cũ chỉ có `du_lieu.json`, bỏ `data.json` rỗng của **bản mới** và đặt bản sao của `du_lieu.json` cạnh EXE. Giữ lại thư mục cũ để quay lui.
+3. Mở bản mới, đối chiếu hồ sơ và các mẫu đã sửa. Xuất thử một tài liệu. Đường dẫn tuyệt đối của Excel liên kết hoặc thư mục xuất từng chọn cần được kiểm tra khi chuyển máy.
+4. Nếu bản mới gặp lỗi, đóng nó và mở lại bản cũ với dữ liệu của bản cũ. Giữ bản sao của mọi hồ sơ vừa tạo trên bản mới trước khi quay lui.
+
+Có thể khôi phục `.wsbackup` vào thư mục mới bằng **Dữ liệu → Khôi phục từ bản sao…**. Để mở thư mục đã phục hồi, dùng lệnh dưới đây với đường dẫn thực tế.
+
+```powershell
+.\Word_Support.exe --workspace 'D:\Hồ sơ đã khôi phục'
+```
+
+Đặt thiết lập Portable `settings.ini` trong cùng kho làm việc. Bản chạy từ mã nguồn cũ lưu thiết lập giao diện trong tài khoản Windows.
+
+## Xử lý lỗi
+
+- Khi kho mẫu trống hoặc chưa có, ứng dụng tạo lại thư mục nếu cần. Thêm DOCX rồi nhấn F5. Các tệp tạm có tên bắt đầu bằng `~$` được bỏ qua.
+- Khi mẫu bị khóa hoặc lỗi, đóng Word, kiểm tra tệp bằng trình soạn thảo, rồi làm mới hoặc thử xuất lại.
+- Nếu dữ liệu lỗi, giữ bản JSON để đối chiếu và khôi phục từ bản sao. Nếu bị từ chối ghi, đóng ứng dụng đang dùng cùng kho và kiểm tra quyền trên thư mục. Chép toàn bộ ứng dụng vào thư mục người dùng nếu nơi hiện tại chỉ cho đọc.
+- Để ghi chẩn đoán, chạy `.\Word_Support.exe --verbose` và xem `Logs/Word_Support.log`. Để kiểm tra Qt, hồ sơ tổng hợp, DOCX và XLSX tại chỗ, chạy `.\Word_Support.exe --diagnostics 'D:\word-support-check.json'` với tên tệp chưa tồn tại.

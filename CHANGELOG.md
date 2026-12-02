@@ -2,6 +2,10 @@
 
 ## Chưa phát hành
 
+- Thêm bản Windows Portable x64 với EXE PyInstaller và thư mục biểu mẫu, dữ liệu, đầu ra và cấu hình cạnh ứng dụng.
+- Thêm thao tác đổi tên mẫu, giữ các tham chiếu khi đổi tên hoặc chuyển nhóm và lưu mẫu đã xóa trong `Backups/Deleted Templates`.
+- Thêm quy trình build Portable, kiểm thử EXE từ ZIP và hướng dẫn nâng cấp giữ hồ sơ, mẫu và tệp đã xuất.
+
 - Dùng phông chữ hệ thống và tăng độ tương phản cho chữ, gợi ý nhập, thông báo lỗi và mục đang chọn trong giao diện sáng và tối.
 - Thêm bộ lọc hồ sơ theo liên kết Excel, sắp xếp theo tên và lọc biểu mẫu theo trạng thái. Làm rõ nút xuất Word, nhãn nhập và hướng dẫn định dạng ngày.
 - Tăng tốc khởi động, tìm hồ sơ và kiểm tra mẫu trước khi xuất. Dùng JSON gọn hơn và tiếp tục đọc được các tệp dữ liệu đã lưu.

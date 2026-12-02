@@ -3,26 +3,24 @@ import os
 import re
 import sys
 from pathlib import Path
+from tempfile import TemporaryFile
 
-if getattr(sys, "frozen", False):
-    BASE_DIR = os.path.dirname(sys.executable)
-else:
-    # config.py nằm trong src/ -> đi lên 2 cấp để ra thư mục gốc dự án
-    BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+FROZEN = getattr(sys, "frozen", False)
+BASE_DIR = Path(sys.executable).resolve().parent if FROZEN else Path(__file__).resolve().parents[1]
 
 DATA_FILENAME = "data.json"
 LEGACY_DATA_FILENAME = "du_lieu.json"
 TEMPLATE_FOLDER = "Templates"
 
 
-def resolve_work_dir(base_dir, env=None):
+def resolve_work_dir(base_dir, env=None, *, portable=False):
     env = os.environ if env is None else env
     if env.get("WORD_SUPPORT_HOME"):
         return Path(env["WORD_SUPPORT_HOME"]).expanduser().resolve()
-    portable = Path(base_dir)
-    if any((portable / name).exists() for name in
-           (DATA_FILENAME, LEGACY_DATA_FILENAME, TEMPLATE_FOLDER)):
-        return portable.resolve()
+    base_dir = Path(base_dir).resolve()
+    if portable or any((base_dir / name).exists() for name in
+                       (DATA_FILENAME, LEGACY_DATA_FILENAME, TEMPLATE_FOLDER)):
+        return base_dir
     local_data = env.get("LOCALAPPDATA")
     if local_data:
         return Path(local_data) / "WordSupport"
@@ -30,9 +28,22 @@ def resolve_work_dir(base_dir, env=None):
     return base / "WordSupport"
 
 
-WORK_DIR = str(resolve_work_dir(BASE_DIR))
-TEMPLATE_DIR = os.path.join(WORK_DIR, TEMPLATE_FOLDER)
-DATA_FILE = os.path.join(WORK_DIR, DATA_FILENAME)
+WORK_DIR = resolve_work_dir(BASE_DIR, portable=FROZEN)
+TEMPLATE_DIR = WORK_DIR / TEMPLATE_FOLDER
+DATA_FILE = WORK_DIR / DATA_FILENAME
+OUTPUT_DIR = WORK_DIR / "Output"
+BACKUP_DIR = WORK_DIR / "Backups"
+LOGS_DIR = WORK_DIR / "Logs"
+
+
+def prepare_workspace():
+    """Tạo thư mục runtime và thử ghi mà không đụng tới dữ liệu hiện có."""
+    created_templates = not TEMPLATE_DIR.is_dir()
+    for folder in (WORK_DIR, TEMPLATE_DIR, OUTPUT_DIR, BACKUP_DIR, LOGS_DIR):
+        folder.mkdir(parents=True, exist_ok=True)
+        with TemporaryFile(dir=folder):
+            pass
+    return created_templates
 
 # Thẻ trong file Word:  {{Họ và tên}}
 TAG = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}")

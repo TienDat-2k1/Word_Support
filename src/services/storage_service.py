@@ -309,6 +309,26 @@ class Store:
             self.template_required_fields = previous
             raise
 
+    def rename_template_references(self, old, new):
+        """Đổi các tham chiếu đến mẫu trong một lần ghi hồ sơ."""
+        previous = self.ticked, self.template_sets, self.template_required_fields
+        if any(old in paths and new in paths for paths in self.template_sets.values()) or (
+            old in self.template_required_fields and new in self.template_required_fields
+        ):
+            raise ValueError("Tên đích đã được sử dụng trong cấu hình biểu mẫu.")
+        self.ticked = list(dict.fromkeys(new if path == old else path for path in self.ticked))
+        self.template_sets = {name: [new if path == old else path for path in paths]
+                              for name, paths in self.template_sets.items()}
+        self.template_required_fields = {new if path == old else path: fields
+                                         for path, fields in self.template_required_fields.items()}
+        if previous == (self.ticked, self.template_sets, self.template_required_fields):
+            return
+        try:
+            self.save()
+        except OSError:
+            self.ticked, self.template_sets, self.template_required_fields = previous
+            raise
+
     def _replace_file(self, raw):
         self._write_bytes(self.path, raw)
 

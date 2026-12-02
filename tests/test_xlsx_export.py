@@ -1,15 +1,20 @@
 import tempfile
 import unittest
+from datetime import datetime, time, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font
+from openpyxl.worksheet.table import Table
 
 from src.services.import_service import ImportSelection, auto_mapping, build_records, read_table, xlsx_source_mapping
 from src.services.storage_service import DUP_RENAME, DUP_UPDATE, Store
 from src.services.task_service import TaskCancelled, TaskContext
-from src.services.xlsx_service import XlsxError, prepare_xlsx_export, write_xlsx_export
+from src.services.xlsx_service import (
+    XlsxError, find_xlsx_rows, match_xlsx_columns, prepare_xlsx_export, prepare_xlsx_target_export,
+    read_xlsx_target, trusted_xlsx_source, write_xlsx_export, xlsx_record_values,
+)
 from src.utils import file_utils
 
 
@@ -160,3 +165,194 @@ class XlsxExportTests(unittest.TestCase):
         self.assertNotIn("xlsx_source", self.store.records[0])
         self.assertEqual(self.store.records[1]["xlsx_source"]["row"], 4)
         self.assertFalse(prepare_xlsx_export(self.store, self.store.records[1]["xlsx_source"]).changes)
+
+    def test_match_current_record_in_another_sheet_with_reordered_columns_and_rows(self):
+        workbook = Workbook()
+        sheet = workbook.create_sheet("Danh sách")
+        sheet.append(["Tiêu đề báo cáo"])
+        sheet.append(["Số căn cước", "Ho va ten", "Kết quả", "Mã HS", "Ghi chú"])
+        sheet.append(["0123", "Bình", None, "0002", "Ghi chú khác"])
+        sheet.append([7, "Tên cũ", "=2+2", 1, "Giữ nguyên"])
+        sheet["D4"].number_format = "0000"
+        sheet["A4"].font = Font(bold=True)
+        workbook.save(self.path)
+        workbook.close()
+        original = self.path.read_bytes()
+        record = {"name": "Hồ sơ An", "values": {"Họ và tên": "Nguyễn Ánh An", "Mã hồ sơ": "0001",
+                                                "CCCD": "000123456789", "Kết quả": "5", "Ghi chú": " "}}
+
+        target = read_xlsx_target(self.path, "Danh sách", 2)
+        mapping = match_xlsx_columns(target.headers, xlsx_record_values(record))
+        self.assertEqual(mapping, {1: "CCCD", 2: "Họ và tên", 3: "Kết quả", 4: "Mã hồ sơ", 5: "Ghi chú"})
+        rows = find_xlsx_rows(target, record, mapping)
+        self.assertEqual(rows.automatic, 4)
+        plan = prepare_xlsx_target_export(self.store, target, record, mapping, rows.automatic)
+        self.assertEqual([item.address for item in plan.changes], ["A4", "B4"])
+        self.assertIn("C4", plan.skipped[0])
+        output = self.root / "ket-qua.xlsx"
+        write_xlsx_export(self.store, plan, output, False)
+        self.assertEqual(self.path.read_bytes(), original)
+        workbook = load_workbook(output)
+        self.addCleanup(workbook.close)
+        sheet = workbook["Danh sách"]
+        self.assertEqual([cell.value for cell in sheet[4]], ["000123456789", "Nguyễn Ánh An",
+                                                           "=2+2", 1, "Giữ nguyên"])
+        self.assertEqual(sheet["D4"].number_format, "0000")
+        self.assertTrue(sheet["A4"].font.bold)
+        self.assertEqual(sheet["A3"].value, "0123")
+        self.assertEqual(sheet["A4"].data_type, "s")
+
+    def test_duplicates_and_name_only_require_explicit_row(self):
+        workbook = Workbook()
+        workbook.active.append(["Mã hồ sơ", "Họ tên"])
+        workbook.active.append(["001", "Nguyễn Ánh"])
+        workbook.active.append(["001", "Nguyen Anh"])
+        workbook.active.append(["002", "Người khác"])
+        workbook.save(self.path)
+        workbook.close()
+        target = read_xlsx_target(self.path)
+        record = {"name": "Hồ sơ", "values": {"Mã hồ sơ": "001", "Họ và tên": "Nguyễn Ánh"}}
+        rows = find_xlsx_rows(target, record, {1: "Mã hồ sơ", 2: "Họ và tên"}, linked_row=2)
+        self.assertIsNone(rows.automatic)
+        self.assertEqual([row for row, _ in rows.matches], [2, 3])
+        rows = find_xlsx_rows(target, record, {2: "Họ và tên"})
+        self.assertIsNone(rows.automatic)
+        self.assertEqual([row for row, _ in rows.matches], [2, 3])
+        self.assertEqual(match_xlsx_columns(("Họ tên", "Ho ten", "CCCD", "Số căn cước"),
+                                           ("Họ và tên", "CCCD")), {})
+        self.assertEqual(match_xlsx_columns(("Cột khác",), ("CCCD",), remembered={"cot khac": "CCCD"}),
+                         {1: "CCCD"})
+
+    def test_append_extends_excel_table_and_keeps_existing_cells(self):
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.append(["Mã hồ sơ", "Tên hồ sơ"])
+        sheet.append(["0001", "Người thứ nhất"])
+        sheet.add_table(Table(displayName="HoSo", ref="A1:B2"))
+        workbook.save(self.path)
+        workbook.close()
+        original = self.path.read_bytes()
+        target = read_xlsx_target(self.path)
+        record = {"name": "Hồ sơ thứ hai", "values": {"Mã hồ sơ": "0002"}}
+        mapping = match_xlsx_columns(target.headers, xlsx_record_values(record))
+        rows = find_xlsx_rows(target, record, mapping)
+        self.assertFalse(rows.matches)
+        plan = prepare_xlsx_target_export(self.store, target, record, mapping)
+        self.assertEqual(plan.append_row, 3)
+        backup = write_xlsx_export(self.store, plan, self.path, True)
+        self.assertEqual(backup.read_bytes(), original)
+        self.assertFalse(self.store.xlsx_writebacks)
+        workbook = load_workbook(self.path)
+        self.addCleanup(workbook.close)
+        sheet = workbook.active
+        self.assertEqual(sheet.tables["HoSo"].ref, "A1:B3")
+        self.assertEqual(sheet.tables["HoSo"].autoFilter.ref, "A1:B3")
+        self.assertEqual([cell.value for cell in sheet[2]], ["0001", "Người thứ nhất"])
+        self.assertEqual([cell.value for cell in sheet[3]], ["0002", "Hồ sơ thứ hai"])
+
+    def test_target_revision_is_checked_between_selection_preview_and_write(self):
+        target = read_xlsx_target(self.path)
+        record = {"name": "An mới", "values": {"Mã": "0001"}}
+        plan = prepare_xlsx_target_export(self.store, target, record, {1: "", 2: "Mã"}, 2)
+        workbook = load_workbook(self.path)
+        workbook.active["B2"] = "0005"
+        workbook.save(self.path)
+        workbook.close()
+        changed = self.path.read_bytes()
+        with self.assertRaisesRegex(XlsxError, "đã thay đổi"):
+            find_xlsx_rows(target, record, {1: ""})
+        with self.assertRaisesRegex(XlsxError, "đã thay đổi"):
+            prepare_xlsx_target_export(self.store, target, record, {1: ""}, 2)
+        with self.assertRaisesRegex(XlsxError, "đã thay đổi"):
+            write_xlsx_export(self.store, plan, self.path, True)
+        self.assertEqual(self.path.read_bytes(), changed)
+        self.assertFalse(list(self.root.glob("*.truoc-khi-cap-nhat.xlsx")))
+
+    def test_new_flow_preserves_existing_links_when_writing_the_linked_file(self):
+        self.import_rows()
+        self.edit(0, **{"Mã": "0005"})
+        record = self.store.records[0]
+        source = record["xlsx_source"]
+        target = read_xlsx_target(self.path, source["sheet"])
+        mapping = match_xlsx_columns(target.headers, xlsx_record_values(record))
+        rows = find_xlsx_rows(target, record, mapping, source["row"])
+        self.assertEqual(rows.automatic, 2)
+        plan = prepare_xlsx_target_export(self.store, target, record, mapping, rows.automatic)
+        write_xlsx_export(self.store, plan, self.path, True)
+        self.store = Store(self.store.path)
+        self.assertFalse(self.plan().changes)
+
+    def test_confirmed_mappings_win_over_header_guesses_and_reuse_duplicate_headers(self):
+        self.import_rows()
+        source = self.store.records[0]["xlsx_source"]
+        target = read_xlsx_target(self.path, source["sheet"])
+        self.assertTrue(trusted_xlsx_source(self.store, target, source))
+        alternate_header = read_xlsx_target(self.path, source["sheet"], 2)
+        self.assertFalse(trusted_xlsx_source(self.store, alternate_header, source))
+        fields = ("Họ và tên", "CCCD", "Mã")
+        headers = ("Họ và tên", "Người làm việc", "ID", "ID", "CCCD")
+        mapping = match_xlsx_columns(headers, fields, aliases={"ho va ten": "CCCD"},
+                                     linked={2: "Họ và tên", 4: "Mã"})
+        self.assertEqual(mapping, {1: "CCCD", 2: "Họ và tên", 4: "Mã"})
+        mapping = match_xlsx_columns(headers, fields, linked={4: "Mã"}, exact={3: "Mã"},
+                                     remembered={"nguoi lam viec": "Họ và tên"})
+        self.assertEqual(mapping, {2: "Họ và tên", 3: "Mã", 5: "CCCD"})
+
+    def test_export_uses_existing_excel_formats_even_when_destination_cells_are_empty(self):
+        workbook = Workbook()
+        sheet = workbook.active
+        fields = ("Ngày sinh", "Giờ hẹn", "Thời lượng", "Số tiền", "Tỷ lệ", "CCCD", "Mã hồ sơ", "Số lượng", "Hệ số")
+        sheet.append(fields)
+        formats = ("dd/mm/yyyy", "hh:mm", "[h]:mm", '#,##0.00 "₫"', "0.00%", "@", "000000", "0", "#,##0.00")
+        for index, fmt in enumerate(formats, 1):
+            sheet.cell(2, index).number_format = fmt
+        sheet["A2"].font = Font(bold=True)
+        workbook.save(self.path)
+        workbook.close()
+        record = {"name": "Hồ sơ", "values": dict(zip(
+            fields, ("29/2/2024", "8:45", "26:30", "1.234,50", "12,5%", "000000000001", "000012", "không rõ", "0,125"),
+        ))}
+        target = read_xlsx_target(self.path)
+        mapping = match_xlsx_columns(target.headers, xlsx_record_values(record))
+        plan = prepare_xlsx_target_export(self.store, target, record, mapping)
+        self.assertEqual(plan.append_row, 2)
+        self.assertIn("H2", plan.skipped[0])
+        output = self.root / "ket-qua.xlsx"
+        write_xlsx_export(self.store, plan, output, False)
+        workbook = load_workbook(output)
+        self.addCleanup(workbook.close)
+        sheet = workbook.active
+        expected = (datetime(2024, 2, 29), time(8, 45), timedelta(hours=26, minutes=30),
+                    1234.5, 0.125, "000000000001", 12, None, 0.125)
+        self.assertEqual(tuple(cell.value for cell in sheet[2]), expected)
+        self.assertEqual(tuple(cell.number_format for cell in sheet[2]), formats)
+        self.assertTrue(sheet["A2"].font.bold)
+        self.assertEqual(sheet["F2"].data_type, "s")
+
+    def test_new_row_inherits_styles_and_target_column_format(self):
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.append(["Tên hồ sơ", "Ngày sinh", "Số lượng", "Tỷ lệ"])
+        sheet.append(["Hồ sơ cũ", datetime(2025, 1, 2), 1, None])
+        sheet["B2"].number_format = "yyyy-mm-dd"
+        sheet["B2"].font = Font(italic=True)
+        sheet["C2"].number_format = "0.0"
+        sheet.column_dimensions["D"].number_format = "0%"
+        sheet["B50"].number_format = "dd/mm/yyyy"
+        workbook.save(self.path)
+        workbook.close()
+        record = {"name": "Hồ sơ mới", "values": {"Ngày sinh": "03/04/2024", "Số lượng": "2,5", "Tỷ lệ": "25%"}}
+        target = read_xlsx_target(self.path)
+        mapping = match_xlsx_columns(target.headers, xlsx_record_values(record))
+        plan = prepare_xlsx_target_export(self.store, target, record, mapping)
+        self.assertEqual(plan.append_row, 3)
+        write_xlsx_export(self.store, plan, self.path, True)
+        workbook = load_workbook(self.path)
+        self.addCleanup(workbook.close)
+        sheet = workbook.active
+        self.assertEqual(sheet["B3"].value, datetime(2024, 4, 3))
+        self.assertEqual(sheet["B3"].number_format, "yyyy-mm-dd")
+        self.assertTrue(sheet["B3"].font.italic)
+        self.assertEqual((sheet["C3"].value, sheet["C3"].number_format), (2.5, "0.0"))
+        self.assertEqual((sheet["D3"].value, sheet["D3"].number_format), (0.25, "0%"))
+        self.assertEqual(sheet["B50"].number_format, "dd/mm/yyyy")

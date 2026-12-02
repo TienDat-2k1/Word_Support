@@ -9,3 +9,7 @@ du_lieu.json.*
 ~$*
 .word-support-*.tmp
 *.wsbackup
+/Output/
+/Backups/
+/Logs/
+/settings.ini

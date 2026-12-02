@@ -10,11 +10,11 @@ from time import perf_counter
 from unittest.mock import patch
 
 from docx import Document
-from openpyxl import load_workbook
+from openpyxl import Workbook, load_workbook
 from PySide6.QtCore import QPoint, QSettings, Qt, QTimer
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontDatabase, QPalette
+from PySide6.QtGui import QAction, QColor, QDesktopServices, QFont, QFontDatabase, QPalette
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QMessageBox, QPushButton, QStyle, QStyleOptionViewItem, QTreeWidget
+from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QLabel, QMessageBox, QPushButton, QStyle, QStyleOptionViewItem, QTreeWidget
 
 
 def _measure_filter(window, app):
@@ -133,6 +133,65 @@ def _check_import(window, work):
 
 
 
+def _check_xlsx_update(window, work):
+    from src.ui_pyside import xlsx_dialog
+
+    source, output = work / "Bảng đích.xlsx", work / "Bảng đã cập nhật.xlsx"
+    workbook = Workbook()
+    sheet = workbook.create_sheet("Danh sách")
+    sheet.append(["Danh sách kiểm thử"])
+    sheet.append(["Ho va ten", "Mã hồ sơ", "Tên hồ sơ", "Công thức"])
+    sheet.append(["Người khác", "00002", "Hồ sơ khác", "=2+3"])
+    sheet.append(["Tên cũ", "00001", "Hồ sơ Ánh", "=1+1"])
+    workbook.save(source)
+    workbook.close()
+    assert window.store.records[window.record_index]["name"] == "Hồ sơ Ánh"
+    assert "xlsx_source" not in window.store.records[window.record_index]
+
+    def configure(dialog):
+        dialog._browse()
+        dialog.sheet.setCurrentText("Danh sách")
+        dialog.header.setValue(2)
+        assert dialog.mapping == {1: "Họ và tên", 3: ""}
+        combo = dialog.columns[2]
+        combo.setCurrentIndex(combo.findData("Mã riêng"))
+        assert dialog.continue_button.isEnabled()
+        dialog.continue_button.click()
+        return dialog.result()
+
+    def approve(dialog):
+        changes = dialog.findChild(xlsx_dialog.QTableView).model().changes
+        assert [(change.address, change.after) for change in changes] == [("A4", "Nguyễn Ánh")]
+        assert dialog.findChild(QLabel).text().endswith("Cập nhật dòng 4 · 1 ô")
+        dialog.accept()
+        return dialog.result()
+
+    before = source.read_bytes()
+    with (
+        patch.object(QFileDialog, "getOpenFileName", return_value=(str(source), "")),
+        patch.object(QFileDialog, "getSaveFileName", return_value=(str(output), "")),
+        patch.object(xlsx_dialog.XlsxTargetDialog, "exec", configure),
+        patch.object(xlsx_dialog.XlsxPreview, "exec", approve),
+        patch.object(QInputDialog, "getItem", side_effect=AssertionError("Mã hồ sơ khớp duy nhất")),
+        patch.object(QMessageBox, "information") as result,
+    ):
+        action = next(item for item in window.findChildren(QAction) if item.text() == "Xuất cập nhật Excel…")
+        action.trigger()
+        result.assert_called_once()
+    assert source.read_bytes() == before
+    workbook = load_workbook(output)
+    try:
+        assert [cell.value for cell in workbook["Danh sách"][4]] == ["Nguyễn Ánh", "00001", "Hồ sơ Ánh", "=1+1"]
+    finally:
+        workbook.close()
+    reopened = xlsx_dialog.XlsxTargetDialog(window, window.store.records[window.record_index])
+    reopened.load(source, "Danh sách", 2)
+    assert reopened.mapping == {1: "Họ và tên", 2: "Mã riêng", 3: ""}
+    reopened.load(output, "Danh sách", 2)
+    assert reopened.mapping == {1: "Họ và tên", 2: "Mã riêng", 3: ""}
+    reopened.deleteLater()
+
+
 def _check_templates(window, work, templates, doc):
     from src.ui_pyside import templates as actions
 
@@ -153,7 +212,7 @@ def _check_templates(window, work, templates, doc):
     window.store.save_required_fields({source_name: ["Mã riêng"]})
     with (
         patch.object(QInputDialog, "getItem", return_value=("Nhóm mới", True)),
-        patch.object(window.store, "save_required_fields", side_effect=OSError("Không ghi được")),
+        patch.object(window.store, "save", side_effect=OSError("Không ghi được")),
         patch.object(QMessageBox, "warning") as warning,
     ):
         actions.move_template(window, source_name)
@@ -165,6 +224,13 @@ def _check_templates(window, work, templates, doc):
     assert window.store.template_required_fields == {"Nhóm mới/Bổ sung.docx": ["Mã riêng"]}
     assert not target.exists()
     assert (templates / "Nhóm mới" / extra.name).is_file()
+    assert set(window.selected_templates()) == {"Mẫu.docx", "Nhóm mới/Bổ sung.docx"}
+    with patch.object(QInputDialog, "getText", return_value=("Tên mới", True)):
+        actions.rename_template(window, "Nhóm mới/Bổ sung.docx")
+    assert (templates / "Nhóm mới" / "Tên mới.docx").read_bytes() == extra.read_bytes()
+    assert window.store.template_required_fields == {"Nhóm mới/Tên mới.docx": ["Mã riêng"]}
+    with patch.object(QInputDialog, "getText", return_value=("Bổ sung", True)):
+        actions.rename_template(window, "Nhóm mới/Tên mới.docx")
     assert set(window.selected_templates()) == {"Mẫu.docx", "Nhóm mới/Bổ sung.docx"}
 
 
@@ -234,6 +300,7 @@ def _check_long_template_name(window, app, templates, doc):
     with patch.object(QMessageBox, "question", side_effect=confirm):
         window.delete_template_button.click()
     assert not path.exists()
+    assert (templates.parent / "Backups" / "Deleted Templates" / group.name / filename).is_file()
     assert f"{group.name}/{filename}" not in window.template_items
     dock.setFloating(False)
     window.refresh_templates()
@@ -587,6 +654,7 @@ def main():
                 _check_theme(window, app, settings_file)
                 _check_export_results(window, app, output, rows[0].path)
                 _check_import(window, work)
+                _check_xlsx_update(window, work)
                 _check_templates(window, work, templates, doc)
                 _check_template_double_click(window)
                 _check_long_template_name(window, app, templates, doc)
@@ -617,7 +685,7 @@ def main():
                 gui.assert_called_once()
                 assert os.environ["WORD_SUPPORT_HOME"] == str(work / "Phục hồi")
         print(f"OK PySide6: mở dữ liệu cũ, tìm, giữ bản nháp, nhập CSV, tạo Excel mẫu, quản lý biểu mẫu, "
-              f"sao lưu, khôi phục, hủy chuẩn bị và xuất Word. "
+              f"cập nhật Excel, sao lưu, khôi phục, hủy chuẩn bị và xuất Word. "
               f"Lọc 10.000 tên: trung vị {median:.1f} ms, p95 {p95:.1f} ms.")
 
 

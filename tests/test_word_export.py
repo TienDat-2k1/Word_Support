@@ -104,6 +104,25 @@ class WordExportTests(unittest.TestCase):
         invalid = check_values(inspect_template(date_template), {"Ngày sinh": "29/2/2001"})
         self.assertEqual(invalid.errors[0].location, "Ngày sinh")
 
+    def test_placeholder_crosses_word_pagination_marker(self):
+        doc = Document()
+        paragraph = doc.add_paragraph("Đương sự: ")
+        paragraph.add_run("{{Họ ").bold = True
+        continuation = paragraph.add_run("và tên}}")
+        continuation._r.find(qn("w:t")).addprevious(OxmlElement("w:lastRenderedPageBreak"))
+        path = self.templates / "Mẫu.docx"
+        doc.save(path)
+
+        report = inspect_template(path)
+        self.assertEqual(report.issues, ())
+        self.assertEqual(report.fields, ("Họ và tên",))
+        result, = export_batch([path.name], {"Họ và tên": "Nguyễn Ánh"}, "A", self.out, {})
+        self.assertIsNone(result.error)
+        output = Document(result.path).paragraphs[0]
+        self.assertEqual(output.text, "Đương sự: Nguyễn Ánh")
+        self.assertTrue(output.runs[1].bold)
+        self.assertIsNotNone(output.runs[2]._r.find(qn("w:lastRenderedPageBreak")))
+
     def test_detects_unhandled_control_comment_and_interrupted_tag(self):
         doc = Document()
         paragraph = doc.add_paragraph("{{Tên")
