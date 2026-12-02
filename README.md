@@ -49,7 +49,7 @@ Nếu một mẫu bị lỗi, sửa mẫu rồi chọn **Thử lại mẫu lỗi
 2. Chọn mẫu trong danh sách và dùng **Lên** hoặc **Xuống** để đặt thứ tự. Ứng dụng xuất từ trên xuống. Bấm **Lưu bộ**.
 3. Lần sau, chọn tên bộ trong danh sách thả xuống của ngăn **Biểu mẫu Word**. Các mẫu được tick tự động. Bấm **Xuất Word…** để xuất theo thứ tự đã lưu.
 
-Dùng **Bộ mẫu → Sửa bộ đang chọn…** để đổi tên, thay mẫu hoặc sắp xếp lại. **Xóa bộ đang chọn…** chỉ xóa cấu hình bộ. Nếu đổi ô tick sau khi chọn một bộ, ứng dụng chuyển sang **Chọn mẫu thủ công** và giữ bộ đã lưu. Nếu tệp trong bộ đã bị xóa, đổi tên hoặc chuyển nhóm, hãy sửa danh sách mẫu của bộ trước khi xuất.
+Dùng **Bộ mẫu → Sửa bộ đang chọn…** để đổi tên, thay mẫu hoặc sắp xếp lại. Khi tạo hoặc sửa bộ, nhập tên mẫu hoặc tên nhóm vào ô tìm kiếm để lọc danh sách mẫu có thể thêm. Có thể gõ tiếng Việt có dấu hoặc không dấu. **Xóa bộ đang chọn…** chỉ xóa cấu hình bộ. Nếu đổi ô tick sau khi chọn một bộ, ứng dụng chuyển sang **Chọn mẫu thủ công** và giữ bộ đã lưu. Nếu tệp trong bộ đã bị xóa, đổi tên hoặc chuyển nhóm, hãy sửa danh sách mẫu của bộ trước khi xuất.
 
 ## 4. Nhập nhiều hồ sơ từ Excel hoặc CSV
 
@@ -91,7 +91,7 @@ Trước khi nâng cấp, tạo bản sao lưu rồi giải nén bản mới và
 
 Chọn **Giao diện → Sáng**, **Tối** hoặc **Theo hệ thống**. Lựa chọn có hiệu lực ngay và được lưu cho lần mở sau. Có thể ẩn hoặc hiện ngăn **Biểu mẫu Word** từ menu **Biểu mẫu**.
 
-Trong ngăn **Hồ sơ đã lưu**, tìm theo tên có dấu hoặc không dấu, lọc theo liên kết Excel và chọn thứ tự đã lưu, A–Z hoặc Z–A. Ngăn **Biểu mẫu Word** hỗ trợ tìm theo tên hoặc nhóm và lọc theo trạng thái. **Chọn tất cả** và **Bỏ chọn** tác động đến các mẫu đang hiển thị. **Xuất Word** dùng mọi mẫu đã tick, kể cả các mẫu đang ẩn bởi bộ lọc.
+Trong ngăn **Hồ sơ đã lưu**, tìm theo tên có dấu hoặc không dấu, lọc theo liên kết Excel và chọn thứ tự đã lưu, A–Z hoặc Z–A. Ngăn **Biểu mẫu Word** hỗ trợ tìm theo tên hoặc nhóm và lọc theo trạng thái. Bấm **Thu gọn tất cả** để đóng các nhóm mà vẫn giữ các mẫu đã tick. **Chọn tất cả** và **Bỏ chọn** tác động đến các mẫu khớp bộ lọc. **Xuất Word** dùng mọi mẫu đã tick, kể cả các mẫu đang ẩn bởi bộ lọc.
 
 Khi thêm hoặc xuất nhiều mẫu, **Dừng sau tệp hiện tại** giữ các tệp đã hoàn tất. Trong lúc sao lưu, khôi phục hoặc tạo tệp Excel cập nhật, **Hủy** có hiệu lực trước khi ghi kết quả vào đích.
 

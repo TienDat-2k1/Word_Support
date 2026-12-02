@@ -265,8 +265,26 @@ def _check_long_template_name(window, app, templates, doc):
     doc.save(path)
     window.refresh_templates()
     tree = window.templates
+    long_path = f"{group.name}/{filename}"
+    grouped_path = "Nhóm mới/Bổ sung.docx"
+    selected = window.selected_templates()
+    assert all(window.template_items[key].parent().isExpanded() for key in (long_path, grouped_path))
+    window.collapse_template_groups.click()
+    assert all(not window.template_items[key].parent().isExpanded() for key in (long_path, grouped_path))
+    assert not tree.visualItemRect(window.template_items["Mẫu.docx"]).isEmpty()
+    assert window.selected_templates() == selected
+    window.template_search.setText("nhom ten dai")
+    assert window.template_items[long_path].parent().isExpanded()
+    window.collapse_template_groups.click()
+    window.template_filter.setCurrentIndex(window.template_filter.findData("selected"))
+    window.template_filter.setCurrentIndex(window.template_filter.findData("all"))
+    window.refresh_templates()
+    assert all(not window.template_items[key].parent().isExpanded() for key in (long_path, grouped_path))
+    assert window.selected_templates() == selected
+    window.template_search.clear()
+    tree.expandAll()
     short = window.template_items["Mẫu.docx"]
-    name = window.template_items[f"{group.name}/{filename}"]
+    name = window.template_items[long_path]
     assert name.text(0) == filename
     assert name.toolTip(0) == f"{group.name}/{filename}"
     dock = window.template_dock
@@ -315,6 +333,13 @@ def _check_template_sets(window, work, output):
     def create(dialog):
         assert dialog.paths() == [short, grouped]
         dialog.name.setText("Tiếp nhận")
+        dialog.template_search.setText("NHOM MOI")
+        assert not dialog.add.isEnabled()
+        dialog.order.setCurrentRow(1)
+        dialog.remove.click()
+        assert dialog.choices.count() == 1 and dialog.choices.currentData() == grouped
+        dialog.add.click()
+        assert not dialog.add.isEnabled()
         dialog.order.setCurrentRow(1)
         dialog.up.click()
         assert dialog.paths() == [grouped, short]
@@ -330,7 +355,12 @@ def _check_template_sets(window, work, output):
         dialog.name.setText("Tiếp nhận hồ sơ")
         dialog.order.setCurrentRow(1)
         dialog.remove.click()
-        dialog.choices.setCurrentIndex(dialog.choices.findData(short))
+        dialog.template_search.setText("không tìm thấy")
+        assert not dialog.add.isEnabled() and dialog.paths() == [grouped]
+        dialog.template_search.setText("  mau  ")
+        assert dialog.choices.count() == 1 and dialog.choices.currentData() == short
+        dialog.template_search.clear()
+        assert dialog.choices.currentData() == short
         dialog.add.click()
         assert dialog.paths() == [grouped, short]
         dialog.save.click()

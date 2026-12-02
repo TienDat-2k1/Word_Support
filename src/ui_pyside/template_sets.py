@@ -5,6 +5,8 @@ from PySide6.QtWidgets import (
     QListWidgetItem, QPushButton, QVBoxLayout,
 )
 
+from src.utils.text_utils import fold
+
 
 class TemplateSetDialog(QDialog):
     def __init__(self, parent, available, existing_names, name="", paths=()):
@@ -12,7 +14,7 @@ class TemplateSetDialog(QDialog):
         self.setWindowTitle("Sửa bộ biểu mẫu" if name else "Tạo bộ biểu mẫu")
         self.resize(620, 485)
         self.available = list(available)
-        self.known_paths = set(available)
+        self.known_paths = set(self.available)
         self.existing_names = {existing.casefold() for existing in existing_names if existing != name}
         layout = QVBoxLayout(self)
         self.name = QLineEdit(name)
@@ -20,6 +22,11 @@ class TemplateSetDialog(QDialog):
         label.setBuddy(self.name)
         layout.addWidget(label)
         layout.addWidget(self.name)
+        self.template_search = QLineEdit()
+        self.template_search.setPlaceholderText("Tìm mẫu theo tên hoặc nhóm")
+        self.template_search.setAccessibleName("Tìm mẫu theo tên hoặc nhóm")
+        self.template_search.setClearButtonEnabled(True)
+        layout.addWidget(self.template_search)
         self.choices = QComboBox()
         self.choices.setAccessibleName("Mẫu có thể thêm")
         self.add = QPushButton("Thêm vào bộ")
@@ -58,6 +65,7 @@ class TemplateSetDialog(QDialog):
         actions.rejected.connect(self.reject)
         layout.addWidget(actions)
         self.name.textChanged.connect(self._update)
+        self.template_search.textChanged.connect(self._refresh_choices)
         self.order.currentRowChanged.connect(self._update)
         self._refresh_choices()
         self.order.setCurrentRow(0)
@@ -73,12 +81,19 @@ class TemplateSetDialog(QDialog):
         self.order.addItem(item)
 
     def _refresh_choices(self):
+        query = fold(self.template_search.text().strip())
         included = set(self.paths())
+        selected = self.choices.currentData()
         self.choices.clear()
+        self.choices.setPlaceholderText("Không tìm thấy mẫu có thể thêm" if query else "Không còn mẫu để thêm")
         for path in self.available:
-            if path not in included:
+            if path not in included and query in fold(path):
                 self.choices.addItem(path, path)
-        self.add.setEnabled(self.choices.count() > 0)
+        has_choices = self.choices.count() > 0
+        if has_choices:
+            self.choices.setCurrentIndex(max(0, self.choices.findData(selected)))
+        self.choices.setEnabled(has_choices)
+        self.add.setEnabled(has_choices)
         self._update()
 
     def _add(self):

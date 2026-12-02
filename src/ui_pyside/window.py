@@ -165,7 +165,7 @@ class MainWindow(QMainWindow):
         self.template_filter = self._choices("Lọc biểu mẫu", [
             ("Tất cả mẫu", "all"), ("Mẫu đã chọn", "selected"), ("Mẫu có lỗi cấu trúc", "errors"),
         ])
-        self.template_search.textChanged.connect(self._filter_templates)
+        self.template_search.textChanged.connect(lambda: self._filter_templates(expand_matches=True))
         self.template_filter.currentIndexChanged.connect(self._filter_templates)
         panel = QWidget()
         panel_layout = QVBoxLayout(panel)
@@ -185,7 +185,13 @@ class MainWindow(QMainWindow):
         self.set_notice.hide()
         panel_layout.addWidget(self.set_notice)
         panel_layout.addWidget(self.template_search)
-        panel_layout.addWidget(self.template_filter)
+        filters = QHBoxLayout()
+        filters.addWidget(self.template_filter, 1)
+        self.collapse_template_groups = QPushButton("Thu gọn tất cả")
+        self.collapse_template_groups.setToolTip("Thu gọn tất cả nhóm biểu mẫu")
+        self.collapse_template_groups.clicked.connect(self.templates.collapseAll)
+        filters.addWidget(self.collapse_template_groups)
+        panel_layout.addLayout(filters)
         choices = QHBoxLayout()
         for label, state in (("Chọn tất cả", Qt.CheckState.Checked), ("Bỏ chọn", Qt.CheckState.Unchecked)):
             button = QPushButton(label)
@@ -603,7 +609,7 @@ class MainWindow(QMainWindow):
     def _open_current_template(self):
         template_actions.open_template(self, self._current_template())
 
-    def _filter_templates(self):
+    def _filter_templates(self, *, expand_matches=False):
         query = fold(self.template_search.text().strip())
         mode = self.template_filter.currentData()
         for name, item in self.template_items.items():
@@ -616,7 +622,7 @@ class MainWindow(QMainWindow):
             group = self.templates.topLevelItem(index)
             if group.childCount():
                 group.setHidden(all(group.child(row).isHidden() for row in range(group.childCount())))
-                if query:
+                if expand_matches and query and not group.isHidden():
                     group.setExpanded(True)
         self._update_template_actions()
 
@@ -793,6 +799,11 @@ class MainWindow(QMainWindow):
             return
         self.reports, self.report_cache = reports, cache
         self.catalog_loaded = True
+        collapsed_groups = set()
+        for index in range(self.templates.topLevelItemCount()):
+            item = self.templates.topLevelItem(index)
+            if item.childCount() and not item.isExpanded():
+                collapsed_groups.add(item.text(0))
         with QSignalBlocker(self.templates):
             self.templates.clear()
             self.template_items.clear()
@@ -811,7 +822,8 @@ class MainWindow(QMainWindow):
                 item.setData(0, Qt.ItemDataRole.UserRole, name)
                 self.template_items[name] = item
                 self.template_keys[name] = fold(name)
-            self.templates.expandAll()
+            for name, group in groups.items():
+                group.setExpanded(name not in collapsed_groups)
         self._filter_templates()
         self._update_template_selection()
         self._update_template_set_notice()
