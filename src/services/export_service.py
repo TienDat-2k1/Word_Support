@@ -3,9 +3,9 @@ import logging
 from dataclasses import dataclass
 
 from src.services.template_service import inspect_named_template, tpl_path, tpl_title
-from src.services.template_validation_service import check_values, inspect_document
+from src.services.template_validation_service import check_values, inspect_document, unreadable_report
 from src.services.word_service import fill_document, open_document
-from src.utils.file_utils import reserve_path, safe_filename, staged_file
+from src.utils.file_utils import file_error_message, reserve_path, safe_filename, staged_file
 
 logger = logging.getLogger(__name__)
 
@@ -16,6 +16,7 @@ class ExportResult:
     path: str | None = None
     error: str | None = None
     stopped: bool = False
+    missing: tuple[str, ...] = ()
 
 
 def check_export(names, values, required_fields=None, cache=None, *, task=None):
@@ -37,28 +38,38 @@ def check_export(names, values, required_fields=None, cache=None, *, task=None):
 def _export_one(name, values, rec_name, out_dir, approved_missing, required):
     try:
         doc = open_document(tpl_path(name))
+    except Exception as exc:
+        return ExportResult(name, error=unreadable_report(exc).errors[0].message)
+    missing = ()
+    try:
         tagged_paragraphs = []
         report = check_values(inspect_document(doc, tagged_paragraphs=tagged_paragraphs), values, required)
+        missing = report.missing
         errors = report.errors + report.required_issues
         if errors:
             reason = "\n".join(f"{issue.location} — {issue.message}" for issue in errors)
-            return ExportResult(name, error=reason)
+            return ExportResult(name, error=reason, missing=missing)
         if approved_missing is not None:
-            unapproved = [field for field in report.missing
+            unapproved = [field for field in missing
                           if field not in approved_missing.get(name, ())]
             if unapproved:
                 return ExportResult(
                     name, error="Chưa xác nhận để trống các trường " + ", ".join(unapproved) + ".",
+                    missing=missing,
                 )
         title = safe_filename(tpl_title(name))[:55]
         record = safe_filename(rec_name)[:55]
         with reserve_path(out_dir, f"{title} - {record}.docx") as out:
             with staged_file(out) as staging:
                 fill_document(doc, values, staging, paragraphs=tagged_paragraphs)
-        return ExportResult(name, path=str(out))
+        return ExportResult(name, path=str(out), missing=missing)
+    except OSError as exc:
+        logger.warning("Không thể ghi tài liệu Word (%s)", type(exc).__name__)
+        return ExportResult(name, error="Không ghi được tệp Word. " + file_error_message(exc), missing=missing)
     except Exception as exc:
         logger.warning("Không thể ghi tài liệu Word (%s)", type(exc).__name__)
-        return ExportResult(name, error="Không thể xuất mẫu. Kiểm tra tệp Word, quyền ghi và dung lượng thư mục đích.")
+        return ExportResult(name, error="Không thể xuất mẫu. Kiểm tra tệp Word, quyền ghi và dung lượng thư mục đích.",
+                            missing=missing)
 
 
 def export_batch(names, values, rec_name, out_dir, approved_missing, required_fields=None, *, task=None):

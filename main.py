@@ -2,6 +2,7 @@
 import argparse
 import logging
 import os
+import sys
 from pathlib import Path
 
 
@@ -18,8 +19,17 @@ def main():
 
     try:
         from src.ui_pyside.window import run_gui
-    except ModuleNotFoundError as exc:
-        if exc.name == "PySide6":
+    except (ImportError, OSError) as exc:
+        if getattr(sys, "frozen", False) and sys.platform == "win32":
+            from ctypes import WinDLL
+
+            WinDLL("user32").MessageBoxW(
+                None, "Không tải được thư viện giao diện. Giải nén lại toàn bộ gói Portable "
+                "và giữ thư mục _internal cạnh Word_Support.exe.\n\n" + str(exc),
+                "Không khởi động được Word Support", 0x10,
+            )
+            return 1
+        if isinstance(exc, ModuleNotFoundError) and exc.name == "PySide6":
             parser.exit(1, "Cài phụ thuộc bằng pip install -r requirements.txt.\n")
         raise
     return run_gui(args.verbose, args.diagnostics.resolve() if args.diagnostics else None)

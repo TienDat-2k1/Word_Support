@@ -40,9 +40,12 @@ def prepare_workspace():
     """Tạo thư mục runtime và thử ghi mà không đụng tới dữ liệu hiện có."""
     created_templates = not TEMPLATE_DIR.is_dir()
     for folder in (WORK_DIR, TEMPLATE_DIR, OUTPUT_DIR, BACKUP_DIR, LOGS_DIR):
-        folder.mkdir(parents=True, exist_ok=True)
-        with TemporaryFile(dir=folder):
-            pass
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            with TemporaryFile(dir=folder):
+                pass
+        except OSError as exc:
+            raise OSError(exc.errno, exc.strerror or str(exc), str(folder)) from exc
     return created_templates
 
 # Thẻ trong file Word:  {{Họ và tên}}

@@ -1,3 +1,4 @@
+import os
 import tempfile
 import unittest
 from datetime import datetime, time, timedelta
@@ -82,20 +83,18 @@ class XlsxExportTests(unittest.TestCase):
         self.assertEqual((sheet["B4"].value, sheet["B4"].data_type), ("=7+2", "s"))
         self.assertEqual(workbook["Hướng dẫn"]["A1"].value, "Nội dung trang phụ")
 
-    def test_original_backup_and_successive_writes_after_reopening(self):
+    def test_successive_original_writes_leave_no_backup(self):
         self.import_rows()
         self.edit(0, **{"Mã": "9999"})
-        original = self.path.read_bytes()
-        backup = write_xlsx_export(self.store, self.plan(), self.path, True)
-        self.assertEqual(backup.read_bytes(), original)
+        write_xlsx_export(self.store, self.plan(), self.path, True)
         self.store = Store(self.store.path)
         self.assertFalse(self.plan().changes)
         self.edit(0, **{"Mã": "0001"})
         self.edit(1, **{"Mã": ""})
-        after_first_write = self.path.read_bytes()
-        backup2 = write_xlsx_export(self.store, self.plan(), self.path, True)
-        self.assertNotEqual(backup2, backup)
-        self.assertEqual(backup2.read_bytes(), after_first_write)
+        write_xlsx_export(self.store, self.plan(), self.path, True)
+        self.assertEqual(list(self.root.glob("*.xlsx")), [self.path])
+        if os.name == "nt":
+            self.assertFalse(list(self.root.glob("*.xlsx.lock")))
         workbook = load_workbook(self.path)
         self.addCleanup(workbook.close)
         self.assertEqual(workbook.active["B2"].value, "0001")
@@ -120,6 +119,15 @@ class XlsxExportTests(unittest.TestCase):
         self.assertEqual(self.store.revision, revision)
         self.assertFalse(list(self.root.glob("*.truoc-khi-cap-nhat.xlsx")))
         self.assertFalse(list(self.root.glob(".word-support-*.tmp")))
+        if os.name == "nt":
+            self.assertFalse(list(self.root.glob("*.xlsx.lock")))
+
+    @unittest.skipUnless(os.name == "nt", "Khóa tạm Windows")
+    def test_temporary_excel_lock_blocks_another_writer_and_is_removed(self):
+        with file_utils.write_lock(self.path, temporary=True):
+            with self.assertRaises(OSError), file_utils.write_lock(self.path, temporary=True):
+                self.fail("Hai tác vụ cùng giữ khóa Excel")
+        self.assertFalse(list(self.root.glob("*.xlsx.lock")))
 
     def test_external_changes_block_preview_and_confirmed_write(self):
         self.import_rows()
@@ -231,7 +239,6 @@ class XlsxExportTests(unittest.TestCase):
         sheet.add_table(Table(displayName="HoSo", ref="A1:B2"))
         workbook.save(self.path)
         workbook.close()
-        original = self.path.read_bytes()
         target = read_xlsx_target(self.path)
         record = {"name": "Hồ sơ thứ hai", "values": {"Mã hồ sơ": "0002"}}
         mapping = match_xlsx_columns(target.headers, xlsx_record_values(record))
@@ -239,8 +246,8 @@ class XlsxExportTests(unittest.TestCase):
         self.assertFalse(rows.matches)
         plan = prepare_xlsx_target_export(self.store, target, record, mapping)
         self.assertEqual(plan.append_row, 3)
-        backup = write_xlsx_export(self.store, plan, self.path, True)
-        self.assertEqual(backup.read_bytes(), original)
+        write_xlsx_export(self.store, plan, self.path, True)
+        self.assertEqual(list(self.root.glob("*.xlsx")), [self.path])
         self.assertFalse(self.store.xlsx_writebacks)
         workbook = load_workbook(self.path)
         self.addCleanup(workbook.close)

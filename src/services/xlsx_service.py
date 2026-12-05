@@ -1,7 +1,6 @@
 """Lập bản xem trước và cập nhật các ô Excel."""
 import math
 import re
-import shutil
 import warnings
 from collections import Counter
 from contextlib import contextmanager
@@ -20,7 +19,7 @@ from openpyxl.utils.exceptions import IllegalCharacterError
 
 from src.services.import_service import LEADING_ZERO_KEYS, MAX_COLS, MAX_ROWS, NAME_HEADERS, TARGET_NAME, _cell_text, norm
 from src.utils.date_utils import parse_date
-from src.utils.file_utils import file_digest, reserve_path, staged_file, validate_office_archive, write_lock
+from src.utils.file_utils import file_digest, staged_file, validate_office_archive, write_lock
 from src.utils.text_utils import fold
 
 
@@ -572,7 +571,7 @@ def _write_prepared_cell(sheet, item, previous_row):
 
 
 def write_xlsx_export(store, plan, destination, overwrite, *, task=None):
-    """Ghi đúng bản xem trước. Trả về đường dẫn bản sao lưu khi ghi vào nguồn."""
+    """Ghi đúng bản xem trước và chỉ thay tệp đích khi đã ghi xong."""
     if task is not None:
         task.checkpoint()
     if not plan.changes:
@@ -589,7 +588,7 @@ def write_xlsx_export(store, plan, destination, overwrite, *, task=None):
             raise _source_changed()
 
     if overwrite:
-        with write_lock(plan.path):
+        with write_lock(plan.path, temporary=True):
             return _write_export(store, plan, destination, check_revision, overwrite, task)
     return _write_export(store, plan, destination, check_revision, overwrite, task)
 
@@ -601,7 +600,6 @@ def _extend_range(ref, row):
 
 
 def _write_export(store, plan, destination, check_revision, overwrite, task):
-    backup = None
     with staged_file(destination) as staging:
         with _open_workbook(plan.path, check_revision) as (workbook, _):
             total = len(plan.changes)
@@ -627,18 +625,12 @@ def _write_export(store, plan, destination, check_revision, overwrite, task):
 
         if task is not None:
             task.checkpoint()
-        if overwrite:
-            with reserve_path(plan.path.parent, f"{plan.path.stem}.truoc-khi-cap-nhat.xlsx") as backup:
-                with staged_file(backup) as backup_stage:
-                    with plan.path.open("rb") as source, backup_stage.open("wb") as saved:
-                        shutil.copyfileobj(source, saved)
-                    with backup_stage.open("rb") as saved:
-                        check_revision(file_digest(saved))
-            if plan.origin is not None:
-                with staging.open("rb") as saved:
-                    after = file_digest(saved)
-                store.register_xlsx_writeback(str(plan.path), plan.origin, plan.revision, after)
+        if overwrite and plan.origin is not None:
+            with plan.path.open("rb") as source:
+                check_revision(file_digest(source))
+            with staging.open("rb") as saved:
+                after = file_digest(saved)
+            store.register_xlsx_writeback(str(plan.path), plan.origin, plan.revision, after)
 
         with plan.path.open("rb") as source:
             check_revision(file_digest(source))
-    return backup

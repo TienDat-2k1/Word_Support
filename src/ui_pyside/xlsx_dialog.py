@@ -230,13 +230,13 @@ class XlsxPreview(QDialog):
             skipped.setWordWrap(True)
             layout.addWidget(skipped)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
-        copy = buttons.addButton("Xuất bản sao…", QDialogButtonBox.ButtonRole.AcceptRole)
-        original = buttons.addButton("Ghi vào tệp gốc…", QDialogButtonBox.ButtonRole.ActionRole)
+        original = buttons.addButton("Cập nhật tệp gốc", QDialogButtonBox.ButtonRole.AcceptRole)
+        copy = buttons.addButton("Xuất bản sao…", QDialogButtonBox.ButtonRole.ActionRole)
         copy.setEnabled(bool(plan.changes))
         original.setEnabled(bool(plan.changes))
-        copy.setDefault(bool(plan.changes))
-        original.clicked.connect(self._choose_original)
-        buttons.accepted.connect(self.accept)
+        original.setDefault(bool(plan.changes))
+        copy.clicked.connect(self.accept)
+        buttons.accepted.connect(self._choose_original)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 
@@ -316,13 +316,6 @@ def export_xlsx(window):
             return
         if preview.overwrite:
             destination = plan.path
-            buttons = QMessageBox.StandardButton
-            answer = QMessageBox.question(window, "Xác nhận ghi vào tệp gốc",
-                                          f"Cập nhật {len(plan.changes)} ô trong tệp này?\n{destination}\n"
-                                          "Ứng dụng sẽ lưu một bản sao trước khi thay tệp.",
-                                          buttons.Yes | buttons.No, buttons.No)
-            if answer != buttons.Yes:
-                return
         else:
             suggested = plan.path.with_name(f"{plan.path.stem}.da-cap-nhat.xlsx")
             filename, _ = QFileDialog.getSaveFileName(window, "Lưu bản sao Excel", str(suggested),
@@ -330,8 +323,7 @@ def export_xlsx(window):
             if not filename:
                 return
             destination = filename if filename.lower().endswith(".xlsx") else filename + ".xlsx"
-        backup = window._run_task("Đang ghi tệp Excel…", write_xlsx_export, store, plan, destination,
-                                  preview.overwrite)
+        window._run_task("Đang ghi tệp Excel…", write_xlsx_export, store, plan, destination, preview.overwrite)
     except TaskCancelled:
         window.statusBar().showMessage("Đã hủy cập nhật Excel")
         return
@@ -346,6 +338,4 @@ def export_xlsx(window):
     message = f"Đã cập nhật {len(plan.changes)} ô.\n{destination}"
     if plan.append_row:
         message = f"Đã thêm dòng {plan.append_row} và điền {len(plan.changes)} ô.\n{destination}"
-    if backup:
-        message += f"\nBản sao trước khi cập nhật:\n{backup}"
     QMessageBox.information(window, "Đã xuất Excel", message)

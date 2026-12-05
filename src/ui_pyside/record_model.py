@@ -9,7 +9,7 @@ class RecordNames(QAbstractListModel):
         super().__init__(parent)
         self._records = []
         self._ordered = range(0)
-        self._visible = []
+        self._visible = range(0)
         self._query = ""
         self._linked = None
         self._order = "stored"
@@ -41,6 +41,10 @@ class RecordNames(QAbstractListModel):
 
     def _matching_rows(self):
         query, linked = self._query, self._linked
+        if not query and linked is None:
+            return self._ordered
+        if linked is None and self._order == "stored":
+            return [row for row, (_, name, _) in enumerate(self._records) if query in name]
         return [row for row in self._ordered if query in self._records[row][1]
                 and (linked is None or self._records[row][2] == linked)]
 

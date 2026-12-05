@@ -49,12 +49,18 @@ def tpl_folder(group=""):
     return folder
 
 
-def tpl_path(rel):
+def tpl_path(rel, *, folders=None):
     parts = rel.split("/")
     if len(parts) > 2 or any(not part or part in {".", ".."} or
                              any(c in part for c in "\\\\:") for part in parts):
         raise ValueError("Đường dẫn biểu mẫu không hợp lệ.")
-    folder = tpl_folder(parts[0] if len(parts) == 2 else "")
+    group = parts[0] if len(parts) == 2 else ""
+    if folders is None:
+        folder = tpl_folder(group)
+    else:
+        folder = folders.get(group)
+        if folder is None:
+            folder = folders[group] = tpl_folder(group)
     path = folder / parts[-1]
     if path.suffix.lower() != ".docx" or path.is_symlink() or not path.resolve().is_relative_to(folder):
         raise ValueError("Đường dẫn biểu mẫu phải trỏ đến file .docx trong Templates.")
@@ -73,11 +79,11 @@ def all_groups():
     return _group_dirs() if os.path.isdir(TEMPLATE_DIR) else []
 
 
-def _read_report(name, previous):
+def _read_report(name, previous, folders=None):
     from src.services.template_validation_service import inspect_template, unreadable_report
 
     try:
-        path = tpl_path(name)
+        path = tpl_path(name, folders=folders)
         if previous is None:
             return inspect_template(path), None
         stat = path.stat()
@@ -97,12 +103,12 @@ def scan_template_reports(previous, *, task=None):
     files = _list_files((".doc", ".docx"))
     names = [name for name in files if name.lower().endswith(".docx")]
     legacy = [name for name in files if name.lower().endswith(".doc")]
-    reports, cache = {}, {}
+    reports, cache, folders = {}, {}, {}
     for index, name in enumerate(names):
         if task is not None:
             task.checkpoint()
             task.report(index, len(names), f"Đang đọc mẫu {index + 1}/{len(names)}")
-        report, version = _read_report(name, previous)
+        report, version = _read_report(name, previous, folders)
         if report.readable:
             cache[name] = (version, report)
         reports[name] = report

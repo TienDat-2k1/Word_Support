@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from errno import ENOSPC
 from pathlib import Path
 from unittest.mock import patch
 
@@ -155,8 +156,10 @@ class WordExportTests(unittest.TestCase):
         self.make_doc(path.name, "{{Tên}} {{CCCD}}")
         errors = export_batch([path.name], {"Tên": "A"}, "A", self.out, {path.name: ()})
         self.assertIn("CCCD", errors[0].error)
+        self.assertEqual(errors[0].missing, ("CCCD",))
         self.assertEqual(list(self.out.iterdir()), [])
         allowed = export_batch([path.name], {"Tên": "A"}, "A", self.out, {path.name: ("CCCD",)})
+        self.assertEqual(allowed[0].missing, ("CCCD",))
         self.assertEqual(Document(allowed[0].path).paragraphs[0].text, "A ")
 
     def test_preflight_reuses_matching_catalog_and_rechecks_replaced_template(self):
@@ -201,6 +204,15 @@ class WordExportTests(unittest.TestCase):
             result, = export_batch([path.name], {"Nội dung": "Giá trị riêng"}, "Tên riêng", self.out, {})
         self.assertIsNotNone(result.error)
         self.assertNotIn("riêng", "\n".join(logs.output))
+
+    def test_export_distinguishes_unreadable_template_from_output_write_error(self):
+        missing, = export_batch(["Thiếu.docx"], {}, "Hồ sơ", self.out, {})
+        self.assertIn("Không đọc được mẫu", missing.error)
+        path = self.make_doc("Có mẫu.docx", "{{Tên}}")
+        with patch("src.services.export_service.fill_document", side_effect=OSError(ENOSPC, "Chi tiết")):
+            failure, = export_batch([path.name], {"Tên": "A"}, "Hồ sơ", self.out, {})
+        self.assertIn("không đủ dung lượng", failure.error)
+        self.assertEqual(list(self.out.iterdir()), [])
 
     def test_plain_template_warns_and_still_exports(self):
         path = self.make_doc("tĩnh.docx", "Văn bản cố định")

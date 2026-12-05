@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
 def show_export_results(window, rows, output, notice=""):
     dialog = QDialog(window)
     dialog.setWindowTitle("Kết quả xuất Word")
-    dialog.resize(820, 520)
+    dialog.resize(940, 520)
     layout = QVBoxLayout(dialog)
     success = sum(row.path is not None for row in rows)
     pending = []
@@ -24,17 +24,25 @@ def show_export_results(window, rows, output, notice=""):
     layout.addWidget(label)
 
     tree = QTreeWidget()
-    tree.setHeaderLabels(["Biểu mẫu", "Kết quả"])
+    tree.setHeaderLabels(["Biểu mẫu", "Kết quả", "Tệp xuất", "Trường còn thiếu"])
     tree.setSelectionMode(QTreeWidget.SelectionMode.ExtendedSelection)
-    tree.setColumnWidth(0, 550)
+    tree.setColumnWidth(0, 235)
+    tree.setColumnWidth(1, 95)
+    tree.setColumnWidth(2, 280)
     tree.setRootIsDecorated(False)
     layout.addWidget(tree, 2)
     detail = QPlainTextEdit()
+    detail.setAccessibleName("Chi tiết xuất Word")
     detail.setReadOnly(True)
     layout.addWidget(detail, 1)
     for row in rows:
         status = "Đã xuất" if row.path else "Chưa xuất" if row.stopped else "Lỗi"
-        QTreeWidgetItem(tree, [row.name, status])
+        filename = Path(row.path).name if row.path else ""
+        missing = ", ".join(row.missing)
+        item = QTreeWidgetItem(tree, [row.name, status, filename, missing])
+        item.setToolTip(0, row.name)
+        item.setToolTip(2, row.path or "")
+        item.setToolTip(3, missing)
 
     def selected():
         indexes = sorted(tree.indexOfTopLevelItem(item) for item in tree.selectedItems())
@@ -47,8 +55,14 @@ def show_export_results(window, rows, output, notice=""):
 
     def update_details():
         current = selected()
-        detail.setPlainText("\n\n".join(f"{row.name}\n{row.path or row.error or 'Chưa xuất'}"
-                                        for row in current))
+        details = []
+        for row in current:
+            status = f"Tệp xuất: {row.path}" if row.path else row.error or "Chưa xuất"
+            lines = [row.name, status]
+            if row.missing:
+                lines.append("Trường còn thiếu: " + ", ".join(row.missing))
+            details.append("\n".join(lines))
+        detail.setPlainText("\n\n".join(details))
         retry_one.setEnabled(any(row.error for row in current))
         open_file.setEnabled(len(current) == 1 and bool(current[0].path))
 

@@ -8,6 +8,7 @@ import sys
 from contextlib import contextmanager
 from ctypes import wintypes
 from pathlib import Path
+from statistics import median
 from tempfile import TemporaryDirectory
 from time import perf_counter, sleep
 
@@ -164,14 +165,16 @@ def save_template(path, labels):
     document.save(path)
 
 
-def check_portable(archive):
+def check_portable(archive, startup_runs=3):
     with TemporaryDirectory(prefix="word-support-frozen-") as temporary:
         scratch = Path(temporary)
         app = scratch / "Portable test app"
         cwd = scratch / "Separate working directory"
         cwd.mkdir()
         version = verify_release(archive, app)
-        startup, ram = native_window(app / EXE, cwd)
+        samples = [native_window(app / EXE, cwd) for _ in range(startup_runs)]
+        working_sets = [ram for _, ram in samples if ram is not None]
+        require(len(working_sets) == startup_runs, "Không đo được RAM của EXE.")
         require((app / "settings.ini").is_file(), "Thiếu cấu hình đã lưu cạnh EXE.")
         require(json.loads((app / "data.json").read_text(encoding="utf-8")).get("records") == [],
                 "EXE chưa lưu kho hồ sơ hợp lệ khi đóng.")
@@ -189,6 +192,13 @@ def check_portable(archive):
         data.unlink()
         diagnose(exe, cwd, "missing", created_templates=True, records=0, data_error=False, templates=0)
         require(templates.is_dir(), "Ứng dụng chưa khởi tạo lại Templates.")
+        record = {"records": [{"name": "Hồ sơ thử", "values": {"Tên": "Kiểm tra"}}]}
+        legacy = app / "du_lieu.json"
+        original_legacy = json.dumps(record, ensure_ascii=False).encode("utf-8")
+        legacy.write_bytes(original_legacy)
+        diagnose(exe, cwd, "legacy", records=1, data_error=False, templates=0)
+        require(legacy.read_bytes() == original_legacy, "Ứng dụng sửa kho JSON cũ khi đọc.")
+        legacy.unlink()
         group = templates / "Nhóm thử"
         group.mkdir()
         sample = group / "Mẫu tiếng Việt.docx"
@@ -196,7 +206,6 @@ def check_portable(archive):
         (group / "~$Bỏ qua.docx").write_bytes(b"Word temp")
         corrupt = group / "Mẫu hỏng.docx"
         corrupt.write_bytes(b"Not a Word document")
-        record = {"records": [{"name": "Hồ sơ thử", "values": {"Tên": "Kiểm tra"}}]}
         data.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
         diagnose(exe, cwd, "added", templates=2, readable_templates=1, template_fields=1, records=1)
         save_template(sample, ["Tên", "Mã"])
@@ -213,7 +222,9 @@ def check_portable(archive):
         data.write_bytes(b"{ JSON hong")
         diagnose(exe, cwd, "corrupt", data_error=True, records=0)
         require(data.read_bytes() == b"{ JSON hong", "Tệp JSON hỏng đã bị thay thế.")
-    return {"version": version, "native_window_seconds": startup, "working_set_bytes": ram,
+    return {"version": version, "native_window_seconds": median(seconds for seconds, _ in samples),
+            "working_set_bytes": int(median(working_sets)),
+            "startup_samples": [{"seconds": seconds, "working_set_bytes": ram} for seconds, ram in samples],
             "windows_release": sys.getwindowsversion().build,
             "shortcut": "PASSED", "binary_tests": "PASSED"}
 
@@ -222,8 +233,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
     parser.add_argument("--report", type=Path)
+    parser.add_argument("--startup-runs", type=int, choices=range(1, 11), default=3)
     args = parser.parse_args()
-    result = json.dumps(check_portable(args.archive), ensure_ascii=False)
+    result = json.dumps(check_portable(args.archive, args.startup_runs), ensure_ascii=False)
     print(result)
     if args.report:
         args.report.write_text(result, encoding="utf-8")

@@ -14,7 +14,10 @@ from openpyxl import Workbook, load_workbook
 from PySide6.QtCore import QPoint, QSettings, Qt, QTimer
 from PySide6.QtGui import QAction, QColor, QDesktopServices, QFont, QFontDatabase, QPalette
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QLabel, QMessageBox, QPushButton, QStyle, QStyleOptionViewItem, QTreeWidget
+from PySide6.QtWidgets import (
+    QApplication, QDialog, QFileDialog, QInputDialog, QLabel, QMessageBox, QPlainTextEdit,
+    QPushButton, QStyle, QStyleOptionViewItem, QTreeWidget,
+)
 
 
 def _measure_filter(window, app):
@@ -152,7 +155,7 @@ def _check_xlsx_update(window, work):
         dialog._browse()
         dialog.sheet.setCurrentText("Danh sách")
         dialog.header.setValue(2)
-        assert dialog.mapping == {1: "Họ và tên", 3: ""}
+        assert dialog.mapping in ({1: "Họ và tên", 3: ""}, {1: "Họ và tên", 2: "Mã riêng", 3: ""})
         combo = dialog.columns[2]
         combo.setCurrentIndex(combo.findData("Mã riêng"))
         assert dialog.continue_button.isEnabled()
@@ -163,7 +166,8 @@ def _check_xlsx_update(window, work):
         changes = dialog.findChild(xlsx_dialog.QTableView).model().changes
         assert [(change.address, change.after) for change in changes] == [("A4", "Nguyễn Ánh")]
         assert dialog.findChild(QLabel).text().endswith("Cập nhật dòng 4 · 1 ô")
-        dialog.accept()
+        copy = next(button for button in dialog.findChildren(QPushButton) if button.text() == "Xuất bản sao…")
+        copy.click()
         return dialog.result()
 
     before = source.read_bytes()
@@ -190,6 +194,30 @@ def _check_xlsx_update(window, work):
     reopened.load(output, "Danh sách", 2)
     assert reopened.mapping == {1: "Họ và tên", 2: "Mã riêng", 3: ""}
     reopened.deleteLater()
+
+    def update_original(dialog):
+        button = next(button for button in dialog.findChildren(QPushButton)
+                      if button.text() == "Cập nhật tệp gốc")
+        assert button.isDefault()
+        button.click()
+        return dialog.result()
+
+    with (
+        patch.object(QFileDialog, "getOpenFileName", return_value=(str(source), "")),
+        patch.object(QFileDialog, "getSaveFileName") as choose_output,
+        patch.object(xlsx_dialog.XlsxTargetDialog, "exec", configure),
+        patch.object(xlsx_dialog.XlsxPreview, "exec", update_original),
+        patch.object(QMessageBox, "question") as confirm,
+        patch.object(QMessageBox, "information") as result,
+    ):
+        action.trigger()
+        result.assert_called_once()
+        choose_output.assert_not_called()
+        confirm.assert_not_called()
+    assert source.read_bytes() != before
+    assert not list(work.glob("*.truoc-khi-cap-nhat.xlsx"))
+    if os.name == "nt":
+        assert not list(work.glob("*.xlsx.lock"))
 
 
 def _check_templates(window, work, templates, doc):
@@ -398,9 +426,10 @@ def _check_template_sets(window, work, output):
         window.refresh_templates()
         assert window.set_notice.isVisible()
         assert window.selected_templates() == [short]
-        with patch.object(QMessageBox, "exec", autospec=True) as warning:
+        with patch("src.ui_pyside.window.show_report") as warning:
             window.export()
-        assert warning.call_count == 1
+        warning.assert_called_once()
+        assert grouped in warning.call_args.args[2]
     finally:
         moved.rename(path)
     window.refresh_templates()
@@ -512,8 +541,20 @@ def _check_backup(window, work):
 
 def _check_export_results(window, app, output, exported):
     from src.services.export_service import ExportResult
+    from src.services.template_validation_service import TemplateReport
 
-    rows = [ExportResult("Mẫu nguồn.docx", path=exported),
+    def inspect_preflight(dialog):
+        detail = dialog.findChild(QPlainTextEdit)
+        assert not detail.isHidden()
+        assert "Mẫu nguồn.docx\nTrường còn thiếu: Địa chỉ, Ngày sinh" in detail.toPlainText()
+        assert "Mẫu đủ.docx\nĐủ trường để xuất." in detail.toPlainText()
+        return QDialog.DialogCode.Accepted
+
+    reports = {"Mẫu nguồn.docx": TemplateReport(missing=("Địa chỉ", "Ngày sinh")),
+               "Mẫu đủ.docx": TemplateReport()}
+    with patch.object(QDialog, "exec", inspect_preflight):
+        assert window._approve_export(reports)
+    rows = [ExportResult("Mẫu nguồn.docx", path=exported, missing=("Địa chỉ", "Ngày sinh")),
             ExportResult("Có lỗi.docx", error="Lỗi trong mẫu"),
             ExportResult("Chưa xuất.docx", stopped=True)]
     for label, expected in (("Thử lại mẫu lỗi đã chọn", "Có lỗi.docx"),
@@ -531,6 +572,7 @@ def _check_export_results(window, app, output, exported):
 
 
     observed = []
+    details = []
 
     def open_exported():
         dialog = app.activeModalWidget()
@@ -538,8 +580,11 @@ def _check_export_results(window, app, output, exported):
         button = next(button for button in dialog.findChildren(QPushButton)
                       if button.text() == "Mở tệp đã xuất")
         observed.append(button.isEnabled())
+        row = tree.topLevelItem(0)
+        details.extend((row.text(2), row.text(3)))
         tree.setCurrentItem(tree.topLevelItem(0))
         observed.append(button.isEnabled())
+        details.append(dialog.findChild(QPlainTextEdit).toPlainText())
         button.click()
         dialog.reject()
 
@@ -549,6 +594,8 @@ def _check_export_results(window, app, output, exported):
         opened.assert_called_once()
         assert Path(opened.call_args.args[0].toLocalFile()) == Path(exported)
     assert observed == [False, True]
+    assert details[:2] == [Path(exported).name, "Địa chỉ, Ngày sinh"]
+    assert exported in details[2] and "Trường còn thiếu: Địa chỉ, Ngày sinh" in details[2]
 
 
 def _check_theme(window, app, settings_file):

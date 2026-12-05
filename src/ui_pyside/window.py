@@ -16,11 +16,9 @@ from src.services.task_service import TaskCancelled
 from src.services.template_service import scan_template_reports, tpl_group, tpl_path
 from src.ui_pyside import templates as template_actions
 from src.ui_pyside.appearance import apply_palette, widget_styles
-from src.ui_pyside.export_dialog import show_export_results
+from src.ui_pyside.messages import show_report
 from src.ui_pyside.progress import ProgressDialog
-from src.ui_pyside.required_fields import CompletionDialog, RequiredFieldsDialog
 from src.ui_pyside.record_model import RecordNames
-from src.ui_pyside.template_sets import TemplateSetDialog
 from src.ui_pyside.template_tree import TemplateNameDelegate, TemplateTree
 from src.utils.date_utils import is_date_field, normalize_date, parse_date
 from src.utils.file_utils import file_error_message
@@ -542,6 +540,8 @@ class MainWindow(QMainWindow):
         self.required_fields_action.setEnabled(bool(name and self.reports[name].readable and not self.store.load_error))
 
     def _configure_required_fields(self):
+        from src.ui_pyside.required_fields import RequiredFieldsDialog
+
         name = self._current_template()
         if not name or not self.reports[name].readable or self.store.load_error:
             return
@@ -593,6 +593,8 @@ class MainWindow(QMainWindow):
             self._open_completion(selected, self.reports)
 
     def _open_completion(self, issues, reports):
+        from src.ui_pyside.required_fields import CompletionDialog
+
         dialog = CompletionDialog(self, issues, reports)
         if dialog.exec() == QDialog.DialogCode.Accepted and dialog.field:
             if dialog.field not in self.edits:
@@ -662,6 +664,8 @@ class MainWindow(QMainWindow):
         self._update_template_selection()
 
     def _edit_template_set(self, name=""):
+        from src.ui_pyside.template_sets import TemplateSetDialog
+
         paths = self.store.template_sets[name] if name else self.selected_templates()
         dialog = TemplateSetDialog(self, self.reports, self.store.template_sets, name, paths)
         if dialog.exec() != QDialog.DialogCode.Accepted:
@@ -834,22 +838,18 @@ class MainWindow(QMainWindow):
         template_actions.add_templates(self)
 
     def _approve_export(self, reports):
+        if not any(report.missing or report.issues for report in reports.values()):
+            return True
         details = []
         for name, report in reports.items():
-            for issue in report.issues:
-                details.append(f"{name} · {issue.location} — {issue.message}")
+            lines = [name]
             if report.missing:
-                details.append(f"{name} · Trường để trống — {', '.join(report.missing)}")
-        if not details:
-            return True
-        dialog = QMessageBox(QMessageBox.Icon.Warning, "Kiểm tra trước khi xuất",
-                             "Xem chi tiết các trường trống và lỗi biểu mẫu.", parent=self)
-        dialog.setDetailedText("\n".join(details))
-        proceed = dialog.addButton("Tiếp tục xuất", QMessageBox.ButtonRole.AcceptRole)
-        cancel = dialog.addButton(QMessageBox.StandardButton.Cancel)
-        dialog.setDefaultButton(cancel)
-        dialog.exec()
-        return dialog.clickedButton() == proceed
+                lines.append(f"Trường còn thiếu: {', '.join(report.missing)}")
+            lines.extend(f"{issue.location} — {issue.message}" for issue in report.issues)
+            if len(lines) == 1:
+                lines.append("Đủ trường để xuất.")
+            details.append("\n".join(lines))
+        return show_report(self, "Kiểm tra trước khi xuất Word", "\n\n".join(details), confirm=True)
 
     def export(self):
         from src.services.export_service import check_export, export_batch
@@ -863,10 +863,8 @@ class MainWindow(QMainWindow):
             if not present:
                 missing.append(path)
         if missing:
-            dialog = QMessageBox(QMessageBox.Icon.Warning, "Bộ biểu mẫu thiếu tệp",
-                                 "Mở Sửa bộ đang chọn để thay hoặc bỏ mẫu bị thiếu.", parent=self)
-            dialog.setDetailedText("\n".join(missing))
-            dialog.exec()
+            show_report(self, "Bộ biểu mẫu thiếu tệp",
+                        "Mở Sửa bộ đang chọn để thay hoặc bỏ mẫu bị thiếu.\n\n" + "\n".join(missing))
             return
         pending = self.selected_templates()
         if not pending:
@@ -910,6 +908,8 @@ class MainWindow(QMainWindow):
             pending = self._show_export_results(list(results.values()), output, notice)
 
     def _show_export_results(self, rows, output, notice=""):
+        from src.ui_pyside.export_dialog import show_export_results
+
         return show_export_results(self, rows, output, notice)
 
     def closeEvent(self, event):
@@ -948,7 +948,7 @@ def run_gui(verbose=False, diagnostics=None):
                                                               maxBytes=512 * 1024, backupCount=2)], force=True)
     except OSError as exc:
         QMessageBox.critical(None, "Không mở được thư mục làm việc",
-                             f"{WORK_DIR}\n{file_error_message(exc)}\n"
+                             f"{exc.filename or WORK_DIR}\n{file_error_message(exc)}\n"
                              "Hãy chuyển ứng dụng đến thư mục có quyền đọc và ghi.")
         return 1
     window = MainWindow()

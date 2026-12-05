@@ -1,5 +1,6 @@
 """Chẩn đoán runtime bằng dữ liệu tổng hợp trong thư mục tạm."""
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -10,6 +11,7 @@ from src.services.backup_service import create_backup, preview_backup, restore_b
 from src.services.import_service import export_sample_xlsx, read_table
 from src.services.storage_service import Store
 from src.services.word_service import fill_document
+from src.services.xlsx_service import prepare_xlsx_target_export, read_xlsx_target, write_xlsx_export
 from src.utils.file_utils import write_lock
 
 
@@ -33,10 +35,17 @@ def _storage(work):
 
 def _documents(work):
     doc = Document()
-    doc.add_paragraph().add_run("{{Tên}}").bold = True
+    paragraph = doc.add_paragraph()
+    run = paragraph.add_run("{{Tên}}")
+    run.bold = True
+    doc.sections[0].header.paragraphs[0].text = "{{Tên}}"
+    doc.sections[0].footer.paragraphs[0].text = "{{Tên}}"
+    doc.add_comment(run, "Kiểm tra")
+    doc.settings.odd_and_even_pages_header_footer = False
     word = work / "diagnostics.docx"
     fill_document(doc, {"Tên": "Kiểm tra"}, word)
-    paragraph = Document(word).paragraphs[0]
+    reopened = Document(word)
+    paragraph = reopened.paragraphs[0]
     excel = work / "diagnostics.xlsx"
     export_sample_xlsx(excel, ["Tên"])
     book = load_workbook(excel)
@@ -46,8 +55,21 @@ def _documents(work):
     finally:
         book.close()
     table = read_table(excel)
-    return {"word": paragraph.text == "Kiểm tra" and paragraph.runs[0].bold is True,
-            "xlsx": "00001" in table.rows[-1]}
+    store = Store(work / "data.json")
+    target = read_xlsx_target(excel)
+    record = {"name": "Kiểm tra", "values": {"Tên": "00002"}}
+    plan = prepare_xlsx_target_export(store, target, record, {2: "Tên"}, row=2)
+    write_xlsx_export(store, plan, excel, overwrite=True)
+    updated = read_table(excel)
+    xlsx = table.rows[-1] == ["Kiểm tra", "00001"] and updated.rows[-1] == ["Kiểm tra", "00002"]
+    xlsx = xlsx and list(work.glob("*.xlsx")) == [excel]
+    if os.name == "nt":
+        xlsx = xlsx and not excel.with_suffix(".xlsx.lock").exists()
+    return {"word": (paragraph.text == "Kiểm tra" and paragraph.runs[0].bold is True
+                     and reopened.sections[0].header.paragraphs[0].text == "Kiểm tra"
+                     and reopened.sections[0].footer.paragraphs[0].text == "Kiểm tra"
+                     and reopened.comments.get(0).text == "Kiểm tra"),
+            "xlsx": xlsx}
 
 
 def write_diagnostics(path, window, app, created_templates):

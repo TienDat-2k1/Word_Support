@@ -12,6 +12,11 @@
 - Thêm tiến trình và khả năng dừng khi thêm nhiều mẫu. Cho phép hủy sao lưu, khôi phục và chuẩn bị tệp Excel trước bước ghi kết quả.
 - Chuẩn hóa thông báo lỗi tệp bằng tiếng Việt và thêm chẩn đoán qua `--verbose` với số lượng xử lý và loại lỗi.
 
+## 1.3.1
+
+- Trong cửa sổ xem trước Excel, nút **Cập nhật tệp gốc** ghi trực tiếp vào tệp đã chọn. Dùng **Xuất bản sao…** nếu cần lưu thành tệp riêng.
+- Tệp khóa cập nhật Excel trên Windows tự dọn khi đóng tác vụ.
+
 ## 1.3.0
 
 - Khai báo trường bắt buộc theo từng mẫu Word và hiển thị số trường còn cần sửa.

@@ -58,9 +58,13 @@ def file_digest(stream):
 
 
 @contextmanager
-def write_lock(path):
+def write_lock(path, *, temporary=False):
     """Khóa ghi giữa các tiến trình của ứng dụng."""
-    with open(str(path) + ".lock", "a+b") as lock:
+    opener = None
+    if temporary and os.name == "nt":
+        # Windows xóa tệp sau khi đóng tay cầm cuối cùng, kể cả khi tiến trình thoát lỗi.
+        opener = lambda name, flags: os.open(name, flags | os.O_TEMPORARY)
+    with open(str(path) + ".lock", "a+b", opener=opener) as lock:
         if os.name == "nt":
             import msvcrt
 

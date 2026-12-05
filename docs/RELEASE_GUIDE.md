@@ -18,7 +18,7 @@ EXE chưa ký số. SmartScreen có thể hiển thị cảnh báo. Kiểm tra n
 - Đặt thẻ như `{{Họ và tên}}` trong một đoạn văn hoặc ô bảng. Chọn các mẫu cần dùng rồi điền trường hồ sơ. Có thể bấm đúp tên mẫu hoặc chọn **Mở để chỉnh sửa** để mở bằng trình soạn thảo mặc định.
 - Lưu thay đổi trong Word rồi nhấn **F5** để đọc lại danh sách. Dùng **Thêm biểu mẫu…**, **Đổi tên mẫu…**, **Chuyển nhóm…** hoặc **Xóa mẫu…** trong menu **Biểu mẫu**. Để phục hồi mẫu đã xóa, chép tệp từ `Backups/Deleted Templates` về `Templates` rồi nhấn F5. Khi đổi tên hoặc di chuyển bằng Explorer, sửa các bộ mẫu và cấu hình trường bắt buộc có tham chiếu cũ.
 - Bấm **Lưu hồ sơ** hoặc `Ctrl+S`. Tick các mẫu rồi bấm **Xuất Word…**. Thư mục ban đầu là `Output`. Kết quả của mỗi mẫu xuất hiện trong cửa sổ kết quả lô.
-- Bấm **Nhập Excel/CSV…** để xem trước và xác nhận nhập. Dùng **Hồ sơ → Xuất cập nhật Excel…** để tự ghép cột, tìm dòng hoặc thêm dòng trong tệp XLSX cho hồ sơ đang mở.
+- Bấm **Nhập Excel/CSV…** để xem trước và xác nhận nhập. Dùng **Hồ sơ → Xuất cập nhật Excel…** để tự ghép cột, tìm dòng hoặc thêm dòng trong tệp XLSX cho hồ sơ đang mở. Sau khi xem trước, bấm **Cập nhật tệp gốc** để ghi ngay hoặc **Xuất bản sao…** để lưu thành tệp riêng.
 
 ## Sao lưu, nâng cấp và quay lui
 

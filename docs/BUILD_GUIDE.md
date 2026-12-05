@@ -19,9 +19,14 @@ Build kiểm tra môi trường, phụ thuộc, toàn bộ unittest, giao diện
 
 ```powershell
 .\.venv\Scripts\python.exe -X utf8 scripts\verify_release.py '<đường dẫn ZIP Portable>'
-.\.venv\Scripts\python.exe -X utf8 scripts\check_portable.py '<đường dẫn ZIP Portable>'
+.\.venv\Scripts\python.exe -X utf8 scripts\check_portable.py '<đường dẫn ZIP Portable>' --startup-runs 5
+.\.venv\Scripts\python.exe -B -X utf8 -m scripts.benchmark_performance
 ```
+
+`RUNTIME_TESTS.json` chứa từng mẫu đo, trung vị thời gian tới cửa sổ chính và working set của EXE với kho trống. So sánh các bản trên cùng máy với cùng số lượt. Benchmark mã nguồn dùng hồ sơ và DOCX tổng hợp để đo đọc kho, tìm kiếm, đọc danh mục và xuất Word.
 
 `scripts/build_release.py` vẫn hỗ trợ gói mã nguồn cũ. Gói Portable dùng tên riêng. Khi bàn giao bản Portable, cung cấp cả gói mã nguồn Qt tương ứng và hai tệp SHA-256. Dữ liệu hồ sơ và biểu mẫu nghiệp vụ được bàn giao qua kênh riêng theo quyền truy cập.
 
-`_internal/docx/templates/default.docx` là tài nguyên trống của thư viện python-docx. Kho mẫu tạo tài liệu của Word Support nằm trong `Templates` cạnh EXE.
+`_internal/docx/templates/default.docx` là tài nguyên trống của thư viện python-docx. Spec giữ tệp này cùng các XML tạo đầu trang, chân trang, bình luận, kiểu và thiết lập. Spec loại bản thư mục mẫu đã giải nén, mô-đun HTML/objectify của lxml và các plugin Qt không dùng. Mỗi lần đổi Qt, PySide6, python-docx hoặc PyInstaller, chạy lại bộ kiểm tra ZIP và EXE để xác nhận tài nguyên runtime.
+
+Kiểm tra bản ZIP trên Windows 11 x64 và trên Windows 10 x64 nếu đơn vị còn triển khai ở đó. Dùng máy sạch ngoài môi trường build để kiểm tra khởi chạy, đường dẫn có dấu, mở hộp thoại tệp, xuất Word/Excel và khôi phục dữ liệu. Qt 6.12 là dòng cuối Qt hỗ trợ Windows 10. [Ma trận Qt cho Windows](https://doc.qt.io/qt-6.12/windows.html)

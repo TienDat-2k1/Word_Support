@@ -30,8 +30,8 @@ Có thể dùng `{{Ngày sinh|ngày}}`, `{{Ngày sinh|tháng}}`, `{{Ngày sinh|n
 ## 3. Tạo hồ sơ và xuất tài liệu
 
 1. Bấm **Hồ sơ mới** hoặc `Ctrl+N`. Đặt tên hồ sơ, điền các trường rồi bấm **Lưu hồ sơ**. Dùng `Ctrl+O` để tìm hồ sơ cũ bằng tên có dấu hoặc không dấu.
-2. Kiểm tra các mẫu đã tick, bấm **Xuất Word…** và chọn thư mục lưu. Nếu ứng dụng báo trường trống hoặc lỗi mẫu, xem chi tiết trước khi tiếp tục.
-3. Trong **Kết quả xuất Word**, chọn một dòng có trạng thái **Đã xuất** rồi bấm **Mở tệp đã xuất**. Bấm **Mở thư mục** để xem cả lô.
+2. Kiểm tra các mẫu đã tick và bấm **Xuất Word…**. Khi có trường trống hoặc lỗi mẫu, hộp thoại hiện ngay chi tiết theo từng mẫu. Sau đó chọn thư mục lưu.
+3. **Kết quả xuất Word** hiển thị tên tệp đã tạo và các trường còn thiếu của từng mẫu. Chọn một dòng để xem đường dẫn đầy đủ và dùng **Mở tệp đã xuất** hoặc **Mở thư mục**.
 
 Nếu một mẫu bị lỗi, sửa mẫu rồi chọn **Thử lại mẫu lỗi đã chọn** hoặc **Thử lại tất cả mẫu lỗi**. Nếu đã bấm **Dừng sau tệp hiện tại**, dùng **Tiếp tục mẫu chưa xuất** để hoàn thành phần còn lại. Các lượt này dùng dữ liệu hồ sơ và thư mục xuất của lô hiện tại. Muốn đổi dữ liệu, đóng bảng kết quả và bắt đầu lượt xuất mới.
 
@@ -65,7 +65,7 @@ Mỗi lượt đọc tối đa **5.000 dòng dữ liệu** và **256 cột**. Ex
 1. Mở hồ sơ cần điền rồi chọn **Hồ sơ → Xuất cập nhật Excel…**. Chọn tệp `.xlsx`, trang tính và dòng tiêu đề. Nếu hồ sơ có tệp liên kết còn truy cập được, ứng dụng điền sẵn tệp và trang tính đó.
 2. Kiểm tra các cột đã ghép rồi bấm **Tiếp tục**. Word Support ưu tiên cách ghép đã lưu từ những lần xuất trước và lần nhập tệp liên kết. Các cột còn lại được ghép theo tiêu đề. Bạn có thể sửa cách ghép hoặc bỏ qua cột. Khi xuất bản sao, cách ghép cũng được lưu cho bản sao đó.
 3. Ứng dụng tìm dòng theo mã hồ sơ. Nếu chỉ tìm được theo tên hoặc có nhiều dòng trùng mã, chọn dòng trong danh sách. Nếu chưa khớp dòng nào, chọn một dòng có sẵn hoặc **Thêm dòng mới**.
-4. Xem trước các ô thay đổi. Chọn **Xuất bản sao…** hoặc **Ghi vào tệp gốc…**. Khi ghi tệp gốc, ứng dụng lưu một bản sao bên cạnh tệp.
+4. Xem trước các ô thay đổi rồi bấm **Cập nhật tệp gốc** để ghi trực tiếp vào bảng đã chọn. Dùng **Xuất bản sao…** nếu cần một tệp riêng.
 
 Word Support giữ định dạng của ô Excel và ghi ngày, giờ, số tiền hoặc phần trăm theo kiểu dữ liệu tương ứng. Dòng mới ưu tiên định dạng đặt sẵn, sau đó lấy định dạng theo dòng dữ liệu liền trước hoặc theo cột. Mã và CCCD giữ số 0 đầu. Trường trống trong hồ sơ giữ nguyên giá trị Excel. Ô không thể chuyển theo định dạng đích, ô công thức, ô gộp không chứa giá trị và ô bị khóa được báo trong bản xem trước. Nếu tệp thay đổi trong lúc xem trước, mở lại tệp để đối chiếu. Với bảng có dòng tổng cộng hoặc cột tính toán, hãy thêm dòng trong Excel rồi dùng Word Support để cập nhật dòng vừa thêm.
 

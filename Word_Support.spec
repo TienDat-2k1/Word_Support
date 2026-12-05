@@ -27,14 +27,24 @@ analysis = Analysis(
     [str(root / "main.py")], pathex=[str(root)],
     binaries=[(str(compat), ".")] if compat.is_file() else [],
     datas=[], hiddenimports=[],
-    excludes=["tkinter", "pytest", "IPython", "numpy", "pandas", "PIL"],
+    excludes=["tkinter", "pytest", "IPython", "numpy", "pandas", "PIL", "lxml.html",
+              "lxml.objectify", "lxml.isoschematron", "PySide6.QtNetwork"],
 )
-# Qt Widgets của ứng dụng dùng Fusion và vẽ raster. Không có Qt Quick/OpenGL
-# hay QTranslator; giữ các plugin mặc định khác cho hộp thoại và shell Windows.
-analysis.binaries = [entry for entry in analysis.binaries
-                     if Path(entry[0]).name.casefold() != "opengl32sw.dll"]
+# Giữ qwindows cho desktop và qoffscreen cho kiểm thử. Giữ các plugin
+# ảnh/icon mà hộp thoại tệp có thể dùng, cùng các DLL phụ thuộc do hook chọn.
+unused_qt_binaries = {"opengl32sw.dll", "qdirect2d.dll", "qminimal.dll"}
+unused_qt_plugin_dirs = {"networkinformation", "tls", "generic"}
+
+
+def keep_binary(entry):
+    path = Path(entry[0])
+    return (path.name.casefold() not in unused_qt_binaries
+            and not ("plugins" in path.parts and path.parent.name in unused_qt_plugin_dirs))
+
+
+analysis.binaries = [entry for entry in analysis.binaries if keep_binary(entry)]
 analysis.datas = [entry for entry in analysis.datas
-                  if "translations" not in Path(entry[0]).parts]
+                  if not {"translations", "default-docx-template"}.intersection(Path(entry[0]).parts)]
 python_archive = PYZ(analysis.pure)
 exe = EXE(python_archive, analysis.scripts, [], exclude_binaries=True,
           name="Word_Support", console=False, version=version_info, upx=False, icon="NONE")

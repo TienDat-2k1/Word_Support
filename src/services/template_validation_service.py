@@ -85,7 +85,14 @@ def _inspect_group(text, location, fields, date_fields, issues):
     return bool(matches)
 
 
+def _has_brace(node):
+    value = node.text or ""
+    return "{" in value or "}" in value
+
+
 def _inspect_unsupported(root, location, covered, issues):
+    if not any(_has_brace(node) and node not in covered for node in root.iter(*_TEXT_TAGS)):
+        return
     paragraphs = {}
     for node in root.iter(*_TEXT_TAGS):
         if node not in covered and node.text:
@@ -103,6 +110,9 @@ def inspect_document(doc, *, tagged_paragraphs=None):
     for label, container in iter_document_containers(doc):
         covered = set()
         for number, paragraph in enumerate(iter_paragraphs(container), 1):
+            # Chỉ các đoạn có dấu ngoặc mới cần ghép text qua nhiều run.
+            if not any(map(_has_brace, paragraph._p.iter(*_TEXT_TAGS))):
+                continue
             has_tag = False
             for nodes in text_groups(paragraph):
                 covered.update(nodes)
