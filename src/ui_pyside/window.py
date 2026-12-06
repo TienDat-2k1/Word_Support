@@ -37,6 +37,7 @@ class MainWindow(QMainWindow):
                         if FROZEN else QSettings("WordSupport", "WordSupport"))
         self.settings = settings
         self.store = Store()
+        self.store.active_template_set = ""
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="word-support-qt")
         self.report_cache = {}
         self.catalog_loaded = False
@@ -193,8 +194,9 @@ class MainWindow(QMainWindow):
         choices = QHBoxLayout()
         for label, state in (("Chọn tất cả", Qt.CheckState.Checked), ("Bỏ chọn", Qt.CheckState.Unchecked)):
             button = QPushButton(label)
-            button.setToolTip(f"{label} các mẫu đang hiển thị")
-            button.clicked.connect(lambda checked=False, state=state: self._select_visible(state))
+            button.setToolTip("Chọn các mẫu khớp bộ lọc" if state == Qt.CheckState.Checked
+                              else "Bỏ chọn tất cả biểu mẫu, kể cả mẫu đang ẩn")
+            button.clicked.connect(lambda checked=False, state=state: self._set_template_checks(state))
             choices.addWidget(button)
         panel_layout.addLayout(choices)
         panel_layout.addWidget(self.templates, 1)
@@ -699,10 +701,13 @@ class MainWindow(QMainWindow):
         self._reload_template_sets()
         return True
 
-    def _select_visible(self, state):
+    def _set_template_checks(self, state):
+        clearing = state == Qt.CheckState.Unchecked
+        if clearing:
+            self.set_combo.setCurrentIndex(0)
         with QSignalBlocker(self.templates):
             for item in self.template_items.values():
-                if not item.isHidden():
+                if clearing or not item.isHidden():
                     item.setCheckState(0, state)
         self._update_template_selection()
 
@@ -790,7 +795,7 @@ class MainWindow(QMainWindow):
 
     def refresh_templates(self, selected=None):
         if selected is None:
-            selected = self.selected_templates() if self.catalog_loaded else self.store.ticked
+            selected = self.selected_templates()
         selected = set(self._active_template_paths() or selected)
         try:
             reports, cache, legacy = self._run_task("Đang đọc biểu mẫu…", scan_template_reports,

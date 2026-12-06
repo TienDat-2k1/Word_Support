@@ -91,7 +91,7 @@ Trước khi nâng cấp, tạo bản sao lưu rồi giải nén bản mới và
 
 Chọn **Giao diện → Sáng**, **Tối** hoặc **Theo hệ thống**. Lựa chọn có hiệu lực ngay và được lưu cho lần mở sau. Có thể ẩn hoặc hiện ngăn **Biểu mẫu Word** từ menu **Biểu mẫu**.
 
-Trong ngăn **Hồ sơ đã lưu**, tìm theo tên có dấu hoặc không dấu, lọc theo liên kết Excel và chọn thứ tự đã lưu, A–Z hoặc Z–A. Ngăn **Biểu mẫu Word** hỗ trợ tìm theo tên hoặc nhóm và lọc theo trạng thái. Bấm **Thu gọn tất cả** để đóng các nhóm mà vẫn giữ các mẫu đã tick. **Chọn tất cả** và **Bỏ chọn** tác động đến các mẫu khớp bộ lọc. **Xuất Word** dùng mọi mẫu đã tick, kể cả các mẫu đang ẩn bởi bộ lọc.
+Trong ngăn **Hồ sơ đã lưu**, tìm theo tên có dấu hoặc không dấu, lọc theo liên kết Excel và chọn thứ tự đã lưu, A–Z hoặc Z–A. Ngăn **Biểu mẫu Word** hỗ trợ tìm theo tên hoặc nhóm và lọc theo trạng thái. Khi mở ứng dụng, tất cả mẫu bắt đầu ở trạng thái bỏ tick. Bấm **Thu gọn tất cả** để đóng các nhóm mà vẫn giữ các mẫu đã tick. **Chọn tất cả** chọn các mẫu khớp bộ lọc. **Bỏ chọn** xóa toàn bộ dấu tick, kể cả ở các mẫu đang ẩn. **Xuất Word** dùng mọi mẫu đã tick.
 
 Khi thêm hoặc xuất nhiều mẫu, **Dừng sau tệp hiện tại** giữ các tệp đã hoàn tất. Trong lúc sao lưu, khôi phục hoặc tạo tệp Excel cập nhật, **Hủy** có hiệu lực trước khi ghi kết quả vào đích.
 

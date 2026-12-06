@@ -410,6 +410,21 @@ def _check_template_sets(window, work, output):
     assert not window.template_items[short].isHidden()
     assert window.selected_templates() == [grouped, short]
 
+    window.template_search.setText("bo sung")
+    assert window.template_items[short].isHidden()
+    panel = window.template_dock.widget()
+    clear = next(button for button in panel.findChildren(QPushButton) if button.text() == "Bỏ chọn")
+    clear.click()
+    assert window.selected_templates() == []
+    assert window.set_combo.currentIndex() == 0
+    window.refresh_templates()
+    assert window.selected_templates() == []
+    select = next(button for button in panel.findChildren(QPushButton) if button.text() == "Chọn tất cả")
+    select.click()
+    assert window.selected_templates() == [grouped]
+    window.set_combo.setCurrentIndex(window.set_combo.findData(active))
+    assert window.selected_templates() == [grouped, short]
+
     with (
         patch.object(QFileDialog, "getExistingDirectory", return_value=str(output)),
         patch.object(window, "_show_export_results", return_value=[]) as report,
@@ -661,6 +676,7 @@ def main():
              "xlsx_source": {"path": str(work / "nguon.xlsx"), "sheet": "Dữ liệu", "row": 2,
                              "revision": "0" * 64, "columns": {"Họ và tên": 1}, "edited": []}},
         ]}
+        data["ticked"] = ["Mẫu.docx"]
         legacy = work / "du_lieu.json"
         original = json.dumps(data, ensure_ascii=False).encode("utf-8")
         legacy.write_bytes(original)
@@ -688,6 +704,7 @@ def main():
             window.show()
             window.refresh_templates()
             try:
+                assert window.selected_templates() == []
                 window.record_sort.setCurrentIndex(window.record_sort.findData("descending"))
                 window.search.returnPressed.emit()
                 assert window.name.text() == "Hồ sơ Bình"
@@ -750,6 +767,15 @@ def main():
                 assert restored.template_sets == Store().template_sets
                 assert restored.template_required_fields == Store().template_required_fields
                 assert restored.active_template_set == Store().active_template_set
+                reopened_window = MainWindow(settings=settings)
+                try:
+                    reopened_window.refresh_templates()
+                    assert reopened_window.selected_templates() == []
+                    assert reopened_window.set_combo.currentIndex() == 0
+                    assert reopened_window.set_combo.findData("Tiếp nhận hồ sơ") > 0
+                    assert reopened_window.close()
+                finally:
+                    reopened_window.executor.shutdown(wait=True)
             finally:
                 window.executor.shutdown(wait=True)
             from main import main as launch
