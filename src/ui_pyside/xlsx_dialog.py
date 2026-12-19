@@ -276,6 +276,37 @@ def _choose_row(parent, target, rows):
     return False, None
 
 
+def export_all_records(window):
+    from datetime import datetime
+
+    from src.config import OUTPUT_DIR
+    from src.services.record_export_service import export_saved_records
+    from src.ui_pyside.messages import show_report
+    from src.utils.file_utils import open_path
+
+    suggested = OUTPUT_DIR / f"WordSupport_HoSo_{datetime.now():%Y%m%d_%H%M%S}.xlsx"
+    filename, _ = QFileDialog.getSaveFileName(window, "Xuất toàn bộ hồ sơ ra Excel", str(suggested),
+                                               "Tệp Excel (*.xlsx)")
+    if not filename:
+        return
+    added_suffix = not filename.lower().endswith(".xlsx")
+    path = Path(filename + ".xlsx" if added_suffix else filename)
+    try:
+        if added_suffix and path.exists():
+            answer = QMessageBox.question(window, "Thay thế tệp Excel", f"Ghi đè tệp {path.name}?")
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+        count, fields = window._run_task("Đang xuất toàn bộ hồ sơ…", export_saved_records, window.store.path, path)
+    except TaskCancelled:
+        window.statusBar().showMessage("Đã hủy xuất toàn bộ hồ sơ")
+        return
+    except (XlsxError, OSError, ValueError) as exc:
+        QMessageBox.warning(window, "Không xuất được Excel", file_error_message(exc))
+        return
+    show_report(window, "Đã xuất toàn bộ hồ sơ", f"Đã xuất {count:,} hồ sơ và {fields:,} trường dữ liệu.\n{path}",
+                actions=(("Mở tệp", lambda: open_path(path)), ("Mở thư mục", lambda: open_path(path.parent))))
+
+
 def export_xlsx(window):
     if window._snapshot() != window.saved:
         buttons = QMessageBox.StandardButton

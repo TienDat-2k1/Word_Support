@@ -1,18 +1,18 @@
 ﻿"""Kiểm tra cú pháp thẻ và dữ liệu trước khi tạo tài liệu Word."""
 import logging
-import re
 from dataclasses import dataclass, replace
 from pathlib import PurePosixPath
 
 from docx.oxml.ns import qn
 from lxml import etree
 
-from src.config import AUTO_KEYS, TAG
+from src.services.placeholder_service import (
+    Expression, PlaceholderError, VariableResolver, parse_expression, potential_declarations, scan_tags, source_text,
+)
 from src.services.word_service import (
     group_text, iter_document_containers, iter_located_paragraphs, open_document,
-    split_tag, text_groups,
+    text_groups,
 )
-from src.utils.date_utils import parse_date
 
 logger = logging.getLogger(__name__)
 
@@ -25,11 +25,6 @@ _PARAGRAPHS = (qn("w:p"), qn("a:p"))
 _TEXT_BOX = qn("w:txbxContent")
 _EXTRA_PARTS = {"footnotes.xml": "Chú thích chân trang", "endnotes.xml": "Chú thích cuối tài liệu",
                 "comments.xml": "Bình luận"}
-_DATE_PARTS = {"ngay", "thang", "nam"}
-_BRACES = re.compile(r"\{+|\}+")
-_TEXT_BOUNDARY = re.compile(r"[:;!?…\n\t]|\.(?=\s)")
-
-
 @dataclass(frozen=True)
 class TemplateIssue:
     location: str
@@ -38,6 +33,16 @@ class TemplateIssue:
     raw: str = ""
     excerpt: str = ""
     suggestion: str = ""
+    order: int = 0
+
+
+@dataclass(frozen=True)
+class TagUse:
+    raw: str
+    body: str
+    location: str
+    excerpt: str
+    order: int
 
 
 @dataclass(frozen=True)
@@ -50,6 +55,11 @@ class TemplateReport:
     required_issues: tuple[TemplateIssue, ...] = ()
     checked: bool = True
     retryable: bool = False
+    uses: tuple[TagUse, ...] = ()
+    structural_issues: tuple[TemplateIssue, ...] = ()
+    expressions: tuple[tuple[TagUse, Expression], ...] = ()
+    ambiguous: frozenset[str] = frozenset()
+    declarations: frozenset[str] = frozenset()
 
     @property
     def errors(self):
@@ -70,104 +80,45 @@ def inspect_template(path):
         return unreadable_report(exc)
 
 
-def _brace_pairs(tokens):
-    """Ghép các cụm ngoặc, giữ ngoặc đóng chung của các thẻ lồng nhau."""
-    openings, pairs = [], {}
-    for index, token in enumerate(tokens):
-        if token[0][0] == "{":
-            openings.append(index)
-            continue
-        start, end = token.span()
-        while openings and start < end:
-            opening = openings.pop()
-            width = min(2, len(tokens[opening][0]))
-            stop = min(start + width, end) if openings else end
-            pairs[opening] = (index, start, stop)
-            start = stop
-    return pairs
-
-
-def _suggest(body):
-    field = body.strip()
-    return "{{" + field + "}}" if field else "{{tên trường}}"
-
-
-def _analyze_tags(text):
-    """Trả về nội dung, tên thẻ thô hoặc lỗi và đề xuất theo thứ tự trong đoạn."""
-    tokens = list(_BRACES.finditer(text))
-    pairs = _brace_pairs(tokens)
-    index = boundary = 0
-    while index < len(tokens):
-        token = tokens[index]
-        start, end = token.span()
-        width = end - start
-        pair = pairs.get(index)
-        if pair is not None:
-            close_index, close_start, close_end = pair
-            close_width = close_end - close_start
-            body = text[end:close_start]
-            raw = text[start:close_end]
-            if width == close_width == 1:
-                index += 1
-                continue
-            nested = close_index > index + 1
-            if nested:
-                inner = TAG.search(body)
-                suggestion = _suggest(inner[1] if inner else body.replace("{", "").replace("}", ""))
-                yield raw, "", "Placeholder lồng nhau sai cú pháp.", suggestion
-            elif width > 2 or close_width > 2:
-                yield raw, "", "Thừa dấu ngoặc.", _suggest(body)
-            elif width == 1 or close_width == 1:
-                side = "mở" if width == 1 else "đóng"
-                yield raw, "", f"Thiếu một dấu ngoặc {side}.", _suggest(body)
-            elif not body.strip():
-                yield raw, "", "Placeholder rỗng, thiếu tên trường.", _suggest("")
-            else:
-                yield raw, body, "", ""
-            index = close_index + 1
-            boundary = close_end
-            continue
-        if width >= 2:
-            if token[0][0] == "{":
-                stop = tokens[index + 1].start() if index + 1 < len(tokens) else len(text)
-                body = text[end:stop].rstrip()
-                yield text[start:end] + body, "", "Thiếu dấu đóng }} hoặc thẻ bị ngắt.", _suggest(body)
-                boundary = stop
-            else:
-                body = _TEXT_BOUNDARY.split(text[boundary:start])[-1].strip()
-                yield body + token[0], "", "Thiếu dấu mở {{ hoặc thẻ bị ngắt.", _suggest(body)
-                boundary = end
-        index += 1
-
-
-def _inspect_group(text, location, excerpt, fields, date_fields, issues, *, supported=True):
-    found = False
-    for raw, body, message, suggestion in _analyze_tags(text):
-        if message:
-            issues.append(TemplateIssue(location, message, raw=raw, excerpt=excerpt, suggestion=suggestion))
-            continue
-        name, fmt = split_tag(body)
-        is_auto = name.lower() in AUTO_KEYS
-        if not name:
-            message, suggestion = "Placeholder thiếu tên trường.", _suggest("")
-        elif "|" in body and (fmt not in _DATE_PARTS or body.count("|") != 1):
-            message = "Định dạng sau dấu | không hợp lệ. Dùng ngày, tháng hoặc năm."
-            suggestion = _suggest(name)
-        elif fmt and is_auto and name.lower() != "today":
-            message = "Dùng {{today|%s}} hoặc {{%s}}." % (fmt, name)
-            suggestion = _suggest(name)
-        elif not supported:
+def _inspect_group(text, location, excerpt, issues, uses=None):
+    matches = []
+    for start, end, raw, body, message, suggestion in scan_tags(text):
+        order = len(issues) + (len(uses) if uses is not None else 0)
+        if not message and uses is None:
             message = "Có thẻ trong vùng Word chưa hỗ trợ điền dữ liệu."
             suggestion = f"Chuyển {raw} sang đoạn văn, bảng hoặc đầu/chân trang."
         if message:
-            issues.append(TemplateIssue(location, message, raw=raw, excerpt=excerpt, suggestion=suggestion))
+            issues.append(TemplateIssue(location, message, raw=raw, excerpt=excerpt, suggestion=suggestion, order=order))
         else:
-            found = True
-            if not is_auto:
-                fields.setdefault(name, None)
-                if fmt:
-                    date_fields.setdefault(name, None)
-    return found
+            uses.append(TagUse(raw, body, location, excerpt, order))
+            matches.append((start, end, body))
+    return matches
+
+
+def bind_report(report, declared):
+    relevant = report.ambiguous.intersection(declared)
+    if relevant == report.declarations:
+        return report
+    return _bind(report, relevant)
+
+
+def _bind(report, declared):
+    fields, date_fields, expressions = {}, {}, []
+    issues = list(report.structural_issues)
+    for use in report.uses:
+        try:
+            expression = parse_expression(use.body, declared)
+        except PlaceholderError as exc:
+            issues.append(TemplateIssue(use.location, str(exc), raw=use.raw, excerpt=use.excerpt,
+                                        suggestion=exc.suggestion, order=use.order))
+            continue
+        expressions.append((use, expression))
+        if not expression.system:
+            fields.setdefault(expression.source, None)
+            if expression.uses_date:
+                date_fields.setdefault(expression.source, None)
+    return replace(report, fields=tuple(fields), date_fields=tuple(date_fields), issues=tuple(sorted(issues, key=lambda issue: issue.order)),
+                   expressions=tuple(expressions), declarations=declared)
 
 
 def _has_brace(node):
@@ -176,11 +127,18 @@ def _has_brace(node):
 
 
 def _inspect_unsupported(root, label, covered, locations, issues):
+    uncovered = {
+        paragraph for node in root.iter(*_TEXT_TAGS)
+        if node not in covered and _has_brace(node)
+        if (paragraph := next(node.iterancestors(*_PARAGRAPHS), None)) is not None
+    }
+    if not uncovered:
+        return
     for number, paragraph in enumerate(root.iter(*_PARAGRAPHS), 1):
+        if paragraph not in uncovered:
+            continue
         nodes = [node for node in paragraph.iter(*_TEXT_TAGS)
                  if next(node.iterancestors(*_PARAGRAPHS), None) is paragraph]
-        if not any(node not in covered and _has_brace(node) for node in nodes):
-            continue
         location = locations.get(paragraph)
         if location is None:
             host = next((locations[p] for p in paragraph.iterancestors(*_PARAGRAPHS) if p in locations), label)
@@ -196,33 +154,30 @@ def _inspect_unsupported(root, label, covered, locations, issues):
         for node in nodes:
             if node in covered:
                 if parts:
-                    _inspect_group("".join(parts), location, excerpt, {}, {}, issues, supported=False)
+                    _inspect_group("".join(parts), location, excerpt, issues)
                     parts.clear()
             else:
                 parts.append(node.text or "")
         if parts:
-            _inspect_group("".join(parts), location, excerpt, {}, {}, issues, supported=False)
+            _inspect_group("".join(parts), location, excerpt, issues)
 
 
-def inspect_document(doc, *, tagged_paragraphs=None):
-    fields, date_fields, issues = {}, {}, []
-    found = False
+def inspect_document(doc, *, plans=None, declared=()):
+    issues, uses = [], []
     for label, container in iter_document_containers(doc):
         covered, locations = set(), {}
         for position, paragraph in iter_located_paragraphs(container):
             location = locations[paragraph._p] = f"{label}, {position}"
             if not any(map(_has_brace, paragraph._p.iter(*_TEXT_TAGS))):
                 continue
-            has_tag = False
+            excerpt = paragraph.text
             for nodes in text_groups(paragraph):
                 covered.update(nodes)
                 text = group_text(nodes)
                 if "{" in text or "}" in text:
-                    has_tag |= _inspect_group(text, location, paragraph.text, fields, date_fields, issues)
-            if has_tag:
-                found = True
-                if tagged_paragraphs is not None:
-                    tagged_paragraphs.append(paragraph)
+                    matches = _inspect_group(text, location, excerpt, issues, uses)
+                    if matches and plans is not None:
+                        plans.append((nodes, matches))
         _inspect_unsupported(container._element, label, covered, locations, issues)
 
     for part in doc.part.package.parts:
@@ -231,15 +186,45 @@ def inspect_document(doc, *, tagged_paragraphs=None):
             root = etree.fromstring(part.blob, parser=etree.XMLParser(resolve_entities=False, no_network=True))
             _inspect_unsupported(root, label, set(), {}, issues)
 
-    if not found and not issues:
+    if not uses and not issues:
         issues.append(TemplateIssue("Tệp Word", "Mẫu chưa có thẻ điền. Tệp xuất giữ nội dung mẫu.", error=False))
-    return TemplateReport(tuple(fields), tuple(date_fields), tuple(issues))
+    ambiguous = frozenset(name for use in uses for name in potential_declarations(source_text(use.body)))
+    report = TemplateReport(uses=tuple(uses), structural_issues=tuple(issues), ambiguous=ambiguous)
+    return _bind(report, ambiguous.intersection(declared))
 
 
+def _invalid_values(report, resolver, fields=None):
+    invalid = {}
+    for use, expression in report.expressions:
+        if fields is not None and expression.source not in fields:
+            continue
+        try:
+            resolver.evaluate(expression)
+        except ValueError as exc:
+            invalid.setdefault(expression.source, TemplateIssue(
+                expression.source, f"{use.location}: {exc}", raw=use.raw, excerpt=use.excerpt,
+            ))
+    return invalid
 
-def check_required_fields(report, values, required):
-    if not report.readable:
+
+def field_date_error(report, field, value):
+    resolver = VariableResolver({field: value})
+    for _, expression in report.expressions:
+        if expression.source == field and not expression.system and expression.uses_date:
+            try:
+                resolver.evaluate(expression)
+            except ValueError as exc:
+                return str(exc)
+    return ""
+
+
+def check_required_fields(report, values, required, *, invalid=None, resolver=None):
+    if not report.readable or not required:
         return ()
+    if invalid is None:
+        resolver = resolver or VariableResolver(values, declared=report.declarations.union(required))
+        report = bind_report(report, resolver.declared)
+        invalid = _invalid_values(report, resolver, frozenset(required))
     issues = []
     for field in required:
         value = (values.get(field) or "").strip()
@@ -247,19 +232,18 @@ def check_required_fields(report, values, required):
             message = "Thẻ không còn trong mẫu. Hãy sửa cấu hình trường bắt buộc."
         elif not value:
             message = "Chưa nhập giá trị bắt buộc."
-        elif field in report.date_fields and parse_date(value) is None:
-            message = "Cần nhập ngày hợp lệ theo dạng dd/mm/yyyy."
+        elif field in invalid:
+            message = invalid[field].message
         else:
             continue
         issues.append(TemplateIssue(field, message))
     return tuple(issues)
 
 
-def check_values(report, values, required=()):
+def check_values(report, values, required=(), *, resolver=None):
+    resolver = resolver or VariableResolver(values, declared=report.declarations.union(required))
+    report = bind_report(report, resolver.declared)
     missing = tuple(field for field in report.fields if not (values.get(field) or "").strip())
-    invalid_dates = tuple(
-        TemplateIssue(field, "Nhập ngày hợp lệ theo dạng dd/mm/yyyy để tách ngày, tháng hoặc năm.")
-        for field in report.date_fields if field not in missing and parse_date(values[field]) is None
-    )
-    return replace(report, issues=report.issues + invalid_dates, missing=missing,
-                   required_issues=check_required_fields(report, values, required))
+    invalid = _invalid_values(report, resolver)
+    return replace(report, issues=report.issues + tuple(invalid.values()), missing=missing,
+                   required_issues=check_required_fields(report, values, required, invalid=invalid))

@@ -1,6 +1,8 @@
 """Giao diện hồ sơ, biểu mẫu và xuất Word bằng Qt Widgets."""
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date
+from functools import partial
 from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QEvent, QModelIndex, QSettings, QSignalBlocker, QSize, QStringListModel, Qt, QTimer
@@ -21,7 +23,7 @@ from src.ui_pyside.messages import show_report
 from src.ui_pyside.progress import ProgressDialog
 from src.ui_pyside.record_model import RecordNames
 from src.ui_pyside.template_tree import TemplateNameDelegate, TemplateTree
-from src.utils.date_utils import is_date_field, normalize_date, parse_date
+from src.utils.date_utils import is_date_field, normalize_date
 from src.utils.file_utils import file_error_message
 from src.utils.text_utils import fold
 
@@ -279,6 +281,7 @@ class MainWindow(QMainWindow):
         records.addAction(self._action("Xóa hồ sơ", self.delete_record))
         records.addAction(self._action("Tạo tệp Excel mẫu…", self._make_sample))
         records.addAction(self._action("Xuất cập nhật Excel…", self._export_xlsx))
+        records.addAction(self._action("Xuất toàn bộ hồ sơ ra Excel…", self._export_all_records))
         records.addAction(self._action("Chuyển vùng", self._cycle_focus, "F6"))
         records.addAction(self._action("Về vùng trước", lambda: self._cycle_focus(-1), "Shift+F6"))
         for title, callback in (
@@ -288,6 +291,7 @@ class MainWindow(QMainWindow):
             ("Chuyển nhóm…", lambda: template_actions.move_template(self, self._current_template())),
             ("Kiểm tra biểu mẫu đang chọn…", lambda: template_actions.check_templates(self)),
             ("Kiểm tra toàn bộ biểu mẫu…", lambda: template_actions.check_templates(self, all_templates=True)),
+            ("Cú pháp và định dạng placeholder…", self._show_formatter_help),
             ("Mở thư mục chứa mẫu", lambda: template_actions.open_template_folder(self, self._current_template())),
             ("Mở thư mục biểu mẫu", lambda: template_actions.open_template_folder(self)),
             ("Sao lưu biểu mẫu và hồ sơ…", self._save_backup),
@@ -343,6 +347,26 @@ class MainWindow(QMainWindow):
         from src.ui_pyside.xlsx_dialog import export_xlsx
 
         export_xlsx(self)
+
+    def _export_all_records(self):
+        from src.ui_pyside.xlsx_dialog import export_all_records
+
+        export_all_records(self)
+
+    def _show_formatter_help(self):
+        from src.services.formatter_registry import FORMATTERS
+
+        groups = ("Ngày tháng (ví dụ 05/03/2001)", "Văn bản")
+        lines = ["{{Trường [phép tính] | định dạng 1 | định dạng 2}}",
+                 "{{today +7d | longday | capitalize}}",
+                 "{{Ngày tiếp nhận +1m | longday}}",
+                 "{{Họ và tên | trim | title}}",
+                 "Đơn vị d, w, m, y dùng cho ngày, tuần, tháng, năm. Mặc định là d."]
+        for date_format, group in zip((True, False), groups, strict=True):
+            lines.extend(("", group))
+            lines.extend(f"{name}    →    {formatter.example}" for name, formatter in FORMATTERS.items()
+                         if bool(formatter.date_parts) == date_format)
+        show_report(self, "Cú pháp và định dạng placeholder", "\n".join(lines))
 
     def _save_backup(self):
         from src.ui_pyside.backup_dialog import save_backup
@@ -402,6 +426,12 @@ class MainWindow(QMainWindow):
         self._update_record_results()
 
     def _update_record_list(self):
+        self.declared_record_fields = None
+        affected = [name for name, report in self.reports.items() if report.ambiguous]
+        if affected:
+            self._update_template_statuses(self.template_completion, affected)
+            if self.template_filter.currentData() == "errors":
+                self._filter_templates()
         self.names.refresh(self.store.records)
         self._update_record_results()
 
@@ -544,11 +574,25 @@ class MainWindow(QMainWindow):
         self._update_record_list()
         self.statusBar().showMessage("Đã xóa hồ sơ")
 
+    def declared_fields(self):
+        if self.declared_record_fields is None:
+            self.declared_record_fields = {field for record in self.store.records for field in record["values"]}
+        return self.declared_record_fields | self.draft_values.keys() | {
+            field for fields in self.store.template_required_fields.values() for field in fields
+        }
+
     def known_fields(self):
-        return list(dict.fromkeys(field for report in self.reports.values() for field in report.fields))
+        from src.services.template_validation_service import bind_report
+
+        declared = self.declared_fields()
+        return list(dict.fromkeys(field for report in self.reports.values() for field in bind_report(report, declared).fields))
 
     def template_fields(self):
-        return list(dict.fromkeys(field for name in self.selected_templates() for field in self.reports[name].fields))
+        from src.services.template_validation_service import bind_report
+
+        declared = self.declared_fields()
+        return list(dict.fromkeys(field for name in self.selected_templates()
+                                  for field in bind_report(self.reports[name], declared).fields))
 
     def _current_template(self):
         item = self.templates.currentItem()
@@ -563,13 +607,15 @@ class MainWindow(QMainWindow):
                                                    and self.reports[name].readable and not self.store.load_error))
 
     def _configure_required_fields(self):
+        from src.services.template_validation_service import bind_report
         from src.ui_pyside.required_fields import RequiredFieldsDialog
 
         name = self._current_template()
         if not name or not self.required_fields_action.isEnabled():
             return
         rules = self.store.template_required_fields.copy()
-        dialog = RequiredFieldsDialog(self, name, self.reports[name].fields, rules.get(name, ()))
+        report = bind_report(self.reports[name], self.declared_fields())
+        dialog = RequiredFieldsDialog(self, name, report.fields, rules.get(name, ()))
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         fields = dialog.required_fields()
@@ -588,11 +634,13 @@ class MainWindow(QMainWindow):
         rules = self.store.template_required_fields
         if not rules or not self.reports:
             return {}
+        from src.services.placeholder_service import VariableResolver
         from src.services.template_validation_service import check_required_fields
 
+        resolver = VariableResolver(values, declared=self.declared_fields())
         return {name: issues for name, fields in rules.items()
                 if name in self.reports and self.reports[name].checked
-                and (issues := check_required_fields(self.reports[name], values, fields))}
+                and (issues := check_required_fields(self.reports[name], values, fields, resolver=resolver))}
 
     def _update_completion_status(self, values):
         issues = self._completion_issues(values)
@@ -608,10 +656,14 @@ class MainWindow(QMainWindow):
             self._update_template_statuses(counts, changed)
 
     def _update_template_statuses(self, required_counts, names=None):
+        from src.services.template_validation_service import bind_report
+
+        names = tuple(self.template_items if names is None else names)
+        declared = self.declared_fields() if any(self.reports[name].ambiguous for name in names) else ()
         with QSignalBlocker(self.templates):
-            for name in self.template_items if names is None else names:
+            for name in names:
                 item = self.template_items[name]
-                report = self.reports[name]
+                report = bind_report(self.reports[name], declared)
                 if not report.checked:
                     status, color = "Chưa kiểm tra", "pending"
                 elif not report.readable:
@@ -654,12 +706,16 @@ class MainWindow(QMainWindow):
         template_actions.open_template(self, self._current_template(), word=True)
 
     def _filter_templates(self, *, expand_matches=False):
+        from src.services.template_validation_service import bind_report
+
         query = fold(self.template_search.text().strip())
         mode = self.template_filter.currentData()
+        declared = self.declared_fields() if mode == "errors" and any(
+            report.ambiguous for report in self.reports.values()) else ()
         for name, item in self.template_items.items():
             hidden = (query not in self.template_keys[name]
                       or (mode == "selected" and item.checkState(0) != Qt.CheckState.Checked)
-                      or (mode == "errors" and not self.reports[name].errors))
+                      or (mode == "errors" and not bind_report(self.reports[name], declared).errors))
             if item.isHidden() != hidden:
                 item.setHidden(hidden)
         for name, group in reversed(self.template_groups.items()):
@@ -827,10 +883,17 @@ class MainWindow(QMainWindow):
             self._filter_templates()
 
     def _render_fields(self):
+        from src.services.template_validation_service import bind_report, field_date_error
+
         self.edits.clear()
         while self.fields.rowCount():
             self.fields.removeRow(0)
-        required_dates = {field for name in self.selected_templates() for field in self.reports[name].date_fields}
+        declared = self.declared_fields()
+        selected = [bind_report(self.reports[name], declared) for name in self.selected_templates()]
+        required_dates = defaultdict(list)
+        for report in selected:
+            for field in report.date_fields:
+                required_dates[field].append(report)
         fields = list(dict.fromkeys([*self.template_fields(), *self.draft_values]))
         self.hint.setText("" if fields else "Chọn biểu mẫu để hiện các trường cần nhập.")
         for field in fields:
@@ -849,13 +912,18 @@ class MainWindow(QMainWindow):
                 layout = QVBoxLayout(row)
                 layout.setContentsMargins(0, 0, 0, 0)
                 layout.addWidget(entry)
-                error = QLabel("Nhập ngày hợp lệ theo dạng dd/mm/yyyy.")
+                error = QLabel()
                 error.setProperty("validationError", True)
                 error.setWordWrap(True)
                 layout.addWidget(error)
-                entry.textChanged.connect(lambda value, error=error: error.setVisible(
-                    bool(value.strip()) and parse_date(value) is None))
-                error.setVisible(bool(entry.text().strip()) and parse_date(entry.text()) is None)
+                def update_date_hint(value, field=field, reports=required_dates[field], error=error):
+                    message = next((message for report in reports
+                                    if (message := field_date_error(report, field, value))), "")
+                    error.setText(message)
+                    error.setVisible(bool(message))
+
+                entry.textChanged.connect(update_date_hint)
+                update_date_hint(entry.text())
                 self.fields.addRow(label, row)
             else:
                 self.fields.addRow(label, entry)
@@ -974,6 +1042,7 @@ class MainWindow(QMainWindow):
     def export(self):
         from src.services.export_service import ExportResult, check_export, export_batch
 
+        today = date.today()
         missing = []
         for path in self._active_template_paths():
             try:
@@ -992,11 +1061,13 @@ class MainWindow(QMainWindow):
             return
         export_order = pending
         name, values = self._snapshot()
+        declared = self.declared_fields()
         required_fields = self.store.template_required_fields
         results, output, notice = {}, None, ""
         while pending:
             try:
-                reports = self._run_task("Đang kiểm tra biểu mẫu…", check_export, pending, values,
+                preview = partial(check_export, today=today, declared=declared)
+                reports = self._run_task("Đang kiểm tra biểu mẫu…", preview, pending, values,
                                          required_fields, self.report_cache)
             except TaskCancelled:
                 self.statusBar().showMessage("Đã hủy kiểm tra trước khi xuất")
@@ -1039,7 +1110,8 @@ class MainWindow(QMainWindow):
                     elif name or values:
                         notice = "Hồ sơ chưa được lưu. Dùng Lưu hồ sơ để xem chi tiết."
             approved = {template: report.missing for template, report in reports.items()}
-            attempt = self._run_task("Đang xuất Word…", export_batch, pending, values, name or "HoSo",
+            write_batch = partial(export_batch, today=today, declared=declared)
+            attempt = self._run_task("Đang xuất Word…", write_batch, pending, values, name or "HoSo",
                                      output, approved, required_fields, stop_after_file=True)
             self.store.out_dir = "Output" if Path(output).resolve() == OUTPUT_DIR else output
             results.update((row.name, row) for row in attempt)

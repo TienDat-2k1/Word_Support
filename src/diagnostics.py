@@ -9,6 +9,7 @@ from openpyxl import load_workbook
 
 from src.services.backup_service import create_backup, preview_backup, restore_backup
 from src.services.import_service import export_sample_xlsx, read_table
+from src.services.record_export_service import export_saved_records
 from src.services.storage_service import Store
 from src.services.word_service import fill_document
 from src.services.xlsx_service import prepare_xlsx_target_export, read_xlsx_target, write_xlsx_export
@@ -36,14 +37,14 @@ def _storage(work):
 def _documents(work):
     doc = Document()
     paragraph = doc.add_paragraph()
-    run = paragraph.add_run("{{Tên}}")
+    run = paragraph.add_run("{{Tên | trim | title}} · {{Ngày | longday}}")
     run.bold = True
-    doc.sections[0].header.paragraphs[0].text = "{{Tên}}"
-    doc.sections[0].footer.paragraphs[0].text = "{{Tên}}"
+    doc.sections[0].header.paragraphs[0].text = "{{Tên | trim | title}}"
+    doc.sections[0].footer.paragraphs[0].text = "{{Tên | trim | title}}"
     doc.add_comment(run, "Kiểm tra")
     doc.settings.odd_and_even_pages_header_footer = False
     word = work / "diagnostics.docx"
-    fill_document(doc, {"Tên": "Kiểm tra"}, word)
+    fill_document(doc, {"Tên": " kIỂM tRA ", "Ngày": "02/2001"}, word)
     reopened = Document(word)
     paragraph = reopened.paragraphs[0]
     excel = work / "diagnostics.xlsx"
@@ -65,11 +66,14 @@ def _documents(work):
     xlsx = xlsx and list(work.glob("*.xlsx")) == [excel]
     if os.name == "nt":
         xlsx = xlsx and not excel.with_suffix(".xlsx.lock").exists()
-    return {"word": (paragraph.text == "Kiểm tra" and paragraph.runs[0].bold is True
-                     and reopened.sections[0].header.paragraphs[0].text == "Kiểm tra"
-                     and reopened.sections[0].footer.paragraphs[0].text == "Kiểm tra"
+    all_excel = work / "all.xlsx"
+    all_count = export_saved_records(store.path, all_excel)
+    all_rows = read_table(all_excel)
+    return {"word": (paragraph.text == "Kiểm Tra · tháng 02 năm 2001" and paragraph.runs[0].bold is True
+                     and reopened.sections[0].header.paragraphs[0].text == "Kiểm Tra"
+                     and reopened.sections[0].footer.paragraphs[0].text == "Kiểm Tra"
                      and reopened.comments.get(0).text == "Kiểm tra"),
-            "xlsx": xlsx}
+            "xlsx": xlsx, "all_records_xlsx": all_count == (1, 1) and all_rows.rows == [["1", "Kiểm tra", "Kiểm tra"]]}
 
 
 def write_diagnostics(path, window, app, created_templates):
@@ -96,4 +100,4 @@ def write_diagnostics(path, window, app, created_templates):
         result.update(_documents(work))
     with path.open("x", encoding="utf-8") as stream:
         json.dump(result, stream, ensure_ascii=False, indent=2)
-    return all(result[key] for key in ("catalog_loaded", "storage", "write_lock", "word", "xlsx"))
+    return all(result[key] for key in ("catalog_loaded", "storage", "write_lock", "word", "xlsx", "all_records_xlsx"))

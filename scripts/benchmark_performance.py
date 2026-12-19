@@ -5,23 +5,48 @@ import platform
 import statistics
 import subprocess
 import sys
+from importlib.util import find_spec
 from inspect import signature
 from math import ceil
 from pathlib import Path
 from shutil import copyfile
 from tempfile import TemporaryDirectory
-from time import perf_counter
+from time import perf_counter, process_time
 
 
 def measure(label, repeats, operation):
-    samples = []
+    samples, cpu = [], []
     for index in range(repeats):
         start = perf_counter()
+        cpu_start = process_time()
         operation(index)
         samples.append((perf_counter() - start) * 1000)
+        cpu.append((process_time() - cpu_start) * 1000)
     median = statistics.median(samples)
     p95 = sorted(samples)[ceil(len(samples) * 0.95) - 1]
-    print(f"{label:23s} median={median:8.1f} ms  p95={p95:8.1f} ms", flush=True)
+    print(f"{label:23s} median={median:8.1f} ms  p95={p95:8.1f} ms  CPU median={statistics.median(cpu):7.1f} ms",
+          flush=True)
+
+
+def report_memory():
+    if sys.platform != "win32":
+        return
+    import ctypes
+    from ctypes import wintypes
+
+    class Counters(ctypes.Structure):
+        _fields_ = [("size", wintypes.DWORD), ("page_faults", wintypes.DWORD),
+                    ("peak_working_set", ctypes.c_size_t), ("working_set", ctypes.c_size_t),
+                    ("peak_paged", ctypes.c_size_t), ("paged", ctypes.c_size_t),
+                    ("peak_non_paged", ctypes.c_size_t), ("non_paged", ctypes.c_size_t),
+                    ("pagefile", ctypes.c_size_t), ("peak_pagefile", ctypes.c_size_t)]
+
+    kernel = ctypes.WinDLL("kernel32")
+    kernel.GetCurrentProcess.restype = wintypes.HANDLE
+    info = Counters()
+    info.size = ctypes.sizeof(info)
+    if kernel.K32GetProcessMemoryInfo(wintypes.HANDLE(kernel.GetCurrentProcess()), ctypes.byref(info), info.size):
+        print(f"Process peak working set={info.peak_working_set / 2**20:.1f} MiB", flush=True)
 
 
 def main():
@@ -56,6 +81,7 @@ def main():
         from src.services.import_service import build_records, read_table
         from src.services.storage_service import Store
         from src.services.template_service import scan_template_reports
+        from src.services.word_service import template_fields
         from src.ui_pyside.window import MainWindow
 
         app = QApplication([])
@@ -113,9 +139,17 @@ def main():
 
         measure("Word catalog 38 cold", 20, lambda _: scan_template_reports({}))
         measure("Word catalog 38 warm", 20, lambda _: scan_template_reports(cache))
+        measure("Word fields 1 cold", 20, lambda _: template_fields(templates / names[0]))
         options = {"cache": cache} if "cache" in signature(check_export).parameters else {}
         measure("Word preflight 38", 20, lambda _: check_export(names, values, **options))
         measure("Word export 38", 20, export)
+        report_memory()
+        if find_spec("src.services.record_export_service") is not None:
+            from src.services.record_export_service import export_saved_records
+
+            measure("Excel export 10k x 16", 5, lambda index:
+                    export_saved_records(storage, root / f"records-{index}.xlsx"))
+            report_memory()
 
 
 if __name__ == "__main__":

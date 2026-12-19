@@ -1,6 +1,5 @@
 """Cấu hình chung: đường dẫn, tiêu đề, quy ước thẻ."""
 import os
-import re
 import sys
 from pathlib import Path
 from tempfile import TemporaryFile
@@ -47,10 +46,6 @@ def prepare_workspace():
         except OSError as exc:
             raise OSError(exc.errno, exc.strerror or str(exc), str(folder)) from exc
     return created_templates
-
-# Thẻ trong file Word:  {{Họ và tên}}
-TAG = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}")
-AUTO_KEYS = {"today", "day", "month", "year"}  # tự điền, không cần nhập
 
 # Trường nào có tên chứa một trong các từ khóa này sẽ được coi là TRƯỜNG NGÀY:
 #   - tự chuẩn hóa 11/2/2026 -> 11/02/2026

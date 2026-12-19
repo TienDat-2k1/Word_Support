@@ -341,6 +341,7 @@ class Store:
             self.records.append(record)
         else:
             previous = records[index]
+            record = {**previous, **record}
             source = previous.get("xlsx_source")
             if source:
                 edited = set(source["edited"])

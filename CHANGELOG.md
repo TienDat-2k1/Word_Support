@@ -1,5 +1,12 @@
 # Ghi chú phát hành Word Support
 
+## 1.4.0
+
+- Xuất toàn bộ hồ sơ đã lưu ra XLSX, giữ trường riêng, số 0 đầu, dữ liệu nhiều dòng và mã hồ sơ nếu kho có lưu.
+- Tính ngày theo ngày, tuần, tháng và năm. Thêm `longday`, hỗ trợ ngày thiếu tháng hoặc ngày, cùng định dạng văn bản và chuỗi formatter.
+- Dùng chung cách đọc thẻ cho kiểm tra mẫu, nhận diện trường, xem trước và ghi Word. Mỗi lô xuất dùng cùng ngày cục bộ.
+- Kiểm tra Word và xuất toàn bộ Excel từ bản Windows Portable, sử dụng các phụ thuộc cục bộ.
+
 ## Chưa phát hành
 
 - Hiển thị cây biểu mẫu nhiều cấp, đồng bộ dấu chọn trong thư mục và lưu đường dẫn phân biệt các mẫu trùng tên.

@@ -1,6 +1,6 @@
 # Word Support
 
-Word Support là ứng dụng Windows để quản lý hồ sơ, nhập dữ liệu từ Excel hoặc CSV và tạo tài liệu Word từ biểu mẫu. Hồ sơ được lưu cục bộ.
+Word Support quản lý hồ sơ, nhập Excel/CSV, xuất toàn bộ kho ra Excel và tạo tài liệu Word từ biểu mẫu trên Windows. Hồ sơ và biểu mẫu được xử lý cục bộ. Bản Portable chạy trực tiếp từ thư mục đã giải nén, kể cả khi máy ngắt Internet.
 
 ## 1. Cài đặt và mở ứng dụng
 
@@ -10,12 +10,12 @@ Word Support là ứng dụng Windows để quản lý hồ sơ, nhập dữ li�
 
 ```powershell
 py -3.15 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install --only-binary=:all: --no-deps -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install --no-index --find-links dist/.portable-wheelhouse --only-binary=:all: --no-deps -r requirements.txt
 .\.venv\Scripts\python.exe -m pip check
 .\.venv\Scripts\python.exe main.py
 ```
 
-Từ lần sau, chạy lệnh cuối để mở ứng dụng. Bạn có thể tạo tệp `.docx` mà không cần cài Microsoft Word. Để xem hoặc sửa tài liệu, dùng ứng dụng đọc Word mặc định của Windows. Muốn thêm mẫu `.doc` cũ, máy cần LibreOffice hoặc Microsoft Word để chuyển đổi sang `.docx`. Hãy kiểm tra lại bố cục sau khi chuyển.
+Chuẩn bị trước các wheel trong `requirements.txt` tại `dist/.portable-wheelhouse` hoặc thay bằng đường dẫn tới kho wheel cục bộ. Từ lần sau, chạy lệnh cuối để mở ứng dụng. Word Support tự tạo tệp `.docx` và `.xlsx`. Để mở hoặc chỉnh sửa chúng, dùng trình soạn thảo cục bộ của Windows. Khi thêm mẫu `.doc` cũ, ứng dụng dùng LibreOffice hoặc Microsoft Word đã cài để chuyển sang `.docx`. Hãy kiểm tra lại bố cục sau khi chuyển.
 
 ## 2. Thêm biểu mẫu Word
 
@@ -27,7 +27,7 @@ Bấm đúp vào **tên tệp** để mở mẫu. Có thể thêm, sửa, đổi
 
 Trong menu **Biểu mẫu**, chọn **Kiểm tra biểu mẫu đang chọn…** hoặc **Kiểm tra toàn bộ biểu mẫu…**. Lọc **Mẫu có lỗi cấu trúc** để tìm mẫu lỗi hoặc tệp không đọc được. Rê chuột lên chấm màu trong cột **Kiểm tra** để xem trạng thái và số lượng. Bấm đúp để xem thẻ, đoạn chứa lỗi, vị trí và đề xuất sửa. Từ hộp thoại, có thể sao chép báo cáo, mở thư mục chứa mẫu, mở tệp bằng Microsoft Word hoặc kiểm tra lại sau khi lưu.
 
-Có thể dùng `{{Ngày sinh|ngày}}`, `{{Ngày sinh|tháng}}`, `{{Ngày sinh|năm}}` để tách phần ngày, hoặc `{{today|năm}}` để lấy năm hiện tại. Nhập ngày theo dạng `dd/mm/yyyy`. Thẻ có thể nằm trong thân tài liệu, bảng, đầu trang hoặc chân trang. Nếu thẻ nằm trong hộp chữ, chú thích hoặc vùng theo dõi thay đổi, hãy chuyển thẻ vào phần nội dung được hỗ trợ.
+Thẻ có thể nằm trong thân tài liệu, bảng, đầu trang hoặc chân trang. Nếu thẻ nằm trong hộp chữ, chú thích hoặc vùng theo dõi thay đổi, hãy chuyển thẻ vào phần nội dung được hỗ trợ. Mở **Biểu mẫu → Cú pháp và định dạng placeholder…** để xem ví dụ hoặc đọc [cú pháp và bảng chuyển đổi](docs/PLACEHOLDERS.md).
 
 ## 3. Tạo hồ sơ và xuất tài liệu
 
@@ -70,6 +70,12 @@ Mỗi lượt đọc tối đa **5.000 dòng dữ liệu** và **256 cột**. Ex
 4. Xem trước các ô thay đổi rồi bấm **Cập nhật tệp gốc** để ghi trực tiếp vào bảng đã chọn. Dùng **Xuất bản sao…** nếu cần một tệp riêng.
 
 Word Support giữ định dạng của ô Excel và ghi ngày, giờ, số tiền hoặc phần trăm theo kiểu dữ liệu tương ứng. Dòng mới ưu tiên định dạng đặt sẵn, sau đó lấy định dạng theo dòng dữ liệu liền trước hoặc theo cột. Mã và CCCD giữ số 0 đầu. Trường trống trong hồ sơ giữ nguyên giá trị Excel. Ô không thể chuyển theo định dạng đích, ô công thức, ô gộp không chứa giá trị và ô bị khóa được báo trong bản xem trước. Nếu tệp thay đổi trong lúc xem trước, mở lại tệp để đối chiếu. Với bảng có dòng tổng cộng hoặc cột tính toán, hãy thêm dòng trong Excel rồi dùng Word Support để cập nhật dòng vừa thêm.
+
+### Xuất toàn bộ kho ra Excel
+
+Chọn **Hồ sơ → Xuất toàn bộ hồ sơ ra Excel…** rồi chọn tệp `WordSupport_HoSo_YYYYMMDD_HHmmss.xlsx` hoặc nhập tên khác. Mỗi dòng là một hồ sơ đã lưu trong kho. Bộ lọc, biểu mẫu đang chọn và dữ liệu đang gõ dở không ảnh hưởng đến kết quả. Cửa sổ kết quả có số hồ sơ, số trường, nút mở tệp và mở thư mục chứa tệp.
+
+Excel có hàng tiêu đề cố định, bộ lọc và ô văn bản hỗ trợ xuống dòng. Nếu dữ liệu vượt giới hạn của một ô hoặc một trang tính, ứng dụng báo lỗi và giữ tệp đích hiện có. Để nhập lại, dùng chức năng ghép cột và bỏ qua cột STT. Màn hình nhập hiện có giới hạn 5.000 hồ sơ và 256 cột mỗi lượt.
 
 ## 5. Sao lưu, khôi phục và nâng cấp
 
@@ -121,3 +127,5 @@ Expand-Archive -LiteralPath $package.FullName -DestinationPath '.\WordSupport-1.
 ```
 
 Gói phát hành chứa ứng dụng, kho mẫu trống và hướng dẫn. Hồ sơ và biểu mẫu nghiệp vụ được bàn giao riêng. Xem [hướng dẫn build](docs/BUILD_GUIDE.md) và [ghi chú phát hành](CHANGELOG.md).
+
+Kết quả kiểm thử, đo hiệu năng, danh sách mẫu cần sửa và mốc khôi phục nằm trong [báo cáo nghiệm thu 1.4.0](docs/UPGRADE_1.4.0.md).

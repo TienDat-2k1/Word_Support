@@ -220,6 +220,33 @@ def _check_xlsx_update(window, work):
         assert not list(work.glob("*.xlsx.lock"))
 
 
+def _check_xlsx_all(window, work):
+    from src.services.import_service import read_table
+
+    filename = work / "Tất cả hồ sơ.xlsx"
+    stored_rows = list(window.store.records)
+    before = window.store.path.read_bytes()
+    search = window.search.text()
+    window.search.setText("Không có hồ sơ khớp bộ lọc này")
+    menu = next(action.menu() for action in window.menuBar().actions() if action.text() == "Hồ sơ")
+    actions = menu.actions()
+    action = next(action for action in actions if action.text() == "Xuất toàn bộ hồ sơ ra Excel…")
+    assert actions[actions.index(action) - 1].text() == "Xuất cập nhật Excel…"
+    try:
+        with (
+            patch.object(QFileDialog, "getSaveFileName", return_value=(str(filename), "")),
+            patch("src.ui_pyside.messages.show_report") as result,
+        ):
+            action.trigger()
+        _, title, message = result.call_args.args
+        assert title == "Đã xuất toàn bộ hồ sơ" and f"{len(stored_rows)} hồ sơ" in message
+        table = read_table(filename)
+        assert [row[1] for row in table.rows] == [record["name"] for record in stored_rows]
+        assert window.store.path.read_bytes() == before
+    finally:
+        window.search.setText(search)
+
+
 def _check_templates(window, work, templates, doc):
     from src.ui_pyside import templates as actions
 
@@ -860,6 +887,7 @@ def main():
                 _check_export_results(window, app, output, rows[0].path)
                 _check_import(window, work)
                 _check_xlsx_update(window, work)
+                _check_xlsx_all(window, work)
                 _check_templates(window, work, templates, doc)
                 _check_template_double_click(window)
                 _check_long_template_name(window, app, templates, doc)
@@ -900,7 +928,7 @@ def main():
                 gui.assert_called_once()
                 assert os.environ["WORD_SUPPORT_HOME"] == str(work / "Phục hồi")
         print(f"OK PySide6: mở dữ liệu cũ, tìm, giữ bản nháp, nhập CSV, tạo Excel mẫu, quản lý biểu mẫu, "
-              f"cập nhật Excel, sao lưu, khôi phục, hủy chuẩn bị và xuất Word. "
+              f"cập nhật Excel, xuất toàn bộ hồ sơ, sao lưu, khôi phục, hủy chuẩn bị và xuất Word. "
               f"Lọc 10.000 tên: trung vị {median:.1f} ms, p95 {p95:.1f} ms.")
 
 

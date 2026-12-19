@@ -206,8 +206,9 @@ def _report_text(name, report, required=()):
         kind = "Lỗi" if issue.error else "Cảnh báo"
         lines.extend(("", f"{kind} {index:02d}", f"Loại: {issue.message}", f"Vị trí: {issue.location}"))
         if issue.raw:
-            lines.extend((f"Nội dung: {issue.raw}", f"Đoạn văn: {issue.excerpt}",
-                          f"Đề xuất: {issue.suggestion}"))
+            lines.extend((f"Nội dung: {issue.raw}", f"Đoạn văn: {issue.excerpt}"))
+        if issue.suggestion:
+            lines.append(f"Đề xuất: {issue.suggestion}")
     lines.extend(f"Bắt buộc · {issue.location} — {issue.message}" for issue in report.required_issues)
     optional = [field for field in report.missing if field not in required]
     if optional:
@@ -216,10 +217,10 @@ def _report_text(name, report, required=()):
 
 
 def show_template_details(window, name):
-    from src.services.template_validation_service import SCOPE, check_values
+    from src.services.template_validation_service import SCOPE, bind_report, check_values
 
     while name in window.reports:
-        report = window.reports[name]
+        report = bind_report(window.reports[name], window.declared_fields())
         required = window.store.template_required_fields.get(name, ())
         if report.checked:
             report = check_values(report, window._snapshot()[1], required)
@@ -238,6 +239,7 @@ def show_template_details(window, name):
 
 
 def check_templates(window, *, all_templates=False):
+    from src.services.placeholder_service import VariableResolver
     from src.services.template_validation_service import SCOPE, check_values
 
     names = list(window.reports) if all_templates else window.selected_templates()
@@ -252,11 +254,12 @@ def check_templates(window, *, all_templates=False):
         show_template_details(window, names[0])
         return
     values = window._snapshot()[1]
+    resolver = VariableResolver(values, declared=window.declared_fields())
     rules = window.store.template_required_fields
     lines = [SCOPE]
     for name in names:
         required = rules.get(name, ())
-        lines.append(_report_text(name, check_values(window.reports[name], values, required), required))
+        lines.append(_report_text(name, check_values(window.reports[name], values, required, resolver=resolver), required))
     message = "\n\n".join(lines)
     show_report(window, "Kiểm tra biểu mẫu", message,
                 actions=(("Sao chép", lambda: QApplication.clipboard().setText(message)),))
