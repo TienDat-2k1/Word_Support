@@ -128,4 +128,4 @@ Expand-Archive -LiteralPath $package.FullName -DestinationPath '.\WordSupport-1.
 
 Gói phát hành chứa ứng dụng, kho mẫu trống và hướng dẫn. Hồ sơ và biểu mẫu nghiệp vụ được bàn giao riêng. Xem [hướng dẫn build](docs/BUILD_GUIDE.md) và [ghi chú phát hành](CHANGELOG.md).
 
-Kết quả kiểm thử, đo hiệu năng, danh sách mẫu cần sửa và mốc khôi phục nằm trong [báo cáo nghiệm thu 1.4.0](docs/UPGRADE_1.4.0.md).
+Xem [báo cáo giao diện và hiệu năng](docs/FLUENT_UI_QA.md) và [hướng dẫn nâng cấp Portable](docs/RELEASE_GUIDE.md#sao-lưu-nâng-cấp-và-quay-lui).

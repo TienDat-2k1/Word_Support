@@ -193,7 +193,9 @@ def check_portable(archive, startup_runs=3):
         templates.rename(app / "Biểu mẫu cũ")
         data = app / "data.json"
         data.unlink()
-        diagnose(exe, cwd, "missing", created_templates=True, records=0, data_error=False, templates=0)
+        diagnose(exe, cwd, "missing", created_templates=True, records=0, data_error=False, templates=0,
+                 version=version, window_icon=True, window_theme=True,
+                 menus=["Hồ sơ", "Biểu mẫu", "Dữ liệu", "Giao diện"])
         require(templates.is_dir(), "Ứng dụng chưa khởi tạo lại Templates.")
         record = {"records": [{"name": "Hồ sơ thử", "values": {"Tên": "Kiểm tra"}}]}
         legacy = app / "du_lieu.json"

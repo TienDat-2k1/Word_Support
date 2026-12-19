@@ -1,6 +1,7 @@
 """Danh sách hồ sơ Qt với bộ lọc và ánh xạ về thứ tự trong kho."""
 from PySide6.QtCore import QAbstractListModel, QModelIndex, Qt
 
+from src.ui_pyside.icons import icon
 from src.utils.text_utils import fold
 
 
@@ -15,8 +16,14 @@ class RecordNames(QAbstractListModel):
         self._order = "stored"
 
     def refresh(self, records):
-        entries = [(record["name"], fold(record["name"]), bool(record.get("xlsx_source")))
-                   for record in records]
+        previous = {name: key for name, key, _ in self._records}
+        entries = []
+        for record in records:
+            name = record["name"]
+            key = previous.get(name)
+            entries.append((name, fold(name) if key is None else key, bool(record.get("xlsx_source"))))
+        if entries == self._records:
+            return
         self.beginResetModel()
         self._records = entries
         self._update_order()
@@ -61,6 +68,8 @@ class RecordNames(QAbstractListModel):
     def data(self, index, role=Qt.ItemDataRole.DisplayRole):
         if index.isValid() and role == Qt.ItemDataRole.DisplayRole:
             return self._records[self.source_row(index)][0]
+        if index.isValid() and role == Qt.ItemDataRole.DecorationRole:
+            return icon("file")
         return None
 
     def source_row(self, index):

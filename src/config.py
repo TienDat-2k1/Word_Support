@@ -6,6 +6,10 @@ from tempfile import TemporaryFile
 
 FROZEN = getattr(sys, "frozen", False)
 BASE_DIR = Path(sys.executable).resolve().parent if FROZEN else Path(__file__).resolve().parents[1]
+try:
+    APP_VERSION = (BASE_DIR / "VERSION").read_text(encoding="ascii").strip()
+except (OSError, UnicodeError):
+    APP_VERSION = ""
 
 DATA_FILENAME = "data.json"
 LEGACY_DATA_FILENAME = "du_lieu.json"

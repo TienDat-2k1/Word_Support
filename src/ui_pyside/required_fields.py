@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (
 )
 
 from src.services.data_validation import RULES, configured_rule, suggested_rule
+from src.utils.text_utils import fold
 
 
 class RequiredFieldsDialog(QDialog):
@@ -14,13 +15,27 @@ class RequiredFieldsDialog(QDialog):
         self.setWindowTitle("Trường bắt buộc và kiểm tra dữ liệu")
         self.resize(930, 500)
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(8)
         title = QLabel(template)
+        title.setProperty("sectionHeading", True)
         title.setTextFormat(Qt.TextFormat.PlainText)
         title.setWordWrap(True)
         layout.addWidget(title)
         hint = QLabel("Đánh dấu Bắt buộc để bật điều kiện. Bỏ dấu chọn để tạm tắt và giữ thiết lập.")
         hint.setWordWrap(True)
         layout.addWidget(hint)
+        filters = QHBoxLayout()
+        self.search = QLineEdit(placeholderText="Tìm tên trường")
+        self.search.setAccessibleName("Tìm tên trường")
+        self.search.setClearButtonEnabled(True)
+        filters.addWidget(self.search, 1)
+        for label, state in (("Chọn tất cả", Qt.CheckState.Checked), ("Bỏ chọn", Qt.CheckState.Unchecked)):
+            button = QPushButton(label)
+            button.setToolTip("Áp dụng cho các trường đang hiển thị.")
+            button.clicked.connect(lambda checked=False, state=state: self._set_visible_checks(state))
+            filters.addWidget(button)
+        layout.addLayout(filters)
         self.error = QLabel()
         self.error.setTextFormat(Qt.TextFormat.PlainText)
         self.error.setProperty("validationError", True)
@@ -46,9 +61,13 @@ class RequiredFieldsDialog(QDialog):
         for row, field in enumerate(names):
             self._add_row(row, field, field in required, configured.get(field), field in fields)
         self.table.itemChanged.connect(self._update_row)
+        self.search.textChanged.connect(self._filter_rows)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save |
                                    QDialogButtonBox.StandardButton.Cancel)
-        buttons.button(QDialogButtonBox.StandardButton.Save).setText("Lưu cấu hình")
+        save = buttons.button(QDialogButtonBox.StandardButton.Save)
+        save.setText("Lưu cấu hình")
+        save.setProperty("primaryAction", True)
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Hủy")
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
@@ -122,6 +141,16 @@ class RequiredFieldsDialog(QDialog):
         if item.column() == 0:
             self.updaters[item.row()]()
 
+    def _filter_rows(self, query):
+        query = fold(query.strip())
+        for field, (item, _, _) in self.rows.items():
+            self.table.setRowHidden(item.row(), field in self.removed or query not in fold(field))
+
+    def _set_visible_checks(self, state):
+        for item, _, _ in self.rows.values():
+            if not self.table.isRowHidden(item.row()):
+                item.setCheckState(state)
+
     def accept(self):
         required, settings = [], {}
         for field, (item, choice, entries) in self.rows.items():
@@ -138,6 +167,8 @@ class RequiredFieldsDialog(QDialog):
             except ValueError as exc:
                 self.error.setText(f"{field} — {exc}")
                 self.error.show()
+                if self.table.isRowHidden(item.row()):
+                    self.search.clear()
                 self.table.scrollToItem(item)
                 return
             settings[field] = {"kind": kind, "parameters": parameters}

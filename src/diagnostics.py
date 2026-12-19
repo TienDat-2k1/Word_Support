@@ -95,9 +95,10 @@ def _documents(work):
 
 def write_diagnostics(path, window, app, created_templates):
     """Chỉ báo cáo số lượng, trạng thái và kết quả kiểm tra tổng hợp."""
-    from src.config import BASE_DIR, FROZEN, TEMPLATE_DIR
+    from src.config import APP_VERSION, BASE_DIR, FROZEN, TEMPLATE_DIR
 
     result = {
+        "version": APP_VERSION,
         "frozen": FROZEN,
         "platform": app.platformName(),
         "created_templates": created_templates,
@@ -111,6 +112,9 @@ def write_diagnostics(path, window, app, created_templates):
         "active_validation_fields": sum(len(rules) for rules in window.store.active_validation().values()),
         "data_error": bool(window.store.load_error),
         "templates_adjacent": TEMPLATE_DIR.parent == BASE_DIR,
+        "window_icon": not window.windowIcon().isNull(),
+        "window_theme": "QProgressBar#fieldProgress" in window.styleSheet(),
+        "menus": [action.text() for action in window.menuBar().actions()],
     }
     with TemporaryDirectory(prefix="word-support-diagnostics-") as temporary:
         work = Path(temporary)

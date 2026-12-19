@@ -50,6 +50,7 @@ def _check_cancel(window, app):
     def cancel():
         dialog = app.activeModalWidget()
         if isinstance(dialog, ProgressDialog):
+            assert dialog.bar.maximumHeight() > window.field_progress.maximumHeight()
             pressed.append(True)
             dialog.stop.click()
         release.set()
@@ -313,7 +314,7 @@ def _check_template_double_click(window):
 
 
 def _check_template_status(item, status, color):
-    assert not item.text(1)
+    assert item.text(1) == status.split(" · ", 1)[0]
     assert item.data(1, Qt.ItemDataRole.UserRole) == color
     assert item.data(1, Qt.ItemDataRole.AccessibleTextRole) == status
     assert item.toolTip(1).splitlines()[0] == status
@@ -548,6 +549,22 @@ def _check_template_sets(window, work, output):
     assert selected_list.isVisible()
     assert window.selected_template_heading.text() == "Biểu mẫu đã chọn (2)"
     assert [selected_list.item(row).text() for row in range(selected_list.count())] == [grouped, short]
+    selected_list.setCurrentRow(1)
+    QTest.keyClick(selected_list, Qt.Key.Key_Delete)
+    window._update_template_selection()
+    assert window.selected_templates() == [grouped]
+    assert (work / "Templates" / short).is_file()
+    window.set_combo.setCurrentIndex(window.set_combo.findData(active))
+    app = QApplication.instance()
+    app.processEvents()
+    rect = selected_list.visualItemRect(selected_list.item(0))
+    QTest.mouseClick(selected_list.viewport(), Qt.MouseButton.LeftButton,
+                     pos=QPoint(rect.right() - 12, rect.center().y()))
+    window._update_template_selection()
+    assert window.selected_templates() == [short]
+    assert (work / "Templates" / grouped).is_file()
+    window.set_combo.setCurrentIndex(window.set_combo.findData(active))
+    window.template_search.setText("bo sung")
     panel = window.template_dock.widget()
     clear = next(button for button in panel.findChildren(QPushButton) if button.text() == "Bỏ chọn")
     clear.click()
@@ -614,7 +631,11 @@ def _check_required_fields(window, app, output):
     def configure(dialog):
         item, choice, parameters = dialog.rows["Mã riêng"]
         assert not choice.isEnabled()
-        item.setCheckState(Qt.CheckState.Checked)
+        dialog.search.setText("ma rieng")
+        select = next(button for button in dialog.findChildren(QPushButton) if button.text() == "Chọn tất cả")
+        select.click()
+        assert item.checkState() == Qt.CheckState.Checked
+        assert dialog.rows["Họ và tên"][0].checkState() == Qt.CheckState.Unchecked
         choice.setCurrentIndex(choice.findData("digits"))
         parameters[0].setText("0")
         dialog.accept()
@@ -645,7 +666,9 @@ def _check_required_fields(window, app, output):
     window.edits["Mã riêng"].clear()
     window._flush_validation()
     assert window.completion_button.isEnabled()
-    assert window.completion_button.text() == "Trường cần hoàn tất (2)"
+    assert window.field_progress.maximum() == 1 and window.field_progress.value() == 0
+    assert window.field_marks["Mã riêng"].isVisible()
+    assert window.completion_button.text() == "Cần hoàn tất (2)"
     _check_template_status(window.template_items[short], "Cần sửa 1", "warning")
 
     def jump(dialog):
@@ -673,7 +696,8 @@ def _check_required_fields(window, app, output):
     window.edits["Mã riêng"].setText(original)
     window._flush_validation()
     assert not window.completion_button.isEnabled()
-    assert window.completion_button.text() == "Trường cần hoàn tất (0)"
+    assert window.field_progress.value() == 1 and window.field_percent.text() == "100%"
+    assert window.completion_button.text() == "Cần hoàn tất (0)"
     with (
         patch.object(QFileDialog, "getExistingDirectory", return_value=str(output)),
         patch.object(window, "_show_export_results", return_value=[]) as result,
@@ -853,6 +877,24 @@ def _check_theme(window, app, settings_file):
         app.setPalette(QPalette())
 
 
+def _check_compact_layout(window, app):
+    original_size = window.size()
+    panel = window.template_dock.widget()
+    original_scroll = panel.verticalScrollBar().value()
+    try:
+        window.resize(665, 348)
+        app.processEvents()
+        assert window.templates.geometry().bottom() < window.delete_template_button.geometry().top()
+        button = window.delete_template_button
+        panel.ensureWidgetVisible(button)
+        position = button.mapTo(panel.viewport(), button.rect().center())
+        assert panel.viewport().rect().contains(position)
+    finally:
+        window.resize(original_size)
+        app.processEvents()
+        panel.verticalScrollBar().setValue(original_scroll)
+
+
 def main():
     with TemporaryDirectory(prefix="word-support-qt-") as directory:
         work = Path(directory)
@@ -891,6 +933,12 @@ def main():
             settings.sync()
             window = MainWindow(settings=settings)
             assert window.store.path == work / "data.json"
+            resets = []
+            on_reset = lambda: resets.append(True)
+            window.names.modelReset.connect(on_reset)
+            window.names.refresh(window.store.records)
+            window.names.modelReset.disconnect(on_reset)
+            assert not resets
             window.show()
             window.refresh_templates()
             try:
@@ -936,6 +984,7 @@ def main():
                 assert existing.read_bytes() == b"existing output"
 
                 _check_theme(window, app, settings_file)
+                _check_compact_layout(window, app)
                 _check_export_results(window, app, output, rows[0].path)
                 _check_import(window, work)
                 _check_xlsx_update(window, work)

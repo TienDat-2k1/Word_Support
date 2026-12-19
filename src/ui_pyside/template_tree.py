@@ -77,10 +77,13 @@ class TemplateNameDelegate(QStyledItemDelegate):
 
 class TemplateStatusDelegate(QStyledItemDelegate):
     def paint(self, painter, option, index):
-        super().paint(painter, option, index)
         variants = _STATUS_COLORS.get(index.data(Qt.ItemDataRole.UserRole))
         if variants is None:
+            super().paint(painter, option, index)
             return
+        content = QStyleOptionViewItem(option)
+        content.rect.adjust(14, 0, 0, 0)
+        super().paint(painter, content, index)
         role = QPalette.ColorRole.Base
         if option.state & QStyle.StateFlag.State_Selected:
             role = QPalette.ColorRole.Highlight
@@ -92,8 +95,14 @@ class TemplateStatusDelegate(QStyledItemDelegate):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(color)
-        painter.drawEllipse(QPointF(option.rect.center()), 4.5, 4.5)
+        painter.drawEllipse(QPointF(option.rect.left() + 8, option.rect.center().y()), 3, 3)
         painter.restore()
+
+    def sizeHint(self, option, index):
+        size = super().sizeHint(option, index)
+        if index.data(Qt.ItemDataRole.UserRole):
+            size.setWidth(size.width() + 14)
+        return size
 
 
 class TemplateTree(QTreeWidget):

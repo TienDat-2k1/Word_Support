@@ -1,4 +1,5 @@
-"""Giao diện hồ sơ, biểu mẫu và xuất Word bằng Qt Widgets."""
+﻿"""Giao diện hồ sơ, biểu mẫu và xuất Word bằng Qt Widgets."""
+import sys
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -6,26 +7,32 @@ from functools import partial
 from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QEvent, QModelIndex, QSettings, QSignalBlocker, QSize, QStringListModel, Qt, QTimer
-from PySide6.QtGui import QAction, QActionGroup, QFont, QKeySequence
+from PySide6.QtGui import QAction, QActionGroup, QFont, QIcon, QKeySequence
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QCompleter, QDialog, QDockWidget, QFileDialog, QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
-    QListView, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPushButton, QScrollArea, QSplitter, QStyle,
-    QToolButton, QTreeWidgetItem, QVBoxLayout, QWidget,
+    QApplication, QComboBox, QCompleter, QDialog, QDockWidget, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
+    QHeaderView, QLabel, QLayout, QLineEdit, QListView, QListWidgetItem, QMainWindow, QMessageBox, QProgressBar,
+    QPushButton, QScrollArea, QSizePolicy, QSplitter, QToolButton, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
-from src.config import FROZEN, LOGS_DIR, OUTPUT_DIR, TEMPLATE_DIR, WORK_DIR, prepare_workspace
+from src.config import APP_VERSION, FROZEN, LOGS_DIR, OUTPUT_DIR, TEMPLATE_DIR, WORK_DIR, prepare_workspace
+from src.services.placeholder_service import is_blank
 from src.services.storage_service import Store
 from src.services.task_service import TaskCancelled
 from src.services.template_service import load_template_catalog, tpl_group, tpl_path, validate_templates
 from src.ui_pyside import templates as template_actions
-from src.ui_pyside.appearance import apply_palette, widget_styles
+from src.ui_pyside.appearance import apply_palette, set_state, widget_styles
+from src.ui_pyside.icons import icon
 from src.ui_pyside.messages import show_report
 from src.ui_pyside.progress import ProgressDialog
 from src.ui_pyside.record_model import RecordNames
+from src.ui_pyside.selected_templates import SelectedTemplates
 from src.ui_pyside.template_tree import TemplateNameDelegate, TemplateTree
 from src.utils.date_utils import is_date_field, normalize_date
 from src.utils.file_utils import file_error_message
 from src.utils.text_utils import fold
+
+
+_SHORT_FIELDS = frozenset(("ho ten", "ho va ten", "gioi tinh", "cccd", "so cccd", "so dien thoai"))
 
 
 class MainWindow(QMainWindow):
@@ -34,6 +41,8 @@ class MainWindow(QMainWindow):
         # Kiểu vẽ Windows có thể chọn lại màu chữ của mục đang được chọn.
         if app.style().objectName() != "fusion":
             app.setStyle("Fusion")
+        if sys.platform == "win32" and app.platformName() == "windows":
+            app.setFont(QFont("Segoe UI", 9))
         super().__init__()
         if settings is None:
             settings = (QSettings(str(WORK_DIR / "settings.ini"), QSettings.Format.IniFormat)
@@ -47,6 +56,7 @@ class MainWindow(QMainWindow):
         self.reports = {}
         self.template_items = {}
         self.template_groups = {}
+        self.search_expansion = None
         self.template_keys = {}
         self.template_completion = {}
         self.selection_timer = QTimer(self)
@@ -59,11 +69,20 @@ class MainWindow(QMainWindow):
         self.validation_session = None
         self.changed_fields = set()
         self.field_feedback = {}
+        self.field_marks = {}
+        self.field_cards = {}
+        self.field_columns = 0
+        self.short_fields = set()
+        self.touched_fields = set()
+        self.field_layout_timer = QTimer(self)
+        self.field_layout_timer.setSingleShot(True)
+        self.field_layout_timer.timeout.connect(self._layout_fields)
         self.edits = {}
         self.record_index = None
         self.draft_values = {}
         self.saved = ("", {})
         self.setWindowTitle("Word Support")
+        self.setWindowIcon(QIcon(str(Path(__file__).with_name("word_support.ico"))))
         screen = self.screen().availableGeometry()
         self.resize(min(1160, max(1, screen.width() - 32)),
                     min(730, max(1, screen.height() - 64)))
@@ -71,8 +90,11 @@ class MainWindow(QMainWindow):
         workspace.setTextFormat(Qt.TextFormat.PlainText)
         workspace.setToolTip(f"{WORK_DIR}\nBiểu mẫu · {TEMPLATE_DIR}")
         self.statusBar().addPermanentWidget(workspace)
+        if APP_VERSION:
+            self.statusBar().addPermanentWidget(QLabel(f"v{APP_VERSION}"))
         self._build_layout()
         self._build_toolbar()
+        app.paletteChanged.connect(self._update_appearance_style)
         self.templates.currentItemChanged.connect(self._update_template_actions)
         self._update_record_list()
         if self.store.load_error:
@@ -81,12 +103,18 @@ class MainWindow(QMainWindow):
         geometry = self.settings.value("window/geometry")
         if isinstance(geometry, QByteArray):
             self.restoreGeometry(geometry)
+        splitter_state = settings.value("window/recordSplitter")
+        if isinstance(splitter_state, QByteArray):
+            self.splitter.restoreState(splitter_state)
+        self.resizeDocks([self.template_dock], [settings.value("window/templateWidth", int(self.width() * .35),
+                                                              type=int)], Qt.Orientation.Horizontal)
 
     def _build_layout(self):
         self.search = QLineEdit(placeholderText="Tìm tên hồ sơ")
         self.search.setAccessibleName("Tìm tên hồ sơ")
         self.search.setToolTip("Có thể tìm bằng tên có dấu hoặc không dấu.")
         self.search.setClearButtonEnabled(True)
+        self._add_search_icon(self.search)
         self.names = RecordNames(self)
         self.records = QListView()
         self.records.setUniformItemSizes(True)
@@ -100,6 +128,7 @@ class MainWindow(QMainWindow):
             ("Thứ tự đã lưu", "stored"), ("Tên A–Z", "ascending"), ("Tên Z–A", "descending"),
         ])
         self.record_count = QLabel()
+        self.record_count.setProperty("muted", True)
         self.record_filter.currentIndexChanged.connect(self._filter_records)
         self.record_sort.currentIndexChanged.connect(self._sort_records)
         self.search.textChanged.connect(self._filter_records)
@@ -110,13 +139,14 @@ class MainWindow(QMainWindow):
         self.records.clicked.connect(self._open_index)
         self.records.activated.connect(self._open_index)
         left = QWidget()
-        left_layout = QVBoxLayout(left)
-        left_layout.addWidget(self._heading("Hồ sơ đã lưu"))
+        left_layout = self._panel_layout(left)
+        left_heading = self._heading_row("Hồ sơ đã lưu", "folder")
+        left_heading.addWidget(self.record_count)
+        left_layout.addLayout(left_heading)
         left_layout.addWidget(self.search)
         left_layout.addWidget(self.record_filter)
         left_layout.addWidget(self.record_sort)
         left_layout.addWidget(self.records)
-        left_layout.addWidget(self.record_count)
 
         self.name = QLineEdit(placeholderText="Nhập tên hồ sơ")
         self.name.setAccessibleName("Tên hồ sơ")
@@ -128,38 +158,76 @@ class MainWindow(QMainWindow):
         self.hint = QLabel()
         self.hint.setWordWrap(True)
         self.hint.setText("Chọn biểu mẫu để hiện các trường cần nhập.")
-        self.fields = QFormLayout()
-        self.fields.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
-        self.fields.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         fields_widget = QWidget()
-        fields_widget.setLayout(self.fields)
+        fields_widget.setObjectName("fieldCanvas")
+        self.fields = QGridLayout(fields_widget)
+        self.fields.setContentsMargins(0, 2, 2, 2)
+        self.fields.setHorizontalSpacing(12)
+        self.fields.setVerticalSpacing(10)
+        self.fields.setAlignment(Qt.AlignmentFlag.AlignTop)
         self.scroll = scroll = QScrollArea()
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setWidgetResizable(True)
         scroll.setWidget(fields_widget)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.viewport().installEventFilter(self)
         center = QWidget()
-        center_layout = QVBoxLayout(center)
-        center_layout.addWidget(self._heading("Thông tin hồ sơ"))
+        center_layout = self._panel_layout(center)
+        heading = self._heading_row("Thông tin hồ sơ", "person")
+        self.draft_badge = QLabel("Hồ sơ mới")
+        self.draft_badge.setProperty("draftBadge", True)
+        heading.addWidget(self.draft_badge)
+        center_layout.addLayout(heading)
         name_label = QLabel("Tên hồ sơ")
         name_label.setBuddy(self.name)
         center_layout.addWidget(name_label)
         center_layout.addWidget(self.name)
         center_layout.addWidget(self.name_error)
+        progress_row = QHBoxLayout()
+        self.field_progress_label = QLabel("Không có trường bắt buộc")
+        self.field_progress_label.setWordWrap(True)
+        self.field_progress_label.setProperty("muted", True)
+        self.field_percent = QLabel()
+        self.field_percent.setProperty("muted", True)
+        progress_row.addWidget(self.field_progress_label, 1)
+        progress_row.addWidget(self.field_percent)
+        center_layout.addLayout(progress_row)
+        self.field_progress = QProgressBar()
+        self.field_progress.setObjectName("fieldProgress")
+        self.field_progress.setAccessibleName("Tiến độ trường bắt buộc")
+        self.field_progress.setTextVisible(False)
+        self.field_progress.hide()
+        center_layout.addWidget(self.field_progress)
         center_layout.addWidget(self.hint)
-        self.completion_button = QPushButton("Trường cần hoàn tất")
+        center_layout.addWidget(scroll, 1)
+        self.completion_button = QPushButton("Cần hoàn tất")
+        self.completion_button.setToolTip("Xem các trường cần hoàn tất để xuất Word")
         self.completion_button.setEnabled(False)
         self.completion_button.clicked.connect(self._show_completion)
-        center_layout.addWidget(self.completion_button)
-        center_layout.addWidget(scroll, 1)
+        footer = QGridLayout()
+        footer.addWidget(self.completion_button, 0, 0)
+        footer.setColumnStretch(1, 1)
+        self.save_button = QToolButton()
+        self.save_button.setProperty("primaryAction", True)
+        self.save_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        footer.addWidget(self.save_button, 0, 2)
+        center_layout.addLayout(footer)
 
-        splitter = QSplitter()
+        self.splitter = splitter = QSplitter()
+        splitter.setChildrenCollapsible(False)
+        splitter.setHandleWidth(6)
         splitter.addWidget(left)
         splitter.addWidget(center)
         splitter.setStretchFactor(1, 1)
-        splitter.setSizes([270, 550])
-        self.setCentralWidget(splitter)
+        splitter.setSizes([250, 400])
+        central = QWidget()
+        central_layout = QHBoxLayout(central)
+        central_layout.setContentsMargins(8, 8, 4, 8)
+        central_layout.addWidget(splitter)
+        self.setCentralWidget(central)
 
         self.templates = TemplateTree()
+        self.templates.setMinimumHeight(96)
         self.templates.setAlternatingRowColors(True)
         self.templates.setHeaderLabels(["Tên tệp biểu mẫu", "Kiểm tra"])
         self.templates.setItemDelegateForColumn(0, TemplateNameDelegate(self.templates))
@@ -173,18 +241,21 @@ class MainWindow(QMainWindow):
         self.template_search = QLineEdit(placeholderText="Tìm mẫu hoặc nhóm")
         self.template_search.setAccessibleName("Tìm mẫu hoặc nhóm")
         self.template_search.setClearButtonEnabled(True)
+        self._add_search_icon(self.template_search)
         self.template_filter = self._choices("Lọc biểu mẫu", [
             ("Tất cả mẫu", "all"), ("Mẫu đã chọn", "selected"), ("Mẫu có lỗi cấu trúc", "errors"),
         ])
         self.template_search.textChanged.connect(lambda: self._filter_templates(expand_matches=True))
         self.template_filter.currentIndexChanged.connect(self._filter_templates)
         panel = QWidget()
-        panel_layout = QVBoxLayout(panel)
+        panel_layout = self._panel_layout(panel)
+        panel_layout.setSizeConstraints(QLayout.SizeConstraint.SetDefaultConstraint,
+                                        QLayout.SizeConstraint.SetMinimumSize)
         set_row = QHBoxLayout()
         self.set_combo = QComboBox()
         self.set_combo.setAccessibleName("Bộ biểu mẫu theo quy trình")
         self.set_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.set_combo.setMinimumContentsLength(12)
+        self.set_combo.setMinimumContentsLength(6)
         set_row.addWidget(self.set_combo, 1)
         self.set_menu_button = QToolButton()
         self.set_menu_button.setText("Bộ mẫu")
@@ -198,9 +269,9 @@ class MainWindow(QMainWindow):
         panel_layout.addWidget(self.template_search)
         filters = QHBoxLayout()
         filters.addWidget(self.template_filter, 1)
-        self.collapse_template_groups = QPushButton("Thu gọn tất cả")
-        self.collapse_template_groups.setToolTip("Thu gọn tất cả nhóm biểu mẫu")
-        self.collapse_template_groups.clicked.connect(self.templates.collapseAll)
+        self.collapse_template_groups = QPushButton("Thu gọn")
+        self.collapse_template_groups.setToolTip("Thu gọn hoặc mở rộng tất cả nhóm biểu mẫu")
+        self.collapse_template_groups.clicked.connect(self._toggle_template_groups)
         filters.addWidget(self.collapse_template_groups)
         panel_layout.addLayout(filters)
         choices = QHBoxLayout()
@@ -215,12 +286,15 @@ class MainWindow(QMainWindow):
         self.delete_template_button = QPushButton("Xóa mẫu…")
         self.delete_template_button.setEnabled(False)
         self.delete_template_button.clicked.connect(self._delete_current_template)
-        panel_layout.addWidget(self.delete_template_button)
-        self.selected_template_heading = self._heading("Biểu mẫu đã chọn (0)")
-        panel_layout.addWidget(self.selected_template_heading)
+        self.delete_template_button.setToolTip("Xóa tệp đang trỏ tới trong cây biểu mẫu.")
+        panel_layout.addWidget(self.delete_template_button, 0, Qt.AlignmentFlag.AlignRight)
+        selected_header = self._heading_row("Biểu mẫu đã chọn (0)", "layers")
+        self.selected_template_heading = selected_header.itemAt(1).widget()
+        panel_layout.addLayout(selected_header)
         self.selected_template_empty = QLabel("Chưa chọn biểu mẫu.")
         panel_layout.addWidget(self.selected_template_empty)
-        self.selected_template_list = QListWidget()
+        self.selected_template_list = SelectedTemplates()
+        self.selected_template_list.removeRequested.connect(self._uncheck_template)
         self.selected_template_list.setAccessibleName("Biểu mẫu đã chọn theo thứ tự xuất")
         self.selected_template_list.setAlternatingRowColors(True)
         self.selected_template_list.setWordWrap(True)
@@ -233,13 +307,43 @@ class MainWindow(QMainWindow):
         self.templates.fileDoubleClicked.connect(lambda name: template_actions.open_template(self, name))
         self.templates.statusDoubleClicked.connect(lambda name: template_actions.show_template_details(self, name))
         self.template_dock = QDockWidget("Biểu mẫu Word", self)
-        self.template_dock.setWidget(panel)
+        panel_scroll = QScrollArea()
+        panel_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        panel_scroll.setWidgetResizable(True)
+        panel_scroll.setMinimumSize(0, 0)
+        panel_scroll.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
+        panel_scroll.setWidget(panel)
+        self.template_dock.setWidget(panel_scroll)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.template_dock)
-        self.resizeDocks([self.template_dock], [375], Qt.Orientation.Horizontal)
+        self.templates.itemExpanded.connect(self._update_group_button)
+        self.templates.itemCollapsed.connect(self._update_group_button)
+
+    @staticmethod
+    def _add_search_icon(entry):
+        action = QAction(icon("search"), "", entry)
+        entry.addAction(action, QLineEdit.ActionPosition.LeadingPosition)
+
+    @staticmethod
+    def _panel_layout(panel):
+        panel.setProperty("panel", True)
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(12, 10, 12, 10)
+        layout.setSpacing(6)
+        return layout
+
+    def _heading_row(self, title, glyph):
+        row = QHBoxLayout()
+        image = QLabel()
+        image.setPixmap(icon(glyph).pixmap(QSize(16, 16), self.devicePixelRatioF()))
+        row.addWidget(image)
+        row.addWidget(self._heading(title))
+        row.addStretch(1)
+        return row
 
     @staticmethod
     def _heading(text):
         label = QLabel(text)
+        label.setProperty("sectionHeading", True)
         font = label.font()
         font.setWeight(QFont.Weight.DemiBold)
         if font.pointSizeF() > 0:
@@ -252,18 +356,21 @@ class MainWindow(QMainWindow):
     @staticmethod
     def _choices(label, options):
         combo = QComboBox()
+        combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        combo.setMinimumContentsLength(8)
         combo.setAccessibleName(label)
         combo.setToolTip(label)
         for title, value in options:
             combo.addItem(title, value)
         return combo
 
-    def _action(self, text, callback, shortcut=None, icon=None):
+    def _action(self, text, callback, shortcut=None, glyph=None, color=None):
         action = QAction(text, self)
         if shortcut:
             action.setShortcut(QKeySequence(shortcut))
-        if icon is not None:
-            action.setIcon(self.style().standardIcon(icon))
+        if glyph is not None:
+            action.setIcon(icon(glyph, color) if color else icon(glyph))
+        action.setToolTip(f"{text} ({shortcut})" if shortcut else text)
         action.triggered.connect(lambda checked=False: callback())
         return action
 
@@ -275,19 +382,25 @@ class MainWindow(QMainWindow):
         records = self.menuBar().addMenu("Hồ sơ")
         templates = self.menuBar().addMenu("Biểu mẫu")
         data = self.menuBar().addMenu("Dữ liệu")
-        icons = QStyle.StandardPixmap
-        self.save_action = self._action("Lưu hồ sơ", self.save_record, "Ctrl+S", icons.SP_DialogSaveButton)
-        export_action = self._action("Xuất Word…", self.export, "Ctrl+E")
+        self.save_action = self._action("Lưu hồ sơ", self.save_record, "Ctrl+S", "save")
+        self.save_button.setDefaultAction(self.save_action)
+        self.save_button.setText("Lưu")
+        export_action = self._action("Xuất Word…", self.export, "Ctrl+E", "word", "#175A9D")
         records.addAction(self._action("Tìm hồ sơ", self.search.setFocus, "Ctrl+O"))
-        for action in (self._action("Hồ sơ mới", self.new_record, "Ctrl+N", icons.SP_FileIcon),
+        for action in (self._action("Hồ sơ mới", self.new_record, "Ctrl+N", "new"),
                        self.save_action, export_action,
-                       self._action("Nhập Excel/CSV…", self._import_records, "Ctrl+I", icons.SP_DialogOpenButton)):
+                       self._action("Nhập Excel/CSV…", self._import_records, "Ctrl+I", "folder", "#A96609")):
             records.addAction(action)
             bar.addAction(action)
-        bar.widgetForAction(export_action).setProperty("primaryAction", True)
+        export_button = bar.widgetForAction(export_action)
+        export_button.setProperty("primaryAction", True)
+        export_button.setIcon(icon("word", "#FFFFFF"))
+        self.save_button.setIcon(icon("save", "#FFFFFF"))
         records.addAction(self._action("Xóa hồ sơ", self.delete_record))
         records.addAction(self._action("Tạo tệp Excel mẫu…", self._make_sample))
-        records.addAction(self._action("Xuất cập nhật Excel…", self._export_xlsx))
+        update_excel = self._action("Xuất cập nhật Excel…", self._export_xlsx, glyph="excel", color="#15803D")
+        records.addAction(update_excel)
+        bar.addAction(update_excel)
         records.addAction(self._action("Xuất toàn bộ hồ sơ ra Excel…", self._export_all_records))
         records.addAction(self._action("Chuyển vùng", self._cycle_focus, "F6"))
         records.addAction(self._action("Về vùng trước", lambda: self._cycle_focus(-1), "Shift+F6"))
@@ -320,8 +433,10 @@ class MainWindow(QMainWindow):
         self.set_menu_button.setMenu(sets)
         self._reload_template_sets()
         self.set_combo.currentIndexChanged.connect(self._choose_template_set)
-        templates.addAction(self.template_dock.toggleViewAction())
-        bar.addAction(self.template_dock.toggleViewAction())
+        template_panel = self.template_dock.toggleViewAction()
+        template_panel.setIcon(icon("layers"))
+        templates.addAction(template_panel)
+        bar.addAction(template_panel)
         data.addAction(self._action("Tạo bản sao lưu…", self._save_backup))
         data.addAction(self._action("Khôi phục từ bản sao…", self._restore_backup))
 
@@ -400,11 +515,6 @@ class MainWindow(QMainWindow):
         if self.styleSheet() != style:
             self.setStyleSheet(style)
 
-    def changeEvent(self, event):
-        super().changeEvent(event)
-        if event.type() == QEvent.Type.PaletteChange:
-            self._update_appearance_style()
-
     def _cycle_focus(self, step=1):
         focused = self.focusWidget()
         if (focused in (self.search, self.records, self.record_filter, self.record_sort)
@@ -445,7 +555,9 @@ class MainWindow(QMainWindow):
         self._update_record_results()
 
     def _update_record_results(self):
-        self.record_count.setText(f"{self.names.rowCount():,} / {len(self.store.records):,} hồ sơ".replace(",", "."))
+        visible, total = self.names.rowCount(), len(self.store.records)
+        count = f"{total:,} hồ sơ" if visible == total else f"{visible:,}/{total:,} hồ sơ"
+        self.record_count.setText(count.replace(",", "."))
         self._sync_record_selection()
 
     def _sync_record_selection(self):
@@ -478,12 +590,14 @@ class MainWindow(QMainWindow):
         self._load_draft(row)
 
     def _load_draft(self, index):
+        self.touched_fields.clear()
         self.record_index = index
         record = self.store.records[index] if index is not None else {"name": "", "values": {}}
         self.name.setText(record["name"])
         self.draft_values = dict(record["values"])
         self.saved = (record["name"].strip(), dict(record["values"]))
         self._render_fields()
+        self.scroll.verticalScrollBar().setValue(0)
         self._sync_record_selection()
         self.name.setFocus()
 
@@ -497,7 +611,11 @@ class MainWindow(QMainWindow):
     def _update_draft_status(self):
         self.name_error.hide()
         draft = self.name.text().strip(), self.draft_values
-        if draft != self.saved:
+        dirty = draft != self.saved
+        saved = self.record_index is not None and not dirty
+        self.draft_badge.setText("Đã lưu" if saved else "Chưa lưu" if dirty else "Hồ sơ mới")
+        set_state(self.draft_badge, "saved", saved)
+        if dirty:
             self.statusBar().showMessage("Hồ sơ có thay đổi chưa lưu")
         else:
             self.statusBar().clearMessage()
@@ -508,6 +626,7 @@ class MainWindow(QMainWindow):
         else:
             self.draft_values.pop(field, None)
         self.changed_fields.add(field)
+        self.touched_fields.add(field)
         self.validation_timer.start()
         self._update_draft_status()
 
@@ -643,6 +762,13 @@ class MainWindow(QMainWindow):
         self.changed_fields.clear()
         self.validation_session = ValidationSession(self.reports, self.selected_templates(), self.store.active_validation(),
                                                     self.draft_values, self.declared_fields())
+        session = self.validation_session
+        self.required_completion = {field: False for field, rules in session.rules.items()
+                                    if session.selected.intersection(rules)}
+        for field, marker in self.field_marks.items():
+            required = field in self.required_completion
+            marker.setVisible(required)
+            self.edits[field].setAccessibleDescription("Trường bắt buộc" if required else "")
         self._render_validation(self.edits)
 
     def _flush_validation(self):
@@ -654,20 +780,38 @@ class MainWindow(QMainWindow):
         self._render_validation(affected)
 
     def _render_validation(self, fields):
+        session = self.validation_session
         for field in fields:
             label = self.field_feedback.get(field)
             if label is None:
                 continue
-            message, error = self.validation_session.feedback(field, self.draft_values.get(field))
-            label.setText(message)
-            if label.property("validationError") != error:
-                label.setProperty("validationError", error)
-                label.style().unpolish(label)
-                label.style().polish(label)
-        issues = self.validation_session.completion()
-        selected = self.selected_templates()
-        count = sum(len(issues.get(name, ())) for name in selected)
-        self.completion_button.setText(f"Trường cần hoàn tất ({count})")
+            value = self.draft_values.get(field)
+            message, error = session.feedback(field, value)
+            entry = self.edits[field]
+            visible_error = error and (field in session.conflicts or (
+                not entry.hasFocus() and (field in self.touched_fields or not is_blank(value))))
+            required = field in self.required_completion
+            valid = required and not is_blank(value) and not error
+            if required:
+                self.required_completion[field] = valid
+            set_state(entry, "validationState", "error" if visible_error else "valid" if valid else "")
+            entry.setToolTip(message)
+            label.setText(message.partition(" · ")[2] or message)
+            label.setVisible(visible_error)
+        complete = sum(self.required_completion.values())
+        total = len(self.required_completion)
+        if total:
+            self.field_progress_label.setText(f"{complete}/{total} trường bắt buộc hoàn tất")
+            self.field_percent.setText(f"{round(complete * 100 / total)}%")
+            self.field_progress.setRange(0, total)
+            self.field_progress.setValue(complete)
+        else:
+            self.field_progress_label.setText("Không có trường bắt buộc")
+            self.field_percent.clear()
+        self.field_progress.setVisible(bool(total))
+        issues = session.completion()
+        count = sum(len(issues.get(name, ())) for name in session.selected)
+        self.completion_button.setText(f"Cần hoàn tất ({count})")
         self.completion_button.setEnabled(bool(count))
         counts = {name: len(items) for name, items in issues.items()}
         changed = [name for name in counts.keys() | self.template_completion.keys()
@@ -688,7 +832,7 @@ class MainWindow(QMainWindow):
                 if not report.checked:
                     status, color = "Chưa kiểm tra", "pending"
                 elif not report.readable:
-                    status, color = "Không thể đọc file", "error"
+                    status, color = "Không đọc được", "error"
                 elif report.errors:
                     status, color = f"Có lỗi · {len(report.errors)}", "error"
                 elif report.issues:
@@ -698,6 +842,7 @@ class MainWindow(QMainWindow):
                 else:
                     status, color = f"Hợp lệ · {len(report.fields)} trường", "valid"
                 item.setData(1, Qt.ItemDataRole.UserRole, color)
+                item.setText(1, status.split(" · ", 1)[0])
                 item.setData(1, Qt.ItemDataRole.AccessibleTextRole, status)
                 item.setToolTip(1, f"{status}\nNhấp đúp để xem chi tiết hoặc kiểm tra lại.")
 
@@ -737,6 +882,8 @@ class MainWindow(QMainWindow):
         from src.services.template_validation_service import bind_report
 
         query = fold(self.template_search.text().strip())
+        if query and self.search_expansion is None:
+            self.search_expansion = {name: group.isExpanded() for name, group in self.template_groups.items()}
         mode = self.template_filter.currentData()
         declared = self.declared_fields() if mode == "errors" and any(
             report.ambiguous for report in self.reports.values()) else ()
@@ -746,18 +893,40 @@ class MainWindow(QMainWindow):
                       or (mode == "errors" and not bind_report(self.reports[name], declared).errors))
             if item.isHidden() != hidden:
                 item.setHidden(hidden)
-        for name, group in reversed(self.template_groups.items()):
-            has_match = any(not group.child(row).isHidden() for row in range(group.childCount()))
-            folder_match = mode == "all" and query in fold(name)
-            group.setHidden(not (has_match or folder_match))
-            if expand_matches and query and not group.isHidden():
-                group.setExpanded(True)
+        with QSignalBlocker(self.templates):
+            for name, group in reversed(self.template_groups.items()):
+                has_match = any(not group.child(row).isHidden() for row in range(group.childCount()))
+                folder_match = mode == "all" and query in fold(name)
+                group.setHidden(not (has_match or folder_match))
+                if expand_matches and query and not group.isHidden():
+                    group.setExpanded(True)
+                elif not query and self.search_expansion is not None and name in self.search_expansion:
+                    group.setExpanded(self.search_expansion[name])
+        if not query:
+            self.search_expansion = None
+        self._update_group_button()
         self._update_template_actions()
+
+    def _update_group_button(self):
+        expanded = any(group.isExpanded() for group in self.template_groups.values() if not group.isHidden())
+        self.collapse_template_groups.setText("Thu gọn" if expanded else "Mở rộng")
+        self.collapse_template_groups.setEnabled(bool(self.template_groups))
+
+    def _toggle_template_groups(self):
+        expanded = any(group.isExpanded() for group in self.template_groups.values() if not group.isHidden())
+        with QSignalBlocker(self.templates):
+            if expanded:
+                self.templates.collapseAll()
+            else:
+                self.templates.expandAll()
+        if self.search_expansion is not None:
+            self.search_expansion = {name: not expanded for name in self.template_groups}
+        self._update_group_button()
 
     def _reload_template_sets(self):
         with QSignalBlocker(self.set_combo):
             self.set_combo.clear()
-            self.set_combo.addItem("Chọn mẫu thủ công", "")
+            self.set_combo.addItem("Thủ công", "")
             for name in sorted(self.store.template_sets, key=str.casefold):
                 self.set_combo.addItem(name, name)
             self.set_combo.setCurrentIndex(self.set_combo.findData(self.store.active_template_set))
@@ -768,6 +937,7 @@ class MainWindow(QMainWindow):
 
     def _update_template_set_notice(self):
         has_set = bool(self.store.active_template_set)
+        self.set_combo.setToolTip(self.set_combo.currentText())
         self.edit_set_action.setEnabled(has_set)
         self.delete_set_action.setEnabled(has_set)
         missing = sum(path not in self.reports for path in self._active_template_paths()) if self.catalog_loaded else 0
@@ -850,15 +1020,37 @@ class MainWindow(QMainWindow):
     def _refresh_selected_template_list(self):
         paths = self.selected_templates()
         view = self.selected_template_list
-        if paths == [view.item(row).text() for row in range(view.count())]:
+        current = {view.item(row).text(): view.item(row) for row in range(view.count())}
+        if paths == list(current):
             return
-        view.clear()
-        for path in paths:
-            item = QListWidgetItem(path, view)
-            item.setToolTip(path)
+        selected = view.currentItem()
+        scroll = view.verticalScrollBar()
+        position = scroll.value()
+        wanted = set(paths)
+        for path in current.keys() - wanted:
+            view.takeItem(view.row(current[path]))
+        for row, path in enumerate(paths):
+            item = current.get(path)
+            if item is None:
+                item = QListWidgetItem(path)
+                item.setData(Qt.ItemDataRole.UserRole, path)
+                item.setToolTip(f"{path}\nNhấn × hoặc Delete để bỏ chọn.")
+                item.setIcon(icon("word"))
+                view.insertItem(row, item)
+            elif view.row(item) != row:
+                view.takeItem(view.row(item))
+                view.insertItem(row, item)
+        if selected is not None and selected.text() in wanted:
+            view.setCurrentItem(selected)
+        scroll.setValue(position)
         self.selected_template_heading.setText(f"Biểu mẫu đã chọn ({len(paths)})")
         self.selected_template_empty.setVisible(not paths)
         view.setVisible(bool(paths))
+
+    def _uncheck_template(self, path):
+        item = self.template_items.get(path)
+        if item is not None:
+            item.setCheckState(0, Qt.CheckState.Unchecked)
 
     def _schedule_template_selection(self, item, column):
         if column != 0:
@@ -913,45 +1105,116 @@ class MainWindow(QMainWindow):
     def _render_fields(self):
         from src.services.template_validation_service import bind_report
 
-        self.edits.clear()
-        self.field_feedback.clear()
-        while self.fields.rowCount():
-            self.fields.removeRow(0)
         declared = self.declared_fields()
         selected = [bind_report(self.reports[name], declared) for name in self.selected_templates()]
         date_fields = {field for report in selected for field in report.date_fields}
         fields = dict.fromkeys([*(field for report in selected for field in report.fields), *self.draft_values])
-        self.hint.setText("" if fields else "Chọn biểu mẫu để hiện các trường cần nhập.")
+        self.hint.setVisible(not fields)
+        short_fields = {field for field in fields
+                        if field in date_fields or is_date_field(field) or fold(field) in _SHORT_FIELDS}
+        relayout = tuple(fields) != tuple(self.field_cards) or short_fields != self.short_fields
+        self.short_fields = short_fields
+        for field in self.field_cards.keys() - fields.keys():
+            card = self.field_cards.pop(field)
+            self.fields.removeWidget(card)
+            self.edits.pop(field)
+            self.field_feedback.pop(field)
+            self.field_marks.pop(field)
+            card.hide()
+            card.deleteLater()
         for field in fields:
-            entry = QLineEdit(self.draft_values.get(field, ""))
-            entry.textChanged.connect(partial(self._field_changed, field))
-            entry.editingFinished.connect(self._flush_validation)
-            entry.returnPressed.connect(self.focusNextChild)
-            entry.installEventFilter(self)
-            label = QLabel(field)
-            label.setTextFormat(Qt.TextFormat.PlainText)
-            label.setWordWrap(True)
-            label.setBuddy(entry)
-            entry.setAccessibleName(field)
-            if field in date_fields:
-                entry.setPlaceholderText("dd/mm/yyyy")
-            row = QWidget()
-            layout = QVBoxLayout(row)
-            layout.setContentsMargins(0, 0, 0, 0)
-            layout.addWidget(entry)
-            feedback = QLabel()
-            feedback.setTextFormat(Qt.TextFormat.PlainText)
-            feedback.setWordWrap(True)
-            layout.addWidget(feedback)
-            self.field_feedback[field] = feedback
-            self.fields.addRow(label, row)
-            self.edits[field] = entry
-            self._add_suggestions(field, entry)
+            if field not in self.edits:
+                self._add_field(field)
+            entry = self.edits[field]
+            value = self.draft_values.get(field, "")
+            if entry.text() != value:
+                with QSignalBlocker(entry):
+                    entry.setText(value)
+            entry.setPlaceholderText("dd/mm/yyyy" if field in date_fields else "")
+        if relayout:
+            self.field_cards = {field: self.field_cards[field] for field in fields}
+            self._layout_fields(force=True)
         self._rebuild_validation()
         self._update_draft_status()
 
+    def _add_field(self, field):
+        entry = QLineEdit()
+        entry.setMinimumWidth(0)
+        entry.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        entry.textChanged.connect(partial(self._field_changed, field))
+        entry.editingFinished.connect(partial(self._finish_field, field))
+        entry.returnPressed.connect(self.focusNextChild)
+        entry.installEventFilter(self)
+        label = QLabel(field)
+        label.setTextFormat(Qt.TextFormat.PlainText)
+        label.setWordWrap(True)
+        label.setBuddy(entry)
+        entry.setAccessibleName(field)
+        card = QWidget()
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(3)
+        title = QHBoxLayout()
+        title.setSpacing(4)
+        title.addWidget(label)
+        mark = QLabel("*")
+        mark.setProperty("requiredMark", True)
+        title.addWidget(mark, 0, Qt.AlignmentFlag.AlignTop)
+        title.addStretch(1)
+        layout.addLayout(title)
+        layout.addWidget(entry)
+        feedback = QLabel()
+        feedback.setTextFormat(Qt.TextFormat.PlainText)
+        feedback.setWordWrap(True)
+        feedback.setProperty("validationError", True)
+        layout.addWidget(feedback)
+        self.field_feedback[field] = feedback
+        self.field_marks[field] = mark
+        self.field_cards[field] = card
+        self.edits[field] = entry
+        self._add_suggestions(field, entry)
+
+    def _finish_field(self, field):
+        if field in self.edits:
+            if self.changed_fields:
+                self._flush_validation()
+            elif self.validation_session is not None:
+                self._render_validation((field,))
+
+    def _layout_fields(self, *, force=False):
+        columns = 2 if self.scroll.viewport().width() >= self.fontMetrics().horizontalAdvance("0") * 48 else 1
+        if columns == self.field_columns and not force:
+            return
+        self.field_columns = columns
+        while self.fields.count():
+            self.fields.takeAt(0)
+        self.fields.setColumnStretch(0, 1)
+        self.fields.setColumnStretch(1, int(columns == 2))
+        previous = self.name
+        row = column = 0
+        for field, card in self.field_cards.items():
+            if columns == 2 and field in self.short_fields:
+                self.fields.addWidget(card, row, column)
+                column += 1
+                if column == columns:
+                    column = 0
+                    row += 1
+            else:
+                row += bool(column)
+                self.fields.addWidget(card, row, 0, 1, columns)
+                column = 0
+                row += 1
+            entry = self.edits[field]
+            QWidget.setTabOrder(previous, entry)
+            previous = entry
+        QWidget.setTabOrder(previous, self.completion_button)
+        QWidget.setTabOrder(self.completion_button, self.save_button)
+
     def eventFilter(self, watched, event):
-        if event.type() == QEvent.Type.FocusIn and watched in self.edits.values():
+        if (event.type() == QEvent.Type.Resize and hasattr(self, "save_button")
+                and watched is self.scroll.viewport()):
+            self.field_layout_timer.start(0)
+        elif event.type() == QEvent.Type.FocusIn and watched in self.edits.values():
             self.scroll.ensureWidgetVisible(watched)
         return super().eventFilter(watched, event)
 
@@ -999,14 +1262,20 @@ class MainWindow(QMainWindow):
             for folder in folders:
                 parent = self.template_groups.get(tpl_group(folder), self.templates)
                 group = self.template_groups[folder] = QTreeWidgetItem(parent, [folder.rsplit("/", 1)[-1]])
+                group.setIcon(0, icon("folder", "#A96609"))
                 group.setToolTip(0, folder)
                 for name in by_folder[folder]:
                     self._add_template_item(group, name, selected)
+            for group in reversed(self.template_groups.values()):
+                if any(group.child(row).data(0, Qt.ItemDataRole.CheckStateRole) is not None
+                       for row in range(group.childCount())):
+                    group.setCheckState(0, Qt.CheckState.Unchecked)
             for name, group in self.template_groups.items():
                 group.setExpanded(name not in collapsed_groups)
             if current in self.template_items:
                 self.templates.setCurrentItem(self.template_items[current])
         self.templates.set_folder_depth(max((folder.count("/") + 1 for folder in folders), default=0))
+        self._update_group_button()
         self._filter_templates()
         self._update_template_selection()
         self._update_template_statuses(self.template_completion)
@@ -1019,6 +1288,7 @@ class MainWindow(QMainWindow):
 
     def _add_template_item(self, parent, name, selected):
         item = QTreeWidgetItem(parent, [name.rsplit("/", 1)[-1]])
+        item.setIcon(0, icon("word"))
         item.setCheckState(0, Qt.CheckState.Checked if name in selected else Qt.CheckState.Unchecked)
         item.setToolTip(0, name)
         item.setData(0, Qt.ItemDataRole.UserRole, name)
@@ -1168,6 +1438,9 @@ class MainWindow(QMainWindow):
                     event.ignore()
                     return
         self.settings.setValue("window/geometry", self.saveGeometry())
+        self.settings.setValue("window/recordSplitter", self.splitter.saveState())
+        if self.template_dock.isVisible() and not self.template_dock.isFloating():
+            self.settings.setValue("window/templateWidth", self.template_dock.width())
         self.settings.sync()
         self.executor.shutdown(wait=False)
         event.accept()

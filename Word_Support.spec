@@ -7,6 +7,7 @@ from PyInstaller.utils.win32.versioninfo import (
 
 root = Path(SPECPATH)
 version = (root / "VERSION").read_text(encoding="ascii").strip()
+icon_path = root / "src/ui_pyside/word_support.ico"
 numbers = (*map(int, version.split(".")), 0)
 version_info = VSVersionInfo(
     FixedFileInfo(filevers=numbers, prodvers=numbers, mask=0x3F, flags=0, OS=0x40004,
@@ -26,7 +27,7 @@ compat = Path(sys.base_prefix) / "abi3t-compat" / "python3t.dll"
 analysis = Analysis(
     [str(root / "main.py")], pathex=[str(root)],
     binaries=[(str(compat), ".")] if compat.is_file() else [],
-    datas=[], hiddenimports=[],
+    datas=[(str(icon_path), "src/ui_pyside")], hiddenimports=[],
     excludes=["tkinter", "pytest", "IPython", "numpy", "pandas", "PIL", "lxml.html",
               "lxml.objectify", "lxml.isoschematron", "PySide6.QtNetwork"],
 )
@@ -47,5 +48,5 @@ analysis.datas = [entry for entry in analysis.datas
                   if not {"translations", "default-docx-template"}.intersection(Path(entry[0]).parts)]
 python_archive = PYZ(analysis.pure)
 exe = EXE(python_archive, analysis.scripts, [], exclude_binaries=True,
-          name="Word_Support", console=False, version=version_info, upx=False, icon="NONE")
+          name="Word_Support", console=False, version=version_info, upx=False, icon=str(icon_path))
 bundle = COLLECT(exe, analysis.binaries, analysis.datas, name="Word_Support", upx=False)

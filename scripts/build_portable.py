@@ -55,7 +55,7 @@ def build(args):
             *pip_options, "-r", ROOT / "requirements-build.txt")
         run("Kiểm tra dependency", python, "-m", "pip", "check")
         run("Kiểm thử mã nguồn", python, "-m", "unittest", "discover", "-s", "tests", "-v")
-        for scale in ("1", "1.25", "1.5"):
+        for scale in ("1", "1.25", "1.5", "2"):
             run(f"Kiểm tra giao diện mã nguồn ở DPI {scale}", python, "-m", "scripts.smoke_pyside",
                 extra_env={"QT_QPA_PLATFORM": "offscreen", "QT_SCALE_FACTOR": scale})
         run("Đóng gói bằng PyInstaller onedir", python, "-m", "PyInstaller",
@@ -75,7 +75,7 @@ def build(args):
         report.update({
             "qa_only": args.qa,
             "source_tests": "PASSED",
-            "pyside_smoke_dpi": [100, 125, 150],
+            "pyside_smoke_dpi": [100, 125, 150, 200],
             "build_seconds": round(perf_counter() - started, 3),
             "python": platform.python_version(),
             "pyinstaller": "6.22.3",

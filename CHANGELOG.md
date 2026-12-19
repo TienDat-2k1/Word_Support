@@ -1,5 +1,12 @@
 # Ghi chú phát hành Word Support
 
+## 1.5.0
+
+- Nâng cấp giao diện ba vùng theo phong cách Modern Office, với giao diện sáng và tối, trạng thái lưu và tiến độ của các trường bắt buộc.
+- Đồng bộ cây biểu mẫu với danh sách đã chọn, hỗ trợ bỏ chọn bằng chuột hoặc phím Delete và tìm trường khi cấu hình Validation.
+- Giữ vị trí danh sách khi nội dung hồ sơ thay đổi và trả lại chiều cao thanh tiến độ cho hộp thoại tác vụ.
+- Phát hành Windows Portable với biểu tượng ứng dụng, phiên bản hiển thị trong thanh trạng thái và kho Templates có thể chỉnh sửa cạnh EXE.
+
 ## 1.4.0
 
 - Xuất toàn bộ hồ sơ đã lưu ra XLSX, giữ trường riêng, số 0 đầu, dữ liệu nhiều dòng và mã hồ sơ nếu kho có lưu.
