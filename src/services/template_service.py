@@ -1,118 +1,153 @@
-"""Quản lý thư mục biểu mẫu và các nhóm (thư mục con của templates/)."""
+﻿"""Quét thư mục biểu mẫu và quản lý kết quả kiểm tra theo đường dẫn tương đối."""
 import os
+import stat
 from pathlib import Path
 
 from src.config import TEMPLATE_DIR
 
 
-def _files_in(folder, suffixes):
-    with os.scandir(folder) as entries:
-        return sorted(entry.name for entry in entries if entry.name.lower().endswith(suffixes)
-                      and not entry.name.startswith("~$") and entry.is_file(follow_symlinks=False))
+def _is_reparse(info):
+    return bool(getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
 
 
-def _group_dirs():
-    root = Path(TEMPLATE_DIR).resolve()
-    with os.scandir(TEMPLATE_DIR) as entries:
-        return sorted(entry.name for entry in entries if not entry.name.startswith((".", "_"))
-                      and entry.is_dir(follow_symlinks=False)
-                      and Path(entry.path).resolve() == root / entry.name)
+def iter_template_folders(root, *, task=None):
+    """Duyệt cây thật theo thứ tự tên, kể cả các thư mục rỗng."""
+    pending = [root]
+    while pending:
+        if task is not None:
+            task.checkpoint()
+        folder = pending.pop()
+        with os.scandir(folder) as entries:
+            entries = sorted(entries, key=lambda entry: entry.name)
+        children, files = [], []
+        for entry in entries:
+            if task is not None:
+                task.checkpoint()
+            if entry.is_symlink() or entry.is_junction():
+                continue
+            if entry.is_dir(follow_symlinks=False):
+                children.append(Path(entry.path))
+            elif (not entry.name.startswith("~$") and entry.name.lower().endswith((".doc", ".docx"))
+                  and entry.is_file(follow_symlinks=False)):
+                files.append(Path(entry.path))
+        yield folder, files
+        pending.extend(reversed(children))
+
+
+def _discover_templates(task=None):
+    root = tpl_folder()
+    root.mkdir(parents=True, exist_ok=True)
+    folders, names, legacy = [], [], []
+    if task is not None:
+        task.report(0, None, "Đang quét thư mục biểu mẫu…")
+    for folder, files in iter_template_folders(root, task=task):
+        if folder != root:
+            folders.append(folder.relative_to(root).as_posix())
+        for path in files:
+            target = names if path.suffix.lower() == ".docx" else legacy
+            target.append(path.relative_to(root).as_posix())
+    return folders, names, legacy
 
 
 def list_templates():
-    """Đường dẫn tương đối: 'Tên.docx' (không nhóm) hoặc 'Nhóm/Tên.docx'."""
-    return _list_files(".docx")
+    return _discover_templates()[1]
 
 
 def legacy_docs():
-    """File .doc (Word cũ) nằm sẵn trong thư mục mẫu."""
-    return _list_files(".doc")
+    return _discover_templates()[2]
 
 
-def _list_files(suffix):
-    os.makedirs(TEMPLATE_DIR, exist_ok=True)
-    names = _files_in(TEMPLATE_DIR, suffix)
-    for group in _group_dirs():
-        names.extend(f"{group}/{filename}" for filename in _files_in(tpl_folder(group), suffix))
-    return names
+def _valid_parts(path):
+    return all(part not in {"", ".", ".."} and not any(c in part for c in "\\:\x00")
+               for part in path.split("/"))
+
+
+def valid_template_path(path):
+    return isinstance(path, str) and path.lower().endswith(".docx") and _valid_parts(path)
+
+
+def _local_path(path):
+    if path.resolve() != path or (path.exists() and _is_reparse(path.lstat())):
+        raise ValueError("Đường dẫn biểu mẫu phải nằm trong thư mục Templates.")
+    return path
 
 
 def tpl_folder(group=""):
     root = Path(TEMPLATE_DIR).resolve()
     if not group:
         return root
-    if group.startswith((".", "_")) or any(c in group for c in "/\\:"):
+    if not _valid_parts(group):
         raise ValueError("Tên nhóm biểu mẫu không hợp lệ.")
-    folder = root / group
-    if folder.resolve() != folder or folder.is_symlink():
-        raise ValueError("Nhóm biểu mẫu phải nằm trong thư mục Templates.")
-    return folder
+    return _local_path(root / group)
 
 
-def tpl_path(rel, *, folders=None):
-    parts = rel.split("/")
-    if len(parts) > 2 or any(not part or part in {".", ".."} or
-                             any(c in part for c in "\\\\:") for part in parts):
-        raise ValueError("Đường dẫn biểu mẫu không hợp lệ.")
-    group = parts[0] if len(parts) == 2 else ""
-    if folders is None:
-        folder = tpl_folder(group)
-    else:
-        folder = folders.get(group)
-        if folder is None:
-            folder = folders[group] = tpl_folder(group)
-    path = folder / parts[-1]
-    if path.suffix.lower() != ".docx" or path.is_symlink() or not path.resolve().is_relative_to(folder):
+def tpl_path(rel):
+    if not valid_template_path(rel):
         raise ValueError("Đường dẫn biểu mẫu phải trỏ đến file .docx trong Templates.")
-    return path
+    return _local_path(tpl_folder() / rel)
 
 
 def tpl_group(rel):
-    return rel.split("/")[0] if "/" in rel else ""
+    return rel.rpartition("/")[0]
 
 
 def tpl_title(rel):
-    return os.path.splitext(rel.split("/")[-1])[0]
+    return os.path.splitext(rel.rsplit("/", 1)[-1])[0]
 
 
 def all_groups():
-    return _group_dirs() if os.path.isdir(TEMPLATE_DIR) else []
+    return _discover_templates()[0] if os.path.isdir(TEMPLATE_DIR) else []
 
 
-def _read_report(name, previous, folders=None):
-    from src.services.template_validation_service import inspect_template, unreadable_report
+def _read_report(name, previous, *, cached_only=False):
+    from src.services.template_validation_service import TemplateReport, inspect_template, unreadable_report
 
     try:
-        path = tpl_path(name, folders=folders)
-        if previous is None:
-            return inspect_template(path), None
-        stat = path.stat()
-        version = stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size
+        path = tpl_path(name)
+        info = path.stat()
+        version = info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size
         cached = previous.get(name)
-        report = cached[1] if cached and cached[0] == version else inspect_template(path)
-        return report, version
+        if cached and cached[0] == version:
+            return cached[1], version
+        if cached_only:
+            return TemplateReport(checked=False), None
+        return inspect_template(path), version
     except (OSError, ValueError) as exc:
         return unreadable_report(exc), None
 
 
 def inspect_named_template(name, previous=None):
-    return _read_report(name, previous)[0]
+    return _read_report(name, previous or {})[0]
 
 
-def scan_template_reports(previous, *, task=None):
-    files = _list_files((".doc", ".docx"))
-    names = [name for name in files if name.lower().endswith(".docx")]
-    legacy = [name for name in files if name.lower().endswith(".doc")]
-    reports, cache, folders = {}, {}, {}
+def _read_reports(names, previous, task, *, cached_only=False):
+    reports, cache = {}, {}
     for index, name in enumerate(names):
         if task is not None:
             task.checkpoint()
-            task.report(index, len(names), f"Đang đọc mẫu {index + 1}/{len(names)}")
-        report, version = _read_report(name, previous, folders)
-        if report.readable:
+            if not cached_only:
+                task.report(index, len(names), f"Đang kiểm tra mẫu {index + 1}/{len(names)}")
+        report, version = _read_report(name, previous, cached_only=cached_only)
+        if version is not None and not report.retryable:
             cache[name] = (version, report)
         reports[name] = report
     if task is not None:
         task.checkpoint()
         task.report(len(names), len(names), "Đã đọc danh sách biểu mẫu")
+    return reports, cache
+
+
+def load_template_catalog(previous, *, task=None):
+    folders, names, legacy = _discover_templates(task)
+    reports, cache = _read_reports(names, previous, task, cached_only=True)
+    return folders, reports, cache, legacy
+
+
+def validate_templates(names, previous, *, task=None):
+    return _read_reports(names, previous, task)
+
+
+def scan_template_reports(previous, *, task=None):
+    _, names, legacy = _discover_templates(task)
+    reports, cache = validate_templates(names, previous, task=task)
     return reports, cache, legacy

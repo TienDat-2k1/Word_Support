@@ -285,6 +285,109 @@ def _check_template_double_click(window):
     item.setCheckState(0, expected)
 
 
+def _check_template_status(item, status, color):
+    assert not item.text(1)
+    assert item.data(1, Qt.ItemDataRole.UserRole) == color
+    assert item.data(1, Qt.ItemDataRole.AccessibleTextRole) == status
+    assert item.toolTip(1).splitlines()[0] == status
+
+
+def _check_nested_template_validation(window, app, templates, doc, output):
+    from src.services.task_service import TaskCancelled
+    from src.services.template_service import validate_templates
+    from src.ui_pyside import templates as actions
+
+    selected = window.selected_templates()
+    root = "Mẫu thử đa cấp"
+    branch = "/".join([root, *(f"Cấp {n}" for n in range(2, 11))])
+    deep = f"{branch}/Trùng tên.docx"
+    bad = f"{root}/Trùng tên.docx"
+    empty = f"{root}/Trống"
+    (templates / empty).mkdir(parents=True)
+    (templates / branch).mkdir(parents=True)
+    doc.save(templates / deep)
+    broken = Document()
+    broken.add_paragraph("Mốc: {{thời gian}")
+    broken.save(templates / bad)
+    with patch("src.ui_pyside.window.validate_templates", side_effect=TaskCancelled):
+        window.refresh_templates()
+    _check_template_status(window.template_items[bad], "Chưa kiểm tra", "pending")
+    assert window.template_groups[empty].childCount() == 0
+    assert window._validate_templates([bad, deep])
+
+    group = window.template_groups[root]
+    bad_item, deep_item = window.template_items[bad], window.template_items[deep]
+    assert deep_item.parent() == window.template_groups[branch]
+    states = Qt.CheckState
+    group.setCheckState(0, states.Checked)
+    assert deep_item.checkState(0) == bad_item.checkState(0) == states.Checked
+    deep_item.setCheckState(0, states.Unchecked)
+    assert group.checkState(0) == states.PartiallyChecked
+    group.setCheckState(0, states.Unchecked)
+    assert deep_item.checkState(0) == bad_item.checkState(0) == states.Unchecked
+
+    tree = window.templates
+    window.template_filter.setCurrentIndex(window.template_filter.findData("errors"))
+    assert not bad_item.isHidden() and deep_item.isHidden()
+    _check_template_status(bad_item, "Có lỗi · 1", "error")
+    index = tree.indexFromItem(bad_item, 1)
+    tree.scrollTo(index)
+    app.processEvents()
+    with patch.object(actions, "show_report", return_value=False) as details:
+        QTest.mouseDClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=tree.visualRect(index).center())
+    details.assert_called_once()
+    message = details.call_args.args[2]
+    assert bad in message and "{{thời gian}" in message and "Mốc:" in message
+    assert "Nội dung, đoạn 1" in message and "{{thời gian}}" in message
+    operations = dict(details.call_args.kwargs["actions"])
+    operations["Sao chép"]()
+    assert app.clipboard().text() == message
+    with patch.object(actions, "open_template") as opened, patch.object(actions, "open_template_folder") as folder:
+        operations["Mở bằng Word"]()
+        operations["Mở thư mục chứa mẫu"]()
+    opened.assert_called_once_with(window, bad, word=True)
+    folder.assert_called_once_with(window, bad)
+
+    window.template_filter.setCurrentIndex(0)
+    window.refresh_templates([bad, deep])
+    output = output / "Bỏ qua mẫu lỗi"
+    output.mkdir()
+
+    def answer(*args, **kwargs):
+        return kwargs.get("confirm_text") == "Bỏ qua mẫu lỗi"
+
+    with (
+        patch("src.ui_pyside.window.show_report", return_value=False) as preflight,
+        patch.object(QFileDialog, "getExistingDirectory") as choose,
+    ):
+        window.export()
+    assert preflight.call_args.kwargs["cancel_text"] == "Quay lại chỉnh sửa"
+    choose.assert_not_called()
+    with (
+        patch("src.ui_pyside.window.show_report", side_effect=answer),
+        patch.object(window, "_approve_export", return_value=True),
+        patch.object(window, "save_record", return_value=False),
+        patch.object(QFileDialog, "getExistingDirectory", return_value=str(output)),
+        patch.object(window, "_show_export_results", return_value=[]) as summary,
+    ):
+        window.export()
+    skipped, exported = summary.call_args.args[0]
+    assert skipped.name == bad and skipped.error.startswith("Đã bỏ qua")
+    assert exported.name == deep and exported.path and len(list(output.glob("*.docx"))) == 1
+
+    doc.save(templates / bad)
+    with (
+        patch.object(actions, "show_report", side_effect=[True, False]) as details,
+        patch("src.ui_pyside.window.validate_templates", wraps=validate_templates) as validate,
+    ):
+        actions.show_template_details(window, bad)
+    assert details.call_count == 2 and validate.call_args.args[0] == [bad]
+    _check_template_status(window.template_items[bad], "Hợp lệ · 2 trường", "valid")
+    (templates / deep).unlink()
+    (templates / bad).unlink()
+    window.refresh_templates(selected)
+
+
 def _check_long_template_name(window, app, templates, doc):
     group = templates / "Nhóm tên dài"
     group.mkdir()
@@ -327,8 +430,10 @@ def _check_long_template_name(window, app, templates, doc):
     rect = tree.visualItemRect(name)
     short_height = tree.visualItemRect(short).height()
     assert rect.height() > wide > short_height, (wide_column, tree.columnWidth(0), wide, rect.height(), short_height)
+    visible = tree.visualRect(tree.indexFromItem(name)).intersected(tree.viewport().rect())
+    assert not visible.isEmpty()
     QTest.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton,
-                     pos=QPoint(rect.left() + 70, rect.bottom() - 3))
+                     pos=QPoint(visible.center().x(), visible.bottom() - 3))
     assert window._current_template() == f"{group.name}/{filename}"
     def confirm(*args):
         assert args[-1] == QMessageBox.StandardButton.No
@@ -412,16 +517,22 @@ def _check_template_sets(window, work, output):
 
     window.template_search.setText("bo sung")
     assert window.template_items[short].isHidden()
+    selected_list = window.selected_template_list
+    assert selected_list.isVisible()
+    assert window.selected_template_heading.text() == "Biểu mẫu đã chọn (2)"
+    assert [selected_list.item(row).text() for row in range(selected_list.count())] == [grouped, short]
     panel = window.template_dock.widget()
     clear = next(button for button in panel.findChildren(QPushButton) if button.text() == "Bỏ chọn")
     clear.click()
     assert window.selected_templates() == []
+    assert selected_list.count() == 0 and window.selected_template_empty.isVisible()
     assert window.set_combo.currentIndex() == 0
     window.refresh_templates()
     assert window.selected_templates() == []
     select = next(button for button in panel.findChildren(QPushButton) if button.text() == "Chọn tất cả")
     select.click()
     assert window.selected_templates() == [grouped]
+    assert selected_list.item(0).text() == grouped
     window.set_combo.setCurrentIndex(window.set_combo.findData(active))
     assert window.selected_templates() == [grouped, short]
 
@@ -490,7 +601,7 @@ def _check_required_fields(window, app, output):
     window.edits["Mã riêng"].clear()
     assert window.completion_button.isEnabled()
     assert window.completion_button.text() == "Trường cần hoàn tất (2)"
-    assert window.template_items[short].text(1) == "Cần sửa 1"
+    _check_template_status(window.template_items[short], "Cần sửa 1", "warning")
 
     def jump(dialog):
         assert dialog.tree.topLevelItemCount() == 2
@@ -752,6 +863,7 @@ def main():
                 _check_templates(window, work, templates, doc)
                 _check_template_double_click(window)
                 _check_long_template_name(window, app, templates, doc)
+                _check_nested_template_validation(window, app, templates, doc, output)
                 _check_template_sets(window, work, output)
                 _check_required_fields(window, app, output)
                 _check_backup(window, work)

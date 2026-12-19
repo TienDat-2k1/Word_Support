@@ -1,4 +1,5 @@
 """Giao diện hồ sơ, biểu mẫu và xuất Word bằng Qt Widgets."""
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -6,14 +7,14 @@ from PySide6.QtCore import QByteArray, QEvent, QModelIndex, QSettings, QSignalBl
 from PySide6.QtGui import QAction, QActionGroup, QFont, QKeySequence
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QCompleter, QDialog, QDockWidget, QFileDialog, QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
-    QListView, QMainWindow, QMessageBox, QPushButton, QScrollArea, QSplitter, QStyle,
+    QListView, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPushButton, QScrollArea, QSplitter, QStyle,
     QToolButton, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from src.config import FROZEN, LOGS_DIR, OUTPUT_DIR, TEMPLATE_DIR, WORK_DIR, prepare_workspace
 from src.services.storage_service import Store
 from src.services.task_service import TaskCancelled
-from src.services.template_service import scan_template_reports, tpl_group, tpl_path
+from src.services.template_service import load_template_catalog, tpl_group, tpl_path, validate_templates
 from src.ui_pyside import templates as template_actions
 from src.ui_pyside.appearance import apply_palette, widget_styles
 from src.ui_pyside.messages import show_report
@@ -43,7 +44,9 @@ class MainWindow(QMainWindow):
         self.catalog_loaded = False
         self.reports = {}
         self.template_items = {}
+        self.template_groups = {}
         self.template_keys = {}
+        self.template_completion = {}
         self.selection_timer = QTimer(self)
         self.selection_timer.setSingleShot(True)
         self.selection_timer.timeout.connect(self._update_template_selection)
@@ -154,7 +157,7 @@ class MainWindow(QMainWindow):
         self.templates.setTextElideMode(Qt.TextElideMode.ElideNone)
         header = self.templates.header()
         header.setStretchLastSection(False)
-        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         header.sectionResized.connect(self.templates.scheduleDelayedItemsLayout)
         self.templates.itemChanged.connect(self._schedule_template_selection)
@@ -204,7 +207,22 @@ class MainWindow(QMainWindow):
         self.delete_template_button.setEnabled(False)
         self.delete_template_button.clicked.connect(self._delete_current_template)
         panel_layout.addWidget(self.delete_template_button)
+        self.selected_template_heading = self._heading("Biểu mẫu đã chọn (0)")
+        panel_layout.addWidget(self.selected_template_heading)
+        self.selected_template_empty = QLabel("Chưa chọn biểu mẫu.")
+        panel_layout.addWidget(self.selected_template_empty)
+        self.selected_template_list = QListWidget()
+        self.selected_template_list.setAccessibleName("Biểu mẫu đã chọn theo thứ tự xuất")
+        self.selected_template_list.setAlternatingRowColors(True)
+        self.selected_template_list.setWordWrap(True)
+        self.selected_template_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.selected_template_list.setResizeMode(QListView.ResizeMode.Adjust)
+        self.selected_template_list.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.selected_template_list.setMaximumHeight(self.fontMetrics().lineSpacing() * 5 + 8)
+        self.selected_template_list.hide()
+        panel_layout.addWidget(self.selected_template_list)
         self.templates.fileDoubleClicked.connect(lambda name: template_actions.open_template(self, name))
+        self.templates.statusDoubleClicked.connect(lambda name: template_actions.show_template_details(self, name))
         self.template_dock = QDockWidget("Biểu mẫu Word", self)
         self.template_dock.setWidget(panel)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.template_dock)
@@ -268,7 +286,9 @@ class MainWindow(QMainWindow):
             ("Mở để chỉnh sửa", self._open_current_template),
             ("Đổi tên mẫu…", lambda: template_actions.rename_template(self, self._current_template())),
             ("Chuyển nhóm…", lambda: template_actions.move_template(self, self._current_template())),
-            ("Kiểm tra biểu mẫu…", lambda: template_actions.check_templates(self)),
+            ("Kiểm tra biểu mẫu đang chọn…", lambda: template_actions.check_templates(self)),
+            ("Kiểm tra toàn bộ biểu mẫu…", lambda: template_actions.check_templates(self, all_templates=True)),
+            ("Mở thư mục chứa mẫu", lambda: template_actions.open_template_folder(self, self._current_template())),
             ("Mở thư mục biểu mẫu", lambda: template_actions.open_template_folder(self)),
             ("Sao lưu biểu mẫu và hồ sơ…", self._save_backup),
         ):
@@ -539,13 +559,14 @@ class MainWindow(QMainWindow):
         self.delete_template_button.setEnabled(has_file)
         self.delete_template_action.setEnabled(has_file)
         name = self._current_template()
-        self.required_fields_action.setEnabled(bool(name and self.reports[name].readable and not self.store.load_error))
+        self.required_fields_action.setEnabled(bool(name and self.reports[name].checked
+                                                   and self.reports[name].readable and not self.store.load_error))
 
     def _configure_required_fields(self):
         from src.ui_pyside.required_fields import RequiredFieldsDialog
 
         name = self._current_template()
-        if not name or not self.reports[name].readable or self.store.load_error:
+        if not name or not self.required_fields_action.isEnabled():
             return
         rules = self.store.template_required_fields.copy()
         dialog = RequiredFieldsDialog(self, name, self.reports[name].fields, rules.get(name, ()))
@@ -570,7 +591,8 @@ class MainWindow(QMainWindow):
         from src.services.template_validation_service import check_required_fields
 
         return {name: issues for name, fields in rules.items()
-                if name in self.reports and (issues := check_required_fields(self.reports[name], values, fields))}
+                if name in self.reports and self.reports[name].checked
+                and (issues := check_required_fields(self.reports[name], values, fields))}
 
     def _update_completion_status(self, values):
         issues = self._completion_issues(values)
@@ -578,15 +600,33 @@ class MainWindow(QMainWindow):
         count = sum(len(issues.get(name, ())) for name in selected)
         self.completion_button.setText(f"Trường cần hoàn tất ({count})")
         self.completion_button.setEnabled(bool(count))
+        counts = {name: len(items) for name, items in issues.items()}
+        changed = [name for name in counts.keys() | self.template_completion.keys()
+                   if counts.get(name) != self.template_completion.get(name) and name in self.template_items]
+        self.template_completion = counts
+        if changed:
+            self._update_template_statuses(counts, changed)
+
+    def _update_template_statuses(self, required_counts, names=None):
         with QSignalBlocker(self.templates):
-            for name, item in self.template_items.items():
+            for name in self.template_items if names is None else names:
+                item = self.template_items[name]
                 report = self.reports[name]
-                if name in issues:
-                    status = f"Cần sửa {len(issues[name])}"
+                if not report.checked:
+                    status, color = "Chưa kiểm tra", "pending"
+                elif not report.readable:
+                    status, color = "Không thể đọc file", "error"
+                elif report.errors:
+                    status, color = f"Có lỗi · {len(report.errors)}", "error"
+                elif report.issues:
+                    status, color = f"Cảnh báo · {len(report.issues)}", "warning"
+                elif name in required_counts:
+                    status, color = f"Cần sửa {required_counts[name]}", "warning"
                 else:
-                    status = "Có lỗi" if report.errors else f"{len(report.fields)} trường"
-                if item.text(1) != status:
-                    item.setText(1, status)
+                    status, color = f"Hợp lệ · {len(report.fields)} trường", "valid"
+                item.setData(1, Qt.ItemDataRole.UserRole, color)
+                item.setData(1, Qt.ItemDataRole.AccessibleTextRole, status)
+                item.setToolTip(1, f"{status}\nNhấp đúp để xem chi tiết hoặc kiểm tra lại.")
 
     def _show_completion(self):
         issues = self._completion_issues(self._snapshot()[1])
@@ -611,7 +651,7 @@ class MainWindow(QMainWindow):
         template_actions.remove_template(self, self._current_template())
 
     def _open_current_template(self):
-        template_actions.open_template(self, self._current_template())
+        template_actions.open_template(self, self._current_template(), word=True)
 
     def _filter_templates(self, *, expand_matches=False):
         query = fold(self.template_search.text().strip())
@@ -622,12 +662,12 @@ class MainWindow(QMainWindow):
                       or (mode == "errors" and not self.reports[name].errors))
             if item.isHidden() != hidden:
                 item.setHidden(hidden)
-        for index in range(self.templates.topLevelItemCount()):
-            group = self.templates.topLevelItem(index)
-            if group.childCount():
-                group.setHidden(all(group.child(row).isHidden() for row in range(group.childCount())))
-                if expand_matches and query and not group.isHidden():
-                    group.setExpanded(True)
+        for name, group in reversed(self.template_groups.items()):
+            has_match = any(not group.child(row).isHidden() for row in range(group.childCount()))
+            folder_match = mode == "all" and query in fold(name)
+            group.setHidden(not (has_match or folder_match))
+            if expand_matches and query and not group.isHidden():
+                group.setExpanded(True)
         self._update_template_actions()
 
     def _reload_template_sets(self):
@@ -649,6 +689,7 @@ class MainWindow(QMainWindow):
         missing = sum(path not in self.reports for path in self._active_template_paths()) if self.catalog_loaded else 0
         self.set_notice.setText(f"Bộ đang thiếu {missing} mẫu. Mở Sửa bộ đang chọn để xem." if missing else "")
         self.set_notice.setVisible(bool(missing))
+        self._refresh_selected_template_list()
 
     def _choose_template_set(self):
         self.store.active_template_set = self.set_combo.currentData()
@@ -722,18 +763,66 @@ class MainWindow(QMainWindow):
             return [path for path in paths if path in selected]
         return checked
 
-    def _schedule_template_selection(self, _item, column):
-        if column == 0:
-            self.selection_timer.start(0)
+    def _refresh_selected_template_list(self):
+        paths = self.selected_templates()
+        view = self.selected_template_list
+        if paths == [view.item(row).text() for row in range(view.count())]:
+            return
+        view.clear()
+        for path in paths:
+            item = QListWidgetItem(path, view)
+            item.setToolTip(path)
+        self.selected_template_heading.setText(f"Biểu mẫu đã chọn ({len(paths)})")
+        self.selected_template_empty.setVisible(not paths)
+        view.setVisible(bool(paths))
+
+    def _schedule_template_selection(self, item, column):
+        if column != 0:
+            return
+        if item.data(0, Qt.ItemDataRole.UserRole) is None:
+            state = item.checkState(0)
+            with QSignalBlocker(self.templates):
+                pending = [item]
+                while pending:
+                    parent = pending.pop()
+                    for index in range(parent.childCount()):
+                        child = parent.child(index)
+                        if child.data(0, Qt.ItemDataRole.CheckStateRole) is not None:
+                            child.setCheckState(0, state)
+                            pending.append(child)
+        with QSignalBlocker(self.templates):
+            parent = item.parent()
+            while parent is not None:
+                self._sync_template_group(parent)
+                parent = parent.parent()
+        self.selection_timer.start(0)
+
+    @staticmethod
+    def _sync_template_group(group):
+        states = set()
+        for index in range(group.childCount()):
+            child = group.child(index)
+            if child.data(0, Qt.ItemDataRole.CheckStateRole) is not None:
+                states.add(child.checkState(0))
+        if states:
+            state = next(iter(states)) if len(states) == 1 else Qt.CheckState.PartiallyChecked
+            group.setCheckState(0, state)
+
+    def _sync_template_groups(self):
+        with QSignalBlocker(self.templates):
+            for group in reversed(self.template_groups.values()):
+                self._sync_template_group(group)
 
     def _update_template_selection(self):
         self.selection_timer.stop()
+        self._sync_template_groups()
         if self.store.active_template_set:
             available = {path for path in self._active_template_paths() if path in self.template_items}
             if available != set(self._checked_template_paths()):
                 self.set_combo.setCurrentIndex(0)
         _, self.draft_values = self._snapshot()
         self._render_fields()
+        self._refresh_selected_template_list()
         if self.template_filter.currentData() == "selected":
             self._filter_templates()
 
@@ -798,8 +887,8 @@ class MainWindow(QMainWindow):
             selected = self.selected_templates()
         selected = set(self._active_template_paths() or selected)
         try:
-            reports, cache, legacy = self._run_task("Đang đọc biểu mẫu…", scan_template_reports,
-                                                    self.report_cache)
+            folders, reports, cache, legacy = self._run_task(
+                "Đang quét thư mục biểu mẫu…", load_template_catalog, self.report_cache)
         except TaskCancelled:
             self.statusBar().showMessage("Đã hủy đọc biểu mẫu")
             return
@@ -808,36 +897,62 @@ class MainWindow(QMainWindow):
             return
         self.reports, self.report_cache = reports, cache
         self.catalog_loaded = True
-        collapsed_groups = set()
-        for index in range(self.templates.topLevelItemCount()):
-            item = self.templates.topLevelItem(index)
-            if item.childCount() and not item.isExpanded():
-                collapsed_groups.add(item.text(0))
+        current = self._current_template()
+        collapsed_groups = {name for name, group in self.template_groups.items() if not group.isExpanded()}
+        by_folder = defaultdict(list)
+        for name in reports:
+            by_folder[tpl_group(name)].append(name)
         with QSignalBlocker(self.templates):
             self.templates.clear()
             self.template_items.clear()
             self.template_keys.clear()
-            groups = {}
-            for name, report in reports.items():
-                group = tpl_group(name)
-                if group and group not in groups:
-                    header = groups[group] = QTreeWidgetItem(self.templates, [group])
-                    header.setFlags(header.flags() | Qt.ItemFlag.ItemIsAutoTristate)
-                    header.setCheckState(0, Qt.CheckState.Unchecked)
-                status = "Có lỗi" if report.errors else f"{len(report.fields)} trường"
-                item = QTreeWidgetItem(groups.get(group, self.templates), [name.rsplit("/", 1)[-1], status])
-                item.setCheckState(0, Qt.CheckState.Checked if name in selected else Qt.CheckState.Unchecked)
-                item.setToolTip(0, name)
-                item.setData(0, Qt.ItemDataRole.UserRole, name)
-                self.template_items[name] = item
-                self.template_keys[name] = fold(name)
-            for name, group in groups.items():
+            self.template_groups.clear()
+            for name in by_folder[""]:
+                self._add_template_item(self.templates, name, selected)
+            for folder in folders:
+                parent = self.template_groups.get(tpl_group(folder), self.templates)
+                group = self.template_groups[folder] = QTreeWidgetItem(parent, [folder.rsplit("/", 1)[-1]])
+                group.setToolTip(0, folder)
+                for name in by_folder[folder]:
+                    self._add_template_item(group, name, selected)
+            for name, group in self.template_groups.items():
                 group.setExpanded(name not in collapsed_groups)
+            if current in self.template_items:
+                self.templates.setCurrentItem(self.template_items[current])
+        self.templates.set_folder_depth(max((folder.count("/") + 1 for folder in folders), default=0))
         self._filter_templates()
         self._update_template_selection()
+        self._update_template_statuses(self.template_completion)
         self._update_template_set_notice()
+        pending = [name for name, report in reports.items() if not report.checked or report.retryable]
+        if pending and not self._validate_templates(pending):
+            return
         if legacy:
             self.statusBar().showMessage(f"Có {len(legacy)} mẫu DOC cần chuyển sang DOCX")
+
+    def _add_template_item(self, parent, name, selected):
+        item = QTreeWidgetItem(parent, [name.rsplit("/", 1)[-1]])
+        item.setCheckState(0, Qt.CheckState.Checked if name in selected else Qt.CheckState.Unchecked)
+        item.setToolTip(0, name)
+        item.setData(0, Qt.ItemDataRole.UserRole, name)
+        self.template_items[name] = item
+        self.template_keys[name] = fold(name)
+
+    def _validate_templates(self, names):
+        try:
+            reports, cache = self._run_task("Đang kiểm tra biểu mẫu…", validate_templates,
+                                            names, self.report_cache)
+        except TaskCancelled:
+            self.statusBar().showMessage("Đã hủy kiểm tra biểu mẫu")
+            return False
+        for name in reports:
+            self.report_cache.pop(name, None)
+        self.report_cache.update(cache)
+        self.reports.update(reports)
+        self._filter_templates()
+        self._update_template_selection()
+        self._update_template_statuses(self.template_completion, names)
+        return True
 
     def add_template(self):
         template_actions.add_templates(self)
@@ -857,7 +972,7 @@ class MainWindow(QMainWindow):
         return show_report(self, "Kiểm tra trước khi xuất Word", "\n\n".join(details), confirm=True)
 
     def export(self):
-        from src.services.export_service import check_export, export_batch
+        from src.services.export_service import ExportResult, check_export, export_batch
 
         missing = []
         for path in self._active_template_paths():
@@ -875,6 +990,7 @@ class MainWindow(QMainWindow):
         if not pending:
             QMessageBox.information(self, "Chọn biểu mẫu", "Chọn ít nhất một mẫu để xuất Word.")
             return
+        export_order = pending
         name, values = self._snapshot()
         required_fields = self.store.template_required_fields
         results, output, notice = {}, None, ""
@@ -885,6 +1001,23 @@ class MainWindow(QMainWindow):
             except TaskCancelled:
                 self.statusBar().showMessage("Đã hủy kiểm tra trước khi xuất")
                 return
+            blocked = {template: report for template, report in reports.items() if report.errors}
+            if blocked:
+                details = "\n\n".join(template_actions._report_text(template, report)
+                                      for template, report in blocked.items())
+                if len(blocked) == len(reports):
+                    show_report(self, "Không có biểu mẫu có thể xuất", details)
+                    return
+                if not show_report(
+                    self, "Biểu mẫu lỗi trước khi xuất",
+                    f"{len(blocked)} mẫu có lỗi. Có thể bỏ qua các mẫu này và xuất các mẫu còn lại.\n\n{details}",
+                    confirm=True, confirm_text="Bỏ qua mẫu lỗi", cancel_text="Quay lại chỉnh sửa",
+                ):
+                    return
+                for template, report in blocked.items():
+                    results[template] = ExportResult(template, error="Đã bỏ qua. " + report.errors[0].message)
+                pending = [template for template in pending if template not in blocked]
+                reports = {template: reports[template] for template in pending}
             incomplete = {template: report.required_issues for template, report in reports.items()
                           if report.required_issues}
             if incomplete:
@@ -910,7 +1043,8 @@ class MainWindow(QMainWindow):
                                      output, approved, required_fields, stop_after_file=True)
             self.store.out_dir = "Output" if Path(output).resolve() == OUTPUT_DIR else output
             results.update((row.name, row) for row in attempt)
-            pending = self._show_export_results(list(results.values()), output, notice)
+            pending = self._show_export_results([results[path] for path in export_order if path in results],
+                                                output, notice)
 
     def _show_export_results(self, rows, output, notice=""):
         from src.ui_pyside.export_dialog import show_export_results

@@ -2,6 +2,10 @@
 
 ## Chưa phát hành
 
+- Hiển thị cây biểu mẫu nhiều cấp, đồng bộ dấu chọn trong thư mục và lưu đường dẫn phân biệt các mẫu trùng tên.
+- Báo từng lỗi thẻ Word theo vị trí, hỗ trợ mở mẫu để sửa, kiểm tra lại và bỏ qua mẫu lỗi trước khi xuất.
+- Hiển thị trạng thái kiểm tra bằng chấm màu, kèm chi tiết khi rê chuột.
+
 - Thêm bản Windows Portable x64 với EXE PyInstaller và thư mục biểu mẫu, dữ liệu, đầu ra và cấu hình cạnh ứng dụng.
 - Thêm thao tác đổi tên mẫu, giữ các tham chiếu khi đổi tên hoặc chuyển nhóm và lưu mẫu đã xóa trong `Backups/Deleted Templates`.
 - Thêm quy trình build Portable, kiểm thử EXE từ ZIP và hướng dẫn nâng cấp giữ hồ sơ, mẫu và tệp đã xuất.
@@ -11,6 +15,10 @@
 - Tăng tốc khởi động, tìm hồ sơ và kiểm tra mẫu trước khi xuất. Dùng JSON gọn hơn và tiếp tục đọc được các tệp dữ liệu đã lưu.
 - Thêm tiến trình và khả năng dừng khi thêm nhiều mẫu. Cho phép hủy sao lưu, khôi phục và chuẩn bị tệp Excel trước bước ghi kết quả.
 - Chuẩn hóa thông báo lỗi tệp bằng tiếng Việt và thêm chẩn đoán qua `--verbose` với số lượng xử lý và loại lỗi.
+
+## 1.3.3
+
+- Hiển thị số lượng và danh sách biểu mẫu đã tick bên dưới cây biểu mẫu, theo thứ tự xuất Word.
 
 ## 1.3.2
 

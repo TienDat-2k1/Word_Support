@@ -49,6 +49,20 @@ class BackupTests(unittest.TestCase):
                 archive.writestr(item, data)
             archive.writestr(name, payload)
 
+    def test_round_trip_nested_template_with_saved_rules(self):
+        name = "Nhóm/Phụ lục/Cấp 3/Cấp 4/Mẫu.docx"
+        path = self.source / "Templates" / name
+        path.parent.mkdir(parents=True)
+        Document().save(path)
+        store = Store(self.source / "data.json")
+        store.save_template_sets({"Bộ nhiều cấp": [name]}, "Bộ nhiều cấp")
+        store.save_required_fields({name: ["Mã"]})
+        create_backup(self.source, self.archive)
+        preview = preview_backup(self.archive)
+        restore_backup(self.archive, self.target, preview)
+        self.assertEqual((self.target / "Templates" / name).read_bytes(), path.read_bytes())
+        self.assertEqual(Store(self.target / "data.json").template_required_fields, {name: ["Mã"]})
+
     def test_round_trip_records_selections_and_templates_on_clean_workspace(self):
         stored = self.write_source("du_lieu.json")
         group = self.source / "Templates" / "Nhóm"

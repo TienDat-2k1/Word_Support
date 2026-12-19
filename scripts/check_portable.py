@@ -199,15 +199,23 @@ def check_portable(archive, startup_runs=3):
         diagnose(exe, cwd, "legacy", records=1, data_error=False, templates=0)
         require(legacy.read_bytes() == original_legacy, "Ứng dụng sửa kho JSON cũ khi đọc.")
         legacy.unlink()
-        group = templates / "Nhóm thử"
-        group.mkdir()
+        group = templates.joinpath(*(f"Cấp {level}" for level in range(1, 11)))
+        group.mkdir(parents=True)
         sample = group / "Mẫu tiếng Việt.docx"
         save_template(sample, ["Tên"])
         (group / "~$Bỏ qua.docx").write_bytes(b"Word temp")
         corrupt = group / "Mẫu hỏng.docx"
         corrupt.write_bytes(b"Not a Word document")
         data.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
-        diagnose(exe, cwd, "added", templates=2, readable_templates=1, template_fields=1, records=1)
+        diagnose(exe, cwd, "added", templates=2, readable_templates=1, template_fields=1,
+                 template_errors=0, template_depth=10, records=1)
+        broken = Document()
+        paragraph = broken.add_table(rows=1, cols=1).cell(0, 0).paragraphs[0]
+        paragraph.add_run("{{Thời ").bold = True
+        paragraph.add_run("gian}")
+        broken.save(sample)
+        diagnose(exe, cwd, "invalid", templates=2, readable_templates=1, template_fields=0,
+                 template_errors=1, template_depth=10, records=1)
         save_template(sample, ["Tên", "Mã"])
         renamed = templates / "Đổi tên.docx"
         sample.rename(renamed)

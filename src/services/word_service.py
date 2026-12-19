@@ -50,14 +50,26 @@ def date_part(value, part):
 # ------------------------------------------------------------ duyệt đoạn văn
 def iter_paragraphs(container):
     """Duyệt mọi đoạn văn, kể cả trong bảng (lồng nhau)."""
+    for _, paragraph in iter_located_paragraphs(container):
+        yield paragraph
+
+
+def iter_located_paragraphs(container, parent=""):
+    paragraph_number = table_number = 0
     for item in container.iter_inner_content():
         if not isinstance(item, Table):
-            yield item
+            paragraph_number += 1
+            yield f"{parent}đoạn {paragraph_number}", item
             continue
-        # Duyệt ô XML một lần, kể cả khi ô trải qua nhiều cột hoặc hàng.
-        for cell in item._tbl.iter_tcs():
-            if cell.vMerge != "continue":
-                yield from iter_paragraphs(BlockItemContainer(cell, item))
+        table_number += 1
+        table = f"{parent}{'bảng' if parent else 'Bảng'} {table_number}"
+        for row_number, row in enumerate(item._tbl.tr_lst, 1):
+            column = row.grid_before + 1
+            for cell in row.tc_lst:
+                if cell.vMerge != "continue":
+                    location = f"{table}, hàng {row_number}, cột {column}, "
+                    yield from iter_located_paragraphs(BlockItemContainer(cell, item), location)
+                column += cell.grid_span
 
 
 def iter_document_containers(doc):

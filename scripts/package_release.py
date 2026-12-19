@@ -104,7 +104,7 @@ def package_release(root, app, destination, scratch, source_cache, version):
     for folder in ("Templates", "Output", "Backups", "Logs"):
         (app / folder).mkdir()
     (app / "Templates" / "README.txt").write_text(
-        "Đặt các tệp .docx tại đây hoặc trong một thư mục con. Nhấn F5 trong Word Support.\n",
+        "Đặt các tệp .docx tại đây hoặc trong các thư mục con nhiều cấp. Nhấn F5 trong Word Support.\n",
         encoding="utf-8-sig",
     )
     (app / "data.json").write_bytes(b"{}\n")

@@ -1,26 +1,28 @@
 """Chọn nhóm, kiểm tra và cập nhật các tệp biểu mẫu."""
+import os
 from pathlib import Path
+from subprocess import list2cmdline
 
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
+from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QMessageBox
 
 from src.config import BACKUP_DIR
-from src.services.task_service import TaskCancelled
-from src.services.template_service import all_groups, tpl_folder, tpl_group, tpl_path
+from src.services.template_service import tpl_folder, tpl_group, tpl_path
 from src.ui_pyside.messages import show_report
 from src.utils.file_utils import file_error_message, reserve_path, safe_filename
 
 
 def _group(window, current=""):
-    choices = ["", *all_groups()]
+    choices = ["", *window.template_groups]
     value, accepted = QInputDialog.getItem(window, "Nhóm biểu mẫu",
-                                          "Chọn hoặc nhập nhóm. Để trống để lưu ở thư mục chính.",
+                                          "Chọn hoặc nhập đường dẫn nhóm (dùng / giữa các cấp). "
+                                          "Để trống để lưu ở thư mục chính.",
                                           choices, choices.index(current) if current in choices else 0, True)
     if not accepted:
         return None
     value = value.strip()
-    if value and safe_filename(value) != value:
+    if value and value not in choices and any(safe_filename(part) != part for part in value.split("/")):
         raise ValueError("Tên nhóm không hợp lệ.")
     return value
 
@@ -76,13 +78,14 @@ def add_templates(window):
         show_report(window, "Kết quả thêm biểu mẫu", "\n".join(errors))
 
 
-def open_template_folder(window):
+def open_template_folder(window, name=None):
     try:
-        folder = tpl_folder()
-        folder.mkdir(parents=True, exist_ok=True)
+        folder = tpl_path(name).parent if name else tpl_folder()
+        if not name:
+            folder.mkdir(parents=True, exist_ok=True)
         if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
             raise OSError("Không mở được thư mục trong trình quản lý tệp.")
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         QMessageBox.warning(window, "Không mở được thư mục biểu mẫu", file_error_message(exc))
 
 
@@ -176,40 +179,84 @@ def remove_template(window, name):
     window.statusBar().showMessage(f"Đã chuyển mẫu vào {reserved.parent}")
 
 
-def open_template(window, name):
+def open_template(window, name, *, word=False):
     if not name:
         return
     try:
         path = tpl_path(name)
-        if not path.is_file() or not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
+        if not path.is_file():
+            raise OSError("Kiểm tra lại tệp và ứng dụng Word trên máy.")
+        if word and os.name == "nt":
+            os.startfile("winword.exe", "open", list2cmdline([str(path)]))
+        elif not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
             raise OSError("Kiểm tra lại tệp và ứng dụng Word trên máy.")
     except (OSError, ValueError) as exc:
         QMessageBox.warning(window, "Không mở được mẫu", file_error_message(exc))
 
 
-def check_templates(window):
-    from src.services.export_service import check_export
-    from src.services.template_validation_service import SCOPE
+def _report_text(name, report, required=()):
+    lines = [f"Biểu mẫu: {name.rsplit('/', 1)[-1]}", f"Đường dẫn: {name}"]
+    if not report.checked:
+        lines.append("Chưa kiểm tra.")
+    elif not report.readable:
+        lines.append("Không thể đọc file.")
+    else:
+        lines.append(f"{len(report.fields)} trường dữ liệu")
+    for index, issue in enumerate(report.issues, 1):
+        kind = "Lỗi" if issue.error else "Cảnh báo"
+        lines.extend(("", f"{kind} {index:02d}", f"Loại: {issue.message}", f"Vị trí: {issue.location}"))
+        if issue.raw:
+            lines.extend((f"Nội dung: {issue.raw}", f"Đoạn văn: {issue.excerpt}",
+                          f"Đề xuất: {issue.suggestion}"))
+    lines.extend(f"Bắt buộc · {issue.location} — {issue.message}" for issue in report.required_issues)
+    optional = [field for field in report.missing if field not in required]
+    if optional:
+        lines.append("Trường trống — " + ", ".join(optional))
+    return "\n".join(lines)
 
-    names = window.selected_templates() or list(window.reports)
+
+def show_template_details(window, name):
+    from src.services.template_validation_service import SCOPE, check_values
+
+    while name in window.reports:
+        report = window.reports[name]
+        required = window.store.template_required_fields.get(name, ())
+        if report.checked:
+            report = check_values(report, window._snapshot()[1], required)
+        message = _report_text(name, report, required) + "\n\n" + SCOPE
+        recheck = show_report(
+            window, "Chi tiết kiểm tra biểu mẫu", message, confirm=True,
+            confirm_text="Kiểm tra lại", cancel_text="Đóng",
+            actions=(
+                ("Mở bằng Word", lambda: open_template(window, name, word=True)),
+                ("Mở thư mục chứa mẫu", lambda: open_template_folder(window, name)),
+                ("Sao chép", lambda: QApplication.clipboard().setText(message)),
+            ),
+        )
+        if not recheck or not window._validate_templates([name]):
+            return
+
+
+def check_templates(window, *, all_templates=False):
+    from src.services.template_validation_service import SCOPE, check_values
+
+    names = list(window.reports) if all_templates else window.selected_templates()
+    if not names and not all_templates and (current := window._current_template()):
+        names = [current]
     if not names:
-        QMessageBox.information(window, "Chưa có mẫu", "Thêm một tệp Word để kiểm tra.")
+        QMessageBox.information(window, "Chưa chọn mẫu", "Chọn biểu mẫu hoặc nhấn F5 để cập nhật danh sách.")
         return
-    try:
-        reports = window._run_task("Đang kiểm tra biểu mẫu…", check_export, names, window._snapshot()[1],
-                                   window.store.template_required_fields, window.report_cache)
-    except TaskCancelled:
+    if not window._validate_templates(names):
         return
-    lines = [SCOPE, ""]
-    for name, report in reports.items():
-        lines.append(name)
-        lines.extend(f"  {'Lỗi' if issue.error else 'Lưu ý'} · {issue.location} — {issue.message}"
-                     for issue in report.issues)
-        lines.extend(f"  Bắt buộc · {issue.location} — {issue.message}" for issue in report.required_issues)
-        optional = [field for field in report.missing if field not in window.store.template_required_fields.get(name, ())]
-        if optional:
-            lines.append("  Trường trống — " + ", ".join(optional))
-        if not report.issues and not report.missing and not report.required_issues:
-            lines.append("  Hợp lệ")
-        lines.append("")
-    show_report(window, "Kiểm tra biểu mẫu", "\n".join(lines))
+    if len(names) == 1:
+        show_template_details(window, names[0])
+        return
+    values = window._snapshot()[1]
+    rules = window.store.template_required_fields
+    lines = [SCOPE]
+    for name in names:
+        required = rules.get(name, ())
+        lines.append(_report_text(name, check_values(window.reports[name], values, required), required))
+    message = "\n\n".join(lines)
+    show_report(window, "Kiểm tra biểu mẫu", message,
+                actions=(("Sao chép", lambda: QApplication.clipboard().setText(message)),))

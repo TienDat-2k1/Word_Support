@@ -10,6 +10,7 @@ from docx.oxml.ns import qn
 
 from src.services import converter_service, template_service
 from src.services.export_service import check_export, export_batch
+from src.services.storage_service import Store
 from src.services.template_validation_service import check_values, inspect_template
 
 
@@ -30,8 +31,114 @@ class WordExportTests(unittest.TestCase):
         doc = Document()
         doc.add_paragraph(content)
         path = self.templates / name
+        path.parent.mkdir(parents=True, exist_ok=True)
         doc.save(path)
         return path
+
+    def test_recursive_catalog_cache_and_persisted_paths(self):
+        names = ["Mẫu.docx"]
+        for depth in (1, 2, 3, 5, 10):
+            folders = "/".join(f"Cấp {i}" for i in range(1, depth + 1))
+            names.append(f"{folders}/Mẫu.docx")
+        for number, name in enumerate(names):
+            self.make_doc(name, "{{Mã %d}}" % number)
+        deep = names[-1]
+        root = self.templates / "Cấp 1"
+        (root / "Trống").mkdir()
+        (root / "~$Đang mở.docx").touch()
+        (root / "Mẫu cũ.doc").touch()
+        corrupt = root / "Hỏng.docx"
+        corrupt.write_bytes(b"corrupt")
+        store = Store(self.root / "data.json")
+        store.save_template_sets({"Bộ nhiều cấp": [deep, names[1]]}, "Bộ nhiều cấp")
+        store.save_required_fields({deep: ["Mã 5"]})
+        self.assertEqual(Store(store.path).template_required_fields, {deep: ["Mã 5"]})
+        self.assertEqual(Store(store.path).template_sets, {"Bộ nhiều cấp": [deep, names[1]]})
+
+        folders, pending, _, legacy = template_service.load_template_catalog({})
+        self.assertIn("Cấp 1/Trống", folders)
+        self.assertEqual(legacy, ["Cấp 1/Mẫu cũ.doc"])
+        self.assertEqual(set(pending), {*names, "Cấp 1/Hỏng.docx"})
+        self.assertFalse(any(report.checked for report in pending.values()))
+        reports, cache = template_service.validate_templates(pending, {})
+        self.assertEqual([reports[name].fields for name in names], [(f"Mã {i}",) for i in range(6)])
+        self.assertFalse(reports["Cấp 1/Hỏng.docx"].readable)
+        with patch("src.services.template_validation_service.inspect_template", wraps=inspect_template) as scan:
+            _, cached, _, _ = template_service.load_template_catalog(cache)
+            self.assertEqual(cached, reports)
+            scan.assert_not_called()
+            self.make_doc(deep, "{{Mới}} {{Thêm}}")
+            (self.templates / names[0]).unlink()
+            moved = "Cấp 1/Trống/Đổi tên.docx"
+            (self.templates / names[1]).rename(self.templates / moved)
+            self.make_doc("Thêm.docx", "{{Thêm}}")
+            reports, cache, _ = template_service.scan_template_reports(cache)
+            self.assertEqual({call.args[0] for call in scan.call_args_list},
+                             {self.templates / name for name in (deep, moved, "Thêm.docx")})
+            self.assertNotIn(names[0], cache)
+            self.assertNotIn(names[1], reports)
+            self.assertEqual(reports[deep].fields, ("Mới", "Thêm"))
+        for invalid in ("../Mẫu.docx", "Cấp 1/../../Mẫu.docx", "Cấp 1//Mẫu.docx", "C:/Mẫu.docx"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                template_service.tpl_path(invalid)
+        source = (self.templates / deep).read_bytes()
+        result, = export_batch([deep], {"Mới": "một", "Thêm": "hai"}, "A", self.out, {})
+        self.assertIsNone(result.error)
+        self.assertEqual(Document(result.path).paragraphs[0].text, "một hai")
+        self.assertEqual((self.templates / deep).read_bytes(), source)
+
+    def test_reports_each_malformed_tag_with_coordinates_and_suggestion(self):
+        doc = Document()
+        paragraph = doc.add_paragraph("Biểu mẫu: ")
+        paragraph.add_run("{{Họ và").bold = True
+        paragraph.add_run(" tên}} {{Họ và tên}}; {{}}; {{{Thừa}}; {Thiếu mở}}")
+        doc.add_paragraph("Thời gian {{thời gian")
+        doc.add_paragraph("Ghi chú: thời gian}}")
+        doc.add_paragraph("{{Ngoài {{Trong}} ở đây}} / {{Ngày|xyz}} / {ghi chú}")
+        doc.add_table(rows=1, cols=1)
+        table = doc.add_table(rows=3, cols=3)
+        table.cell(2, 0).merge(table.cell(2, 1)).text = "{{Họ và tên}"
+        nested = table.cell(2, 2).add_table(rows=1, cols=1)
+        nested.cell(0, 0).text = "{{Mã|}}"
+        doc.sections[0].header.paragraphs[0].text = "{{Tiêu đề}"
+        doc.sections[0].footer.paragraphs[0].text = "{{Chân trang}}"
+        host = doc.add_paragraph()
+        drawing = OxmlElement("w:drawing")
+        box = OxmlElement("w:txbxContent")
+        box_paragraph = OxmlElement("w:p")
+        for content in ("{{Hộp", " chữ}}"):
+            run = OxmlElement("w:r")
+            text = OxmlElement("w:t")
+            text.text = content
+            run.append(text)
+            box_paragraph.append(run)
+        box.append(box_paragraph)
+        drawing.append(box)
+        host.add_run()._r.append(drawing)
+        path = self.templates / "Mẫu lỗi.docx"
+        doc.save(path)
+
+        report = inspect_template(path)
+        self.assertEqual(report.fields, ("Họ và tên", "Chân trang"))
+        errors = {issue.raw: issue for issue in report.errors}
+        self.assertEqual(len(report.errors), 11)
+        for raw, suggestion, place in (
+            ("{{}}", "{{tên trường}}", "Nội dung, đoạn 1"),
+            ("{{{Thừa}}", "{{Thừa}}", "Nội dung, đoạn 1"),
+            ("{Thiếu mở}}", "{{Thiếu mở}}", "Nội dung, đoạn 1"),
+            ("{{thời gian", "{{thời gian}}", "Nội dung, đoạn 2"),
+            ("thời gian}}", "{{thời gian}}", "Nội dung, đoạn 3"),
+            ("{{Ngoài {{Trong}} ở đây}}", "{{Trong}}", "Nội dung, đoạn 4"),
+            ("{{Ngày|xyz}}", "{{Ngày}}", "Nội dung, đoạn 4"),
+            ("{{Họ và tên}", "{{Họ và tên}}", "Nội dung, Bảng 2, hàng 3, cột 1, đoạn 1"),
+            ("{{Mã|}}", "{{Mã}}", "Nội dung, Bảng 2, hàng 3, cột 3, bảng 1, hàng 1, cột 1, đoạn 1"),
+            ("{{Tiêu đề}", "{{Tiêu đề}}", "Đầu trang, phần 1, đoạn 1"),
+        ):
+            issue = errors[raw]
+            self.assertEqual((issue.suggestion, issue.location), (suggestion, place))
+            self.assertIn(raw, issue.excerpt)
+        self.assertIn("Nội dung, đoạn 5, hộp chữ", errors["{{Hộp chữ}}"].location)
+        self.assertIn("chưa hỗ trợ", errors["{{Hộp chữ}}"].message)
 
     def test_required_fields_block_export_even_when_empty_fields_are_approved(self):
         path = self.make_doc("Mẫu.docx", "{{Mã}} {{Ngày sinh|năm}} {{Ghi chú}}")

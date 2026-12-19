@@ -14,6 +14,7 @@ from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 
 from src.config import DATA_FILENAME, LEGACY_DATA_FILENAME, TEMPLATE_FOLDER
 from src.services.storage_service import decode_data
+from src.services.template_service import iter_template_folders
 from src.utils.file_utils import reserve_path, safe_filename, staged_file
 
 BACKUP_EXTENSION = ".wsbackup"
@@ -56,38 +57,25 @@ def _source_info(path):
     return (info, reparse)
 
 
-def _templates(root):
+def _templates(root, *, task=None):
     if not root.exists():
         return
     info, reparse = _source_info(root)
     if reparse or not stat.S_ISDIR(info.st_mode):
         raise BackupError("Thư mục Templates phải là thư mục cục bộ.")
-    for path in sorted(root.iterdir()):
-        info, reparse = _source_info(path)
-        if reparse or path.is_symlink():
-            continue
-        if stat.S_ISDIR(info.st_mode) and not path.name.startswith((".", "_")):
-            for child in sorted(path.iterdir()):
-                if _is_template(child):
-                    yield child
-        elif _is_template(path):
-            yield path
-
-
-def _is_template(path):
-    if path.name.startswith("~$") or path.suffix.lower() not in {".doc", ".docx"}:
-        return False
-    info, reparse = _source_info(path)
-    return not reparse and stat.S_ISREG(info.st_mode)
+    for _, files in iter_template_folders(root, task=task):
+        for path in files:
+            info, reparse = _source_info(path)
+            if not reparse and stat.S_ISREG(info.st_mode):
+                yield path
 
 
 def _safe_archive_name(name):
     if name == DATA_FILENAME:
         return
     parts = name.split("/")
-    if (len(parts) not in (2, 3) or parts[0] != TEMPLATE_FOLDER
-            or not all(part and safe_filename(part) == part for part in parts)
-            or (len(parts) == 3 and parts[1].startswith((".", "_")))
+    if (len(parts) < 2 or parts[0] != TEMPLATE_FOLDER
+            or not all((clean := part.lstrip(" .")) and safe_filename(clean) == clean for part in parts)
             or parts[-1].startswith("~$")
             or PurePosixPath(parts[-1]).suffix.lower() not in {".doc", ".docx"}):
         raise BackupError("Bản sao lưu chứa đường dẫn không hợp lệ.")
@@ -147,7 +135,7 @@ def create_backup(work_dir, output, *, task=None):
         raise BackupError(f"Bản sao lưu cần có đuôi {BACKUP_EXTENSION}.")
     if task is not None:
         task.checkpoint()
-    templates = list(islice(_templates(root / TEMPLATE_FOLDER), MAX_FILES))
+    templates = list(islice(_templates(root / TEMPLATE_FOLDER, task=task), MAX_FILES))
     if len(templates) >= MAX_FILES:
         raise BackupError("Bản sao lưu vượt giới hạn số tệp.")
     raw = _source_data(root)

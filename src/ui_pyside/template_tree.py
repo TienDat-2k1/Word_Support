@@ -1,7 +1,17 @@
 """Hiển thị tên dài và phân biệt mở tệp với đánh dấu mẫu."""
 from PySide6.QtCore import QPointF, QRect, Qt, Signal
-from PySide6.QtGui import QPalette, QTextLayout, QTextOption
-from PySide6.QtWidgets import QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTreeWidget
+from PySide6.QtGui import QColor, QPainter, QPalette, QTextLayout, QTextOption
+from PySide6.QtWidgets import QAbstractItemView, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTreeWidget
+
+from src.ui_pyside.appearance import contrast_ratio
+
+
+_STATUS_COLORS = {
+    "error": ("#a1192d", "#ffb5c0"),
+    "warning": ("#994600", "#ffbe80"),
+    "valid": ("#20643b", "#8be0a9"),
+    "pending": ("#586574", "#adb8c5"),
+}
 
 
 class TemplateNameDelegate(QStyledItemDelegate):
@@ -65,14 +75,62 @@ class TemplateNameDelegate(QStyledItemDelegate):
         painter.restore()
 
 
+class TemplateStatusDelegate(QStyledItemDelegate):
+    def paint(self, painter, option, index):
+        super().paint(painter, option, index)
+        variants = _STATUS_COLORS.get(index.data(Qt.ItemDataRole.UserRole))
+        if variants is None:
+            return
+        role = QPalette.ColorRole.Base
+        if option.state & QStyle.StateFlag.State_Selected:
+            role = QPalette.ColorRole.Highlight
+        elif option.features & QStyleOptionViewItem.ViewItemFeature.Alternate:
+            role = QPalette.ColorRole.AlternateBase
+        background = option.palette.color(role)
+        color = max(map(QColor, variants), key=lambda candidate: contrast_ratio(candidate, background))
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(color)
+        painter.drawEllipse(QPointF(option.rect.center()), 4.5, 4.5)
+        painter.restore()
+
+
 class TemplateTree(QTreeWidget):
     fileDoubleClicked = Signal(str)
+    statusDoubleClicked = Signal(str)
+
+    def __init__(self):
+        super().__init__()
+        self.name_minimum = 0
+        self.setIndentation(14)
+        self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.setItemDelegateForColumn(1, TemplateStatusDelegate(self))
+        self.header().sectionResized.connect(self._resize_name_column)
+
+    def set_folder_depth(self, levels):
+        self.name_minimum = (levels + 1) * self.indentation() + 60
+        self._resize_name_column()
+
+    def _resize_name_column(self, column=1, *_):
+        if column == 1 and self.columnCount() == 2:
+            width = max(self.name_minimum, self.viewport().width() - self.columnWidth(1))
+            self.setColumnWidth(0, width)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._resize_name_column()
 
     def mouseDoubleClickEvent(self, event):
         position = event.position().toPoint()
         index = self.indexAt(position)
-        name = index.data(Qt.ItemDataRole.UserRole) if index.column() == 0 else None
+        name = index.siblingAtColumn(0).data(Qt.ItemDataRole.UserRole)
         if name and event.button() == Qt.MouseButton.LeftButton:
+            if index.column() == 1:
+                self.setCurrentIndex(index)
+                self.statusDoubleClicked.emit(name)
+                return
             option = QStyleOptionViewItem()
             self.initViewItemOption(option)
             self.itemDelegateForIndex(index).initStyleOption(option, index)

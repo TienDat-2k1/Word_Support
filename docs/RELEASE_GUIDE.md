@@ -14,15 +14,16 @@ EXE chưa ký số. SmartScreen có thể hiển thị cảnh báo. Kiểm tra n
 
 ## Biểu mẫu và hồ sơ
 
-- Chọn **Biểu mẫu → Mở thư mục biểu mẫu** để mở kho `Templates`. Dán mẫu DOCX vào đây hoặc đặt trong một cấp thư mục con. Gói ban đầu cung cấp kho trống.
-- Đặt thẻ như `{{Họ và tên}}` trong một đoạn văn hoặc ô bảng. Chọn các mẫu cần dùng rồi điền trường hồ sơ. Có thể bấm đúp tên mẫu hoặc chọn **Mở để chỉnh sửa** để mở bằng trình soạn thảo mặc định.
+- Chọn **Biểu mẫu → Mở thư mục biểu mẫu** để mở kho `Templates`. Dán mẫu DOCX vào đây hoặc đặt trong các thư mục con nhiều cấp. Gói ban đầu cung cấp kho trống.
+- Đặt thẻ như `{{Họ và tên}}` trong một đoạn văn hoặc ô bảng. Chọn các mẫu cần dùng rồi điền trường hồ sơ. Có thể bấm đúp tên mẫu để mở bằng trình soạn thảo mặc định hoặc chọn **Mở để chỉnh sửa** để mở bằng Microsoft Word.
+- Rê chuột lên chấm màu trong cột **Kiểm tra** để xem trạng thái. Bấm đúp để xem vị trí và đề xuất sửa. Lưu tệp trong Word rồi bấm **Kiểm tra lại**. Khi xuất lô có mẫu lỗi, dùng **Bỏ qua mẫu lỗi** để xuất các mẫu còn lại.
 - Lưu thay đổi trong Word rồi nhấn **F5** để đọc lại danh sách. Dùng **Thêm biểu mẫu…**, **Đổi tên mẫu…**, **Chuyển nhóm…** hoặc **Xóa mẫu…** trong menu **Biểu mẫu**. Để phục hồi mẫu đã xóa, chép tệp từ `Backups/Deleted Templates` về `Templates` rồi nhấn F5. Khi đổi tên hoặc di chuyển bằng Explorer, sửa các bộ mẫu và cấu hình trường bắt buộc có tham chiếu cũ.
 - Bấm **Lưu hồ sơ** hoặc `Ctrl+S`. Tick các mẫu rồi bấm **Xuất Word…**. Thư mục ban đầu là `Output`. Kết quả của mỗi mẫu xuất hiện trong cửa sổ kết quả lô.
 - Bấm **Nhập Excel/CSV…** để xem trước và xác nhận nhập. Dùng **Hồ sơ → Xuất cập nhật Excel…** để tự ghép cột, tìm dòng hoặc thêm dòng trong tệp XLSX cho hồ sơ đang mở. Sau khi xem trước, bấm **Cập nhật tệp gốc** để ghi ngay hoặc **Xuất bản sao…** để lưu thành tệp riêng.
 
 ## Sao lưu, nâng cấp và quay lui
 
-1. Lưu hồ sơ đang sửa rồi chọn **Dữ liệu → Tạo bản sao lưu…**. Tệp `.wsbackup` gồm JSON và biểu mẫu Word ở thư mục chính hoặc một cấp thư mục con. Để giữ mọi tệp và thư mục, đóng ứng dụng và sao chép cả thư mục cũ sang nơi lưu trữ riêng.
+1. Lưu hồ sơ đang sửa rồi chọn **Dữ liệu → Tạo bản sao lưu…**. Tệp `.wsbackup` gồm JSON và các tệp biểu mẫu Word trong cây `Templates`. Để giữ mọi tệp và thư mục, đóng ứng dụng và sao chép cả thư mục cũ sang nơi lưu trữ riêng.
 2. Giải nén bản mới vào một thư mục riêng. Trong **bản mới vừa giải nén**, thay kho `Templates` trống và `data.json` rỗng bằng bản sao từ bản cũ. Sao chép thêm `Output`, `Backups`, `Logs` nếu cần, và `settings.ini` nếu có. Nếu kho cũ chỉ có `du_lieu.json`, bỏ `data.json` rỗng của **bản mới** và đặt bản sao của `du_lieu.json` cạnh EXE. Giữ lại thư mục cũ để quay lui.
 3. Mở bản mới, đối chiếu hồ sơ và các mẫu đã sửa. Xuất thử một tài liệu. Đường dẫn tuyệt đối của Excel liên kết hoặc thư mục xuất từng chọn cần được kiểm tra khi chuyển máy.
 4. Nếu bản mới gặp lỗi, đóng nó và mở lại bản cũ với dữ liệu của bản cũ. Giữ bản sao của mọi hồ sơ vừa tạo trên bản mới trước khi quay lui.

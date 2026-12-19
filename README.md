@@ -20,17 +20,19 @@ Từ lần sau, chạy lệnh cuối để mở ứng dụng. Bạn có thể t�
 ## 2. Thêm biểu mẫu Word
 
 1. Chuẩn bị tệp Word với các thẻ đặt ở vị trí muốn điền, ví dụ `{{Họ và tên}}`, `{{Địa chỉ}}` và `{{Ngày sinh}}`. Đặt trọn mỗi thẻ trong cùng một đoạn văn hoặc ô bảng.
-2. Chọn **Biểu mẫu → Thêm biểu mẫu…**, chọn tệp Word rồi chọn hoặc nhập tên nhóm. Có thể để trống nhóm để lưu mẫu ở thư mục chính.
-3. Tick những mẫu muốn dùng. Các trường tương ứng sẽ xuất hiện ở phần **Thông tin hồ sơ**. Chọn **Biểu mẫu → Kiểm tra biểu mẫu…** để xem lỗi thẻ và trường còn trống.
+2. Chọn **Biểu mẫu → Thêm biểu mẫu…**, chọn tệp Word rồi chọn nhóm hoặc nhập đường dẫn như `Nghiệp vụ/Tiếp nhận`. Có thể để trống nhóm để lưu mẫu ở thư mục chính.
+3. Tick các mẫu muốn dùng để hiện trường tương ứng trong **Thông tin hồ sơ**. Tick một thư mục để chọn toàn bộ mẫu bên trong. Dấu chọn một phần cho biết thư mục còn mẫu chưa được chọn.
 
-Danh sách hiển thị đầy đủ tên tệp kèm đuôi `.docx`. Bấm đúp vào **tên tệp** để mở mẫu. Dùng ô tick để chọn mẫu xuất. Menu **Biểu mẫu** có mục mở thư mục, đổi tên và chuyển nhóm. Có thể chép trực tiếp DOCX vào `Templates` hoặc một cấp thư mục con, rồi nhấn **F5**. Khi xác nhận **Xóa mẫu…**, ứng dụng chuyển mẫu vào `Backups/Deleted Templates` để có thể lấy lại.
+Bấm đúp vào **tên tệp** để mở mẫu. Có thể thêm, sửa, đổi tên, di chuyển hoặc xóa DOCX trực tiếp trong cây thư mục `Templates`, rồi nhấn **F5** để cập nhật. Trên bản Portable, thư mục này nằm cạnh EXE. Tên giống nhau ở các thư mục khác nhau được phân biệt theo đường dẫn tương đối. Khi xác nhận **Xóa mẫu…**, ứng dụng chuyển mẫu vào `Backups/Deleted Templates` để có thể lấy lại.
+
+Trong menu **Biểu mẫu**, chọn **Kiểm tra biểu mẫu đang chọn…** hoặc **Kiểm tra toàn bộ biểu mẫu…**. Lọc **Mẫu có lỗi cấu trúc** để tìm mẫu lỗi hoặc tệp không đọc được. Rê chuột lên chấm màu trong cột **Kiểm tra** để xem trạng thái và số lượng. Bấm đúp để xem thẻ, đoạn chứa lỗi, vị trí và đề xuất sửa. Từ hộp thoại, có thể sao chép báo cáo, mở thư mục chứa mẫu, mở tệp bằng Microsoft Word hoặc kiểm tra lại sau khi lưu.
 
 Có thể dùng `{{Ngày sinh|ngày}}`, `{{Ngày sinh|tháng}}`, `{{Ngày sinh|năm}}` để tách phần ngày, hoặc `{{today|năm}}` để lấy năm hiện tại. Nhập ngày theo dạng `dd/mm/yyyy`. Thẻ có thể nằm trong thân tài liệu, bảng, đầu trang hoặc chân trang. Nếu thẻ nằm trong hộp chữ, chú thích hoặc vùng theo dõi thay đổi, hãy chuyển thẻ vào phần nội dung được hỗ trợ.
 
 ## 3. Tạo hồ sơ và xuất tài liệu
 
 1. Bấm **Hồ sơ mới** hoặc `Ctrl+N`. Đặt tên hồ sơ, điền các trường rồi bấm **Lưu hồ sơ**. Dùng `Ctrl+O` để tìm hồ sơ cũ bằng tên có dấu hoặc không dấu.
-2. Kiểm tra các mẫu đã tick và bấm **Xuất Word…**. Khi có trường trống hoặc lỗi mẫu, hộp thoại hiện ngay chi tiết theo từng mẫu. Sau đó chọn thư mục lưu.
+2. Kiểm tra các mẫu đã tick và bấm **Xuất Word…**. Khi có lỗi mẫu, chọn **Bỏ qua mẫu lỗi** để xuất các mẫu còn lại hoặc **Quay lại chỉnh sửa**. Kiểm tra các trường còn trống, rồi chọn thư mục lưu.
 3. **Kết quả xuất Word** hiển thị tên tệp đã tạo và các trường còn thiếu của từng mẫu. Chọn một dòng để xem đường dẫn đầy đủ và dùng **Mở tệp đã xuất** hoặc **Mở thư mục**.
 
 Nếu một mẫu bị lỗi, sửa mẫu rồi chọn **Thử lại mẫu lỗi đã chọn** hoặc **Thử lại tất cả mẫu lỗi**. Nếu đã bấm **Dừng sau tệp hiện tại**, dùng **Tiếp tục mẫu chưa xuất** để hoàn thành phần còn lại. Các lượt này dùng dữ liệu hồ sơ và thư mục xuất của lô hiện tại. Muốn đổi dữ liệu, đóng bảng kết quả và bắt đầu lượt xuất mới.

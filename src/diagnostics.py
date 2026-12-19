@@ -84,6 +84,8 @@ def write_diagnostics(path, window, app, created_templates):
         "templates": len(window.reports),
         "readable_templates": sum(report.readable for report in window.reports.values()),
         "template_fields": sum(len(report.fields) for report in window.reports.values()),
+        "template_errors": sum(len(report.errors) for report in window.reports.values() if report.readable),
+        "template_depth": max((name.count("/") for name in window.reports), default=0),
         "records": len(window.store.records),
         "data_error": bool(window.store.load_error),
         "templates_adjacent": TEMPLATE_DIR.parent == BASE_DIR,

@@ -1,4 +1,4 @@
-"""Lưu hồ sơ, lịch sử nhập, lựa chọn và bộ biểu mẫu."""
+﻿"""Lưu hồ sơ, lịch sử nhập, lựa chọn và bộ biểu mẫu."""
 import hashlib
 import json
 import logging
@@ -8,6 +8,7 @@ from itertools import chain
 from pathlib import Path
 
 from src.config import DATA_FILE, LEGACY_DATA_FILENAME
+from src.services.template_service import valid_template_path
 from src.utils.file_utils import file_error_message, reserve_path, staged_file, write_lock
 from src.utils.text_utils import fold
 
@@ -85,17 +86,9 @@ def _read_bytes(path):
         return None
 
 
-def _valid_template_path(path):
-    if not isinstance(path, str) or not path.lower().endswith(".docx"):
-        return False
-    parts = path.split("/")
-    return (len(parts) <= 2 and all(part not in {"", ".", ".."} for part in parts)
-            and not any(char in path for char in "\\:\x00"))
-
-
 def _valid_required_fields(rules):
     return isinstance(rules, dict) and all(
-        _valid_template_path(path) and isinstance(fields, list) and bool(fields)
+        valid_template_path(path) and isinstance(fields, list) and bool(fields)
         and all(isinstance(field, str) and field.strip() and field == field.strip() for field in fields)
         and len(fields) == len(set(fields))
         for path, fields in rules.items()
@@ -112,7 +105,7 @@ def _valid_template_sets(sets, active):
         names.add(name.casefold())
         if not isinstance(paths, list) or not paths:
             return False
-        if not all(_valid_template_path(path) for path in paths) or len(paths) != len(set(paths)):
+        if not all(valid_template_path(path) for path in paths) or len(paths) != len(set(paths)):
             return False
     return True
 
