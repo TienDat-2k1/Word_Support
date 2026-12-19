@@ -4,6 +4,8 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Callable
 
+from src.services.date_expression import completed_years
+from src.services.number_format import money, moneytext, number
 from src.utils.text_utils import fold
 
 _WORD = re.compile(r"[^\W\d_][^\W_]*", re.UNICODE)
@@ -36,6 +38,9 @@ class Formatter:
     apply: Callable
     example: str
     date_parts: str = ""
+    value_type: str = "text"
+    argument: str = ""
+    syntax: str = ""
 
 
 FORMATTERS = {
@@ -55,6 +60,15 @@ FORMATTERS = {
     "capitalize": Formatter(capitalize, "Tôi đã gặp anh Nguyễn."),
     "trim": Formatter(str.strip, "Bỏ khoảng trắng ở hai đầu"),
     "normalize_space": Formatter(lambda text: _SPACE.sub(" ", text), "Gộp khoảng trắng, giữ xuống dòng"),
+    "number": Formatter(number, "1.250,50", value_type="number", argument="precision", syntax="number(2)"),
+    "money": Formatter(money, "1.250,5 đồng", value_type="number", argument="unit", syntax='money("VNĐ")'),
+    "moneytext": Formatter(moneytext, "Một nghìn hai trăm năm mươi đồng", value_type="number"),
+    "age": Formatter(completed_years, "Tuổi tròn tại ngày tham chiếu", "day", argument="reference",
+                     syntax='age(@"Ngày xảy ra")'),
+    "default": Formatter(lambda value, fallback: fallback if value is None else value, "Chưa xác định",
+                         argument="fallback", syntax='default("Chưa xác định")'),
+    "longtime": Formatter(lambda value: f"{value.hour:02d} giờ {value.minute:02d} phút", "08 giờ 30 phút",
+                          value_type="time"),
 }
 
 ALIASES = {"ngay": "day", "thang": "month", "nam": "year", "d": "day", "m": "month", "y": "year",

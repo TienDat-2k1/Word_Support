@@ -202,3 +202,21 @@ class ImportTests(unittest.TestCase):
             store.commit_import(batch, {}, ())
         self.assertFalse(self.data.exists())
         self.assertEqual(list(self.root.glob("*.bak")), [])
+
+    def test_first_import_preserves_recoverable_legacy_bytes_and_settings(self):
+        legacy = self.root / "du_lieu.json"
+        rules = {"Nhóm/Mẫu.docx": ["CCCD"]}
+        original = json.dumps({"records": [record("An", code="001")], "template_required_fields": rules},
+                              ensure_ascii=False, indent=2).encode("utf-8")
+        legacy.write_bytes(original)
+        with patch.object(storage_service, "DATA_FILE", self.data):
+            store = Store()
+        batch = confirm(store, [record("An", code="002")], DUP_UPDATE)
+        outcome = store.commit_import(batch, {}, ())
+        backup = Path(outcome["backup_path"])
+        self.assertEqual(backup.read_bytes(), original)
+        self.assertEqual(legacy.read_bytes(), original)
+        self.assertEqual(Store(backup).records, [record("An", code="001")])
+        reopened = Store(self.data)
+        self.assertEqual(reopened.records, [record("An", code="002")])
+        self.assertEqual(reopened.template_required_fields, rules)

@@ -128,7 +128,7 @@ def main():
         doc.save(templates / names[0])
         for name in names[1:]:
             copyfile(templates / names[0], templates / name)
-        _, cache, _ = scan_template_reports({})
+        reports, cache, _ = scan_template_reports({})
         values = {"Trường 0": "Giá trị mẫu"}
 
         def export(index):
@@ -142,6 +142,23 @@ def main():
         measure("Word fields 1 cold", 20, lambda _: template_fields(templates / names[0]))
         options = {"cache": cache} if "cache" in signature(check_export).parameters else {}
         measure("Word preflight 38", 20, lambda _: check_export(names, values, **options))
+        field_window = MainWindow(QSettings(settings, QSettings.Format.IniFormat))
+        field_window.reports = reports
+        field_window.selected_templates = lambda: names
+        field_window.store.template_required_fields = {name: ["Trường 0"] for name in names}
+        field_window._render_fields()
+        entry = field_window.edits["Trường 0"]
+        flush = getattr(field_window, "_flush_validation", None)
+
+        def edit_required(index):
+            entry.setText("Giá trị mẫu" if index % 2 == 0 else "")
+            if flush:
+                flush()
+            assert field_window.completion_button.isEnabled() == bool(index % 2)
+
+        measure("Required edit 38", 30, edit_required)
+        field_window.executor.shutdown()
+        field_window.deleteLater()
         measure("Word export 38", 20, export)
         report_memory()
         if find_spec("src.services.record_export_service") is not None:

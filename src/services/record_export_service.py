@@ -25,6 +25,8 @@ _INVALID_XML = re.compile(r"[\ud800-\udfff\ufffe\uffff]")
 def export_saved_records(source, destination, *, task=None):
     if Path(source).resolve() == Path(destination).resolve():
         raise XlsxError("Tệp Excel đích trùng với tệp dữ liệu hồ sơ.")
+    if Path(destination).suffix.lower() != ".xlsx":
+        raise XlsxError("Tệp xuất hồ sơ cần có đuôi .xlsx.")
     if task is not None:
         task.checkpoint()
         task.report(0, None, "Đang đọc kho hồ sơ…")

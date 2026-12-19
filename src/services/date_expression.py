@@ -2,13 +2,33 @@
 import re
 from calendar import monthrange
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, time, timedelta
 
 from src.utils.date_utils import parse_date
 
 _ISO = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _MONTH_YEAR = re.compile(r"([0-9]{1,2})/([0-9]{4})")
 _YEAR = re.compile(r"[0-9]{4}")
+_TIME = re.compile(r"([0-9]{1,2}):([0-9]{2})(?::([0-9]{2}))?")
+
+
+def read_time(text):
+    if match := _TIME.fullmatch(text.strip()):
+        try:
+            hour, minute, second = match.groups()
+            return time(int(hour), int(minute), int(second or 0))
+        except ValueError:
+            pass
+    raise ValueError("Nhập giờ hợp lệ theo dạng HH:mm hoặc HH:mm:ss.")
+
+
+def completed_years(birth, reference):
+    born = birth.full_date()
+    at = reference.full_date()
+    if born > at:
+        raise ValueError("Ngày sinh lớn hơn ngày tham chiếu.")
+    birthday = min(born.day, monthrange(at.year, born.month)[1])
+    return at.year - born.year - ((at.month, at.day) < (born.month, birthday))
 
 
 @dataclass(frozen=True)

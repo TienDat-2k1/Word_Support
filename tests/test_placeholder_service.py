@@ -1,6 +1,6 @@
 import tempfile
 import unittest
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -88,10 +88,17 @@ class PlaceholderTests(unittest.TestCase):
                 _, cache, _ = template_service.scan_template_reports({})
                 checked = check_export(names, values, cache=cache, today=date(2024, 12, 31))
                 self.assertTrue(all(report.fields == ("Mốc -1",) and not report.errors for report in checked.values()))
-                with patch("src.services.placeholder_service.date", wraps=date) as clock:
-                    clock.today.side_effect = [date(2024, 12, 31), date(2025, 1, 1)]
+                class Clock(datetime):
+                    calls = 0
+
+                    @classmethod
+                    def now(cls):
+                        cls.calls += 1
+                        return cls(2024, 12, 31) if cls.calls == 1 else cls(2025, 1, 1)
+
+                with patch("src.services.placeholder_service.datetime", Clock):
                     results = export_batch(names, values, "Kiểm tra", output, {})
-                    clock.today.assert_called_once()
+                    self.assertEqual(Clock.calls, 1)
             for result in results:
                 self.assertIsNone(result.error)
                 paragraph = Document(result.path).paragraphs[0]

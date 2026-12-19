@@ -39,11 +39,11 @@ Nếu một mẫu bị lỗi, sửa mẫu rồi chọn **Thử lại mẫu lỗi
 
 ### Trường cần hoàn tất
 
-1. Bấm vào tên tệp trong ngăn **Biểu mẫu Word**, rồi chọn **Biểu mẫu → Trường bắt buộc của mẫu…**. Tick các trường phải nhập và bấm **Lưu cấu hình**. Mỗi mẫu có thiết lập riêng.
-2. Khi sửa hồ sơ, cột **Kiểm tra** báo mẫu nào còn trường cần sửa. Bấm **Trường cần hoàn tất** ở phần **Thông tin hồ sơ** để xem danh sách theo các mẫu đang tick.
-3. Chọn một trường rồi bấm **Đi tới ô nhập**. Ứng dụng cuộn đến đúng ô và đặt con trỏ ở đó. Điền xong, kiểm tra lại rồi bấm **Xuất Word…**.
+1. Bấm tên tệp trong ngăn **Biểu mẫu Word**, rồi chọn **Biểu mẫu → Trường bắt buộc của mẫu…**. Đánh dấu **Bắt buộc**, chọn điều kiện và nhập tham số nếu có. Ví dụ, chọn **Chỉ chứa chữ số**, nhập `12` cho CCCD rồi bấm **Lưu cấu hình**. Nút **Dùng gợi ý** điền điều kiện gợi ý khi bạn chọn.
+2. Bỏ đánh dấu **Bắt buộc** để tạm tắt kiểm tra và giữ thiết lập. Khi chọn nhiều mẫu, xem lỗi và xung đột ngay dưới ô nhập. Các thông báo ghi tên mẫu liên quan.
+3. Bấm **Trường cần hoàn tất**, chọn một lỗi rồi bấm **Đi tới ô nhập**. Khi xuất một lô có cả mẫu lỗi và mẫu hợp lệ, chọn **Bỏ qua mẫu lỗi** để xuất phần hợp lệ. Có thể lưu hồ sơ đang nhập dở bất cứ lúc nào.
 
-Ứng dụng yêu cầu hoàn tất các trường bắt buộc trước khi xuất. Nếu đã sửa tệp Word và bỏ một thẻ được khai báo bắt buộc, mở lại cấu hình của mẫu để bỏ chọn thẻ đó hoặc thêm lại thẻ vào Word. Cấu hình được lưu cùng hồ sơ và có trong bản sao lưu.
+Nếu đã xóa một thẻ khỏi mẫu, mở lại bảng cấu hình để xem và bỏ cấu hình cũ, hoặc thêm lại thẻ vào Word. Thiết lập thuộc về đường dẫn tương đối của từng mẫu và đi cùng bản sao lưu. [Quy tắc kiểm tra và nghiệm thu](docs/VALIDATION_QA.md)
 
 ### Bộ biểu mẫu theo quy trình
 

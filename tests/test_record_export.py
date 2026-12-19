@@ -8,12 +8,27 @@ from unittest.mock import patch
 from openpyxl import load_workbook
 
 from src.services.import_service import build_records, read_table
+from src.services import storage_service
 from src.services.record_export_service import export_all_records, export_saved_records
 from src.services.task_service import TaskCancelled, TaskContext
 from src.services.xlsx_service import XlsxError
 
 
 class RecordExportTests(unittest.TestCase):
+    def test_export_from_legacy_workspace_cannot_replace_legacy_json(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            primary, legacy, destination = root / "data.json", root / "du_lieu.json", root / "Hồ sơ.XLSX"
+            original = b'{"records":[{"name":"A","values":{"CCCD":"000123456789"}}]}'
+            legacy.write_bytes(original)
+            with patch.object(storage_service, "DATA_FILE", primary):
+                with self.assertRaisesRegex(XlsxError, r"\.xlsx"):
+                    export_saved_records(primary, legacy)
+                self.assertEqual(export_saved_records(primary, destination), (1, 1))
+            self.assertEqual(legacy.read_bytes(), original)
+            self.assertFalse(primary.exists())
+            self.assertEqual(read_table(destination).rows, [["1", "A", "000123456789"]])
+
     def test_exports_saved_records_with_union_and_safe_literal_cells(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

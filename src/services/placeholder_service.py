@@ -1,22 +1,30 @@
 """Phân tích và giải giá trị placeholder bằng dữ liệu cục bộ."""
 import re
 from dataclasses import dataclass
-from datetime import date
+from datetime import datetime, time
 from difflib import get_close_matches
 from functools import lru_cache
+from json import loads
 
-from src.services.date_expression import CalendarDate, read_date, shift_date
+from src.services.date_expression import CalendarDate, read_date, read_time, shift_date
 from src.services.formatter_registry import ALIASES, FORMATTERS, formatter_name
+from src.services.number_format import is_identifier, read_number
 from src.utils.date_utils import is_date_field, normalize_date
 from src.utils.text_utils import fold
 
-_SYSTEM = {"today": "date", "longday": "longday", "day": "day", "month": "month", "year": "year"}
-_BRACES = re.compile(r"\{+|\}+")
+_SYSTEM = {"today": "date", "longday": "longday", "day": "day", "month": "month", "year": "year",
+           "longtime": "longtime"}
+_QUOTED = r'"(?:[^"\\]|\\.)*"'
+_BRACES = re.compile(r'\(\s*@?\s*' + _QUOTED + r'|\{+|\}+')
+_BRACE_RUN = re.compile(r"\{+|\}+")
+_PIPE = re.compile(_QUOTED + r"|\|")
+_CALL = re.compile(r"([^()]+)\((.*)\)", re.DOTALL)
+_INVALID_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
 _TEXT_BOUNDARY = re.compile(r"[:;!?…\n\t]|\.(?=\s)")
 _INNER_TAG = re.compile(r"\{\{([^{}]+)\}\}")
 _OFFSET = re.compile(r"([0-9]+)\s*([a-zA-Z]*)")
 _BAD_OFFSET = re.compile(r"\+|\s-\s*|-\s*(?:[0-9]|$)")
-_SYSTEM_PREFIX = re.compile(r"(today|longday|day|month|year)\s*[+-]", re.IGNORECASE)
+_SYSTEM_PREFIX = re.compile(r"(today|longday|day|month|year|longtime)\s*[+-]", re.IGNORECASE)
 
 
 class PlaceholderError(ValueError):
@@ -25,21 +33,89 @@ class PlaceholderError(ValueError):
         self.suggestion = suggestion
 
 
+class FieldValueError(ValueError):
+    def __init__(self, field, message):
+        super().__init__(message)
+        self.field = field
+
+
+@dataclass(frozen=True)
+class FieldReference:
+    name: str
+
+
+@dataclass(frozen=True)
+class FormatterCall:
+    name: str
+    argument: str | int | CalendarDate | FieldReference | None = None
+
+
 @dataclass(frozen=True)
 class Expression:
     source: str
     system: str
     offset: int | None
     unit: str
-    formatters: tuple[str, ...]
+    formatters: tuple[FormatterCall, ...]
 
     @property
     def uses_date(self):
-        return self.offset is not None or any(FORMATTERS[name].date_parts for name in self.formatters)
+        return self.offset is not None or any(FORMATTERS[call.name].date_parts for call in self.formatters)
+
+    @property
+    def references(self):
+        return tuple(call.argument.name for call in self.formatters if isinstance(call.argument, FieldReference))
+
+    @property
+    def has_fallback(self):
+        return any(call.name == "default" for call in self.formatters)
+
+
+def is_blank(value):
+    return value is None or isinstance(value, str) and not value.strip()
 
 
 def source_text(body):
     return body.split("|", 1)[0].strip()
+
+
+def _split_formatters(body):
+    start = 0
+    for match in _PIPE.finditer(body):
+        if match[0] == "|":
+            yield body[start:match.start()].strip()
+            start = match.end()
+    yield body[start:].strip()
+
+
+def _read_argument(formatter, argument):
+    kind = formatter.argument
+    if argument is None and kind != "fallback":
+        return None
+    if not kind or not argument:
+        raise ValueError("Số lượng tham số không hợp lệ.")
+    if kind == "precision":
+        if not re.fullmatch(r"[0-9]{1,3}", argument) or int(argument) > 100:
+            raise ValueError("Số chữ số thập phân phải là số nguyên từ 0 đến 100.")
+        return int(argument)
+    reference = kind == "reference" and argument.startswith("@")
+    text = argument[1:].lstrip() if reference else argument
+    if not re.fullmatch(_QUOTED, text):
+        raise ValueError("Đặt tham số văn bản trong dấu ngoặc kép.")
+    value = loads(text)
+    if _INVALID_XML.search(value):
+        raise ValueError("Tham số chứa ký tự Word không hỗ trợ.")
+    if reference:
+        if not value.strip() or value.strip().lower() in _SYSTEM or any(char in value for char in "{}|\r\n"):
+            raise ValueError("Tên trường tham chiếu không hợp lệ.")
+        return FieldReference(value.strip())
+    if kind == "reference":
+        result = read_date(value)
+        result.full_date()
+        return result
+    if kind == "unit" and not value.strip():
+        raise ValueError("Đơn vị tiền phải có nội dung.")
+    return value
 
 
 @lru_cache(maxsize=4096)
@@ -67,7 +143,7 @@ def parse_expression(body, declared=()):
 
 @lru_cache(maxsize=4096)
 def _parse_expression(body, literal, declared_base):
-    source, *names = (part.strip() for part in body.split("|"))
+    source, *names = _split_formatters(body)
     if not source:
         raise PlaceholderError("Placeholder thiếu tên trường.", _suggest(""))
     offset, unit = None, "d"
@@ -89,10 +165,13 @@ def _parse_expression(body, literal, declared_base):
             base = re.split(r"[+-]", source, maxsplit=1)[0].rstrip()
             raise PlaceholderError("Phép tính ngày tháng không hợp lệ.", _correct_source(body, f"{base} +1d"))
     system = source.lower() if source.lower() in _SYSTEM else ""
+    if system == "longtime" and offset is not None:
+        raise PlaceholderError("Phép tính ngày cần nguồn ngày tháng.", _suggest("today +1d"))
     formats = []
-    has_date_formatter = False
+    converted = False
     for index, name in enumerate(names):
-        key = formatter_name(name)
+        match = _CALL.fullmatch(name)
+        key = formatter_name(match[1] if match else name)
         if key not in FORMATTERS:
             close = get_close_matches(key, (*FORMATTERS, *ALIASES), n=1, cutoff=0.72)
             correction = names.copy()
@@ -100,14 +179,27 @@ def _parse_expression(body, literal, declared_base):
             suggestion = _suggest(" | ".join([source_text(body), *filter(None, correction)]))
             message = f"Định dạng không hợp lệ. Không tồn tại formatter “{name}”." if name else "Thiếu formatter sau dấu |."
             raise PlaceholderError(message, suggestion)
-        if FORMATTERS[key].date_parts:
-            if system in ("day", "month", "year") and offset is None:
-                raise PlaceholderError(f"Dùng {{{{today|{fold(name)}}}}} hoặc {{{{{system}}}}}.", _suggest(system))
-            if has_date_formatter:
-                raise PlaceholderError("Không thể dùng formatter ngày sau một formatter đã chuyển ngày thành văn bản.",
-                                       _suggest(" | ".join([source_text(body), *formats, *names[index + 1:]])))
-            has_date_formatter = True
-        formats.append(key)
+        formatter = FORMATTERS[key]
+        try:
+            argument = _read_argument(formatter, match[2].strip() if match else None)
+        except ValueError as exc:
+            example = formatter.syntax or key
+            fixed = [*names[:index], example, *names[index + 1:]]
+            raise PlaceholderError(f"Tham số của {key}: {exc}",
+                                   _suggest(" | ".join([source_text(body), *fixed]))) from None
+        if formatter.date_parts and system in ("day", "month", "year") and offset is None:
+            raise PlaceholderError(f"Dùng {{{{today|{fold(name)}}}}} hoặc {{{{{system}}}}}.", _suggest(system))
+        typed = formatter.date_parts or formatter.value_type != "text"
+        if typed:
+            date_source = (system and system != "longtime") or offset is not None
+            if (converted or system == "longtime" and formatter.value_type != "time"
+                    or date_source and formatter.value_type in ("number", "time")):
+                raise PlaceholderError("Các kiểu dữ liệu của formatter không tương thích.",
+                                       _suggest(" | ".join([source_text(body), *names[:index], *names[index + 1:]])))
+            if formatter.value_type == "number" and is_identifier(source):
+                raise PlaceholderError("Trường mã định danh phải được giữ dưới dạng văn bản.", _suggest(source))
+            converted = True
+        formats.append(FormatterCall(key, argument))
     return Expression(source, system, offset, unit, tuple(formats))
 
 
@@ -116,18 +208,26 @@ class VariableResolver:
 
     def __init__(self, values, today=None, declared=()):
         self.values = values
-        self.today = CalendarDate.from_date(today if today is not None else date.today())
+        moment = datetime.now() if today is None else today
+        self.today = CalendarDate.from_date(moment)
+        self.clock = moment.time() if isinstance(moment, datetime) else time()
         self.declared = frozenset(values) | frozenset(declared)
         self._rendered = {}
         self._dates = {}
+        self._numbers = {}
 
     def evaluate(self, expression):
         if expression not in self._rendered:
             try:
-                self._rendered[expression] = self._render(expression)
+                result = self._render(expression)
+                if _INVALID_XML.search(result):
+                    raise ValueError("Dữ liệu chứa ký tự Word không hỗ trợ.")
+                self._rendered[expression] = result
             except ValueError as exc:
                 self._rendered[expression] = exc
         result = self._rendered[expression]
+        if isinstance(result, FieldValueError):
+            raise FieldValueError(result.field, str(result))
         if isinstance(result, ValueError):
             raise ValueError(str(result))
         return result
@@ -138,28 +238,62 @@ class VariableResolver:
         return self._dates[text]
 
     def _render(self, expression):
-        value = self.today if expression.system else self.values.get(expression.source, "")
-        if isinstance(value, str) and not value.strip():
-            return ""
-        if expression.offset is not None:
-            value = shift_date(self._date(value) if isinstance(value, str) else value,
+        value = self.values.get(expression.source)
+        if expression.system:
+            value = self.clock if expression.system == "longtime" else self.today
+        if expression.offset is not None and not is_blank(value):
+            value = shift_date(value if isinstance(value, CalendarDate) else self._date(str(value)),
                                expression.offset, expression.unit)
         default = _SYSTEM.get(expression.system, "date")
-        for name in expression.formatters:
-            formatter = FORMATTERS[name]
+        for call in expression.formatters:
+            formatter = FORMATTERS[call.name]
+            if call.name == "default":
+                value = formatter.apply(None if is_blank(value) else value, call.argument)
+                continue
+            if is_blank(value):
+                continue
             if formatter.date_parts:
-                value = self._date(value) if isinstance(value, str) else value
+                value = value if isinstance(value, CalendarDate) else self._date(str(value))
                 if getattr(value, formatter.date_parts) is None:
                     raise ValueError("Cần ngày đầy đủ (dd/mm/yyyy)." if formatter.date_parts == "day"
                                      else "Cần có tháng và năm (mm/yyyy).")
-            elif isinstance(value, CalendarDate):
-                value = FORMATTERS[default].apply(value)
-            value = formatter.apply(value)
-        if isinstance(value, CalendarDate):
-            return FORMATTERS[default].apply(value)
+            if call.name == "age":
+                value = formatter.apply(value, self._reference_date(call.argument))
+            elif formatter.value_type == "number":
+                key = str(value)
+                if key not in self._numbers:
+                    self._numbers[key] = read_number(key)
+                amount = self._numbers[key]
+                value = formatter.apply(amount, call.argument) if formatter.argument else formatter.apply(amount)
+            elif formatter.value_type == "time":
+                value = formatter.apply(value if isinstance(value, time) else read_time(str(value)))
+            elif formatter.date_parts:
+                value = formatter.apply(value)
+            else:
+                value = formatter.apply(self._as_text(value, default))
+        value = self._as_text(value, default)
         if not expression.formatters and is_date_field(expression.source):
             return normalize_date(value)
         return value
+
+    def _reference_date(self, argument):
+        if isinstance(argument, FieldReference):
+            try:
+                raw = self.values.get(argument.name)
+                if is_blank(raw):
+                    raise ValueError("Chưa nhập ngày tham chiếu để tính tuổi.")
+                value = self._date(str(raw))
+                value.full_date()
+                return value
+            except ValueError as exc:
+                raise FieldValueError(argument.name, str(exc)) from None
+        return argument if argument is not None else self.today
+
+    @staticmethod
+    def _as_text(value, default):
+        if isinstance(value, (CalendarDate, time)):
+            return FORMATTERS[default].apply(value)
+        return "" if is_blank(value) else str(value)
 
 
 def _brace_pairs(tokens):
@@ -179,6 +313,20 @@ def _brace_pairs(tokens):
     return pairs
 
 
+def _brace_tokens(text):
+    depth = 0
+    for token in _BRACES.finditer(text):
+        if token[0][0] in "{}":
+            candidates = (token,)
+        elif depth == 0:
+            candidates = _BRACE_RUN.finditer(text, token.start(), token.end())
+        else:
+            continue
+        for candidate in candidates:
+            depth = depth + 1 if candidate[0][0] == "{" else max(0, depth - 1)
+            yield candidate
+
+
 def _suggest(body):
     field = body.strip()
     return "{{" + field + "}}" if field else "{{tên trường}}"
@@ -191,7 +339,7 @@ def _correct_source(body, source):
 
 def scan_tags(text):
     """Trả về nội dung, tên thẻ thô hoặc lỗi và đề xuất theo thứ tự trong đoạn."""
-    tokens = list(_BRACES.finditer(text))
+    tokens = list(_brace_tokens(text))
     pairs = _brace_pairs(tokens)
     index = boundary = 0
     while index < len(tokens):

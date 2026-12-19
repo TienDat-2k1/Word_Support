@@ -17,6 +17,12 @@ Lệnh đã dùng để tạo gói bàn giao từ hai cache cục bộ.
 
 Build kiểm tra môi trường, phụ thuộc, toàn bộ unittest, giao diện PySide6 ở 100%, 125% và 150% DPI, rồi chạy PyInstaller onedir. Nó tạo dữ liệu rỗng, kho mẫu ngoài EXE và tài liệu. Gói được kiểm tra cấu trúc, SHA-256 và CRC trước khi giải nén chạy EXE. Chỉ khi các bước thành công, thư mục staging mới được đưa ra `dist`.
 
+Để tạo ZIP nghiệm thu nội bộ bằng cache cục bộ, dùng tùy chọn `--qa`. Kết quả nằm trong `dist/QA-Portable-*`, với `qa_only` trong báo cáo runtime. Bộ kiểm tra chạy EXE với kho giả lập, gồm mở và lưu kho JSON cũ, Validation, mẫu nhiều cấp và thư mục dữ liệu độc lập qua `--workspace`.
+
+```powershell
+.\.venv\Scripts\python.exe -B -X utf8 scripts\build_portable.py --qa --wheelhouse dist/.portable-wheelhouse --source-cache dist/.portable-sources
+```
+
 ```powershell
 .\.venv\Scripts\python.exe -X utf8 scripts\verify_release.py '<đường dẫn ZIP Portable>'
 .\.venv\Scripts\python.exe -X utf8 scripts\check_portable.py '<đường dẫn ZIP Portable>' --startup-runs 5

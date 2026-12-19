@@ -1,13 +1,16 @@
 ﻿"""Kiểm tra cú pháp thẻ và dữ liệu trước khi tạo tài liệu Word."""
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import PurePosixPath
 
 from docx.oxml.ns import qn
 from lxml import etree
 
+from src.services.data_validation import REQUIRED, check_rule
 from src.services.placeholder_service import (
-    Expression, PlaceholderError, VariableResolver, parse_expression, potential_declarations, scan_tags, source_text,
+    Expression, FieldValueError, PlaceholderError, VariableResolver, is_blank, parse_expression,
+    potential_declarations, scan_tags, source_text,
 )
 from src.services.word_service import (
     group_text, iter_document_containers, iter_located_paragraphs, open_document,
@@ -60,6 +63,7 @@ class TemplateReport:
     expressions: tuple[tuple[TagUse, Expression], ...] = ()
     ambiguous: frozenset[str] = frozenset()
     declarations: frozenset[str] = frozenset()
+    value_issues: tuple[TemplateIssue, ...] = ()
 
     @property
     def errors(self):
@@ -117,6 +121,9 @@ def _bind(report, declared):
             fields.setdefault(expression.source, None)
             if expression.uses_date:
                 date_fields.setdefault(expression.source, None)
+        for reference in expression.references:
+            fields.setdefault(reference, None)
+            date_fields.setdefault(reference, None)
     return replace(report, fields=tuple(fields), date_fields=tuple(date_fields), issues=tuple(sorted(issues, key=lambda issue: issue.order)),
                    expressions=tuple(expressions), declarations=declared)
 
@@ -193,29 +200,31 @@ def inspect_document(doc, *, plans=None, declared=()):
     return _bind(report, ambiguous.intersection(declared))
 
 
+def expression_issue(use, expression, resolver):
+    try:
+        resolver.evaluate(expression)
+    except ValueError as exc:
+        field = exc.field if isinstance(exc, FieldValueError) else expression.source
+        return TemplateIssue(field, f"{use.location}: {exc}", raw=use.raw, excerpt=use.excerpt)
+    return None
+
+
 def _invalid_values(report, resolver, fields=None):
     invalid = {}
     for use, expression in report.expressions:
-        if fields is not None and expression.source not in fields:
+        if fields is not None and not fields.intersection((expression.source, *expression.references)):
             continue
-        try:
-            resolver.evaluate(expression)
-        except ValueError as exc:
-            invalid.setdefault(expression.source, TemplateIssue(
-                expression.source, f"{use.location}: {exc}", raw=use.raw, excerpt=use.excerpt,
-            ))
+        if issue := expression_issue(use, expression, resolver):
+            invalid.setdefault(issue.location, issue)
     return invalid
 
 
-def field_date_error(report, field, value):
-    resolver = VariableResolver({field: value})
-    for _, expression in report.expressions:
-        if expression.source == field and not expression.system and expression.uses_date:
-            try:
-                resolver.evaluate(expression)
-            except ValueError as exc:
-                return str(exc)
-    return ""
+def required_issue(field, rule, fields, values):
+    if field not in fields:
+        return TemplateIssue(field, "Thẻ không còn trong mẫu. Hãy sửa cấu hình trường bắt buộc.")
+    if message := check_rule(rule, values.get(field)):
+        return TemplateIssue(field, message)
+    return None
 
 
 def check_required_fields(report, values, required, *, invalid=None, resolver=None):
@@ -225,25 +234,20 @@ def check_required_fields(report, values, required, *, invalid=None, resolver=No
         resolver = resolver or VariableResolver(values, declared=report.declarations.union(required))
         report = bind_report(report, resolver.declared)
         invalid = _invalid_values(report, resolver, frozenset(required))
-    issues = []
-    for field in required:
-        value = (values.get(field) or "").strip()
-        if field not in report.fields:
-            message = "Thẻ không còn trong mẫu. Hãy sửa cấu hình trường bắt buộc."
-        elif not value:
-            message = "Chưa nhập giá trị bắt buộc."
-        elif field in invalid:
-            message = invalid[field].message
-        else:
-            continue
-        issues.append(TemplateIssue(field, message))
-    return tuple(issues)
+    rules = required if isinstance(required, Mapping) else dict.fromkeys(required, REQUIRED)
+    return tuple(issue for field, rule in rules.items()
+                 if (issue := required_issue(field, rule, report.fields, values) or invalid.get(field)))
 
 
 def check_values(report, values, required=(), *, resolver=None):
     resolver = resolver or VariableResolver(values, declared=report.declarations.union(required))
     report = bind_report(report, resolver.declared)
-    missing = tuple(field for field in report.fields if not (values.get(field) or "").strip())
+    needed = {expression.source for _, expression in report.expressions
+              if not expression.system and not expression.has_fallback}
     invalid = _invalid_values(report, resolver)
-    return replace(report, issues=report.issues + tuple(invalid.values()), missing=missing,
+    # Một ngày tham chiếu chỉ cần nhập khi bộ định dạng thực sự dùng đến nó.
+    needed.update(invalid)
+    missing = tuple(field for field in report.fields if field in needed and is_blank(values.get(field)))
+    value_issues = tuple(invalid.values())
+    return replace(report, issues=report.issues + value_issues, missing=missing, value_issues=value_issues,
                    required_issues=check_required_fields(report, values, required, invalid=invalid))

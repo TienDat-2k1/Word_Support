@@ -112,15 +112,17 @@ def native_window(exe, cwd):
 def _verify_diagnostics(report, **expected):
     result = json.loads(report.read_text(encoding="utf-8"))
     for key, value in {"frozen": True, "platform": "windows", "catalog_loaded": True, "templates_adjacent": True,
-                       "storage": True, "write_lock": True, "word": True, "xlsx": True,
+                       "storage": True, "write_lock": True, "validation": True, "word": True, "xlsx": True,
                        "all_records_xlsx": True, **expected}.items():
         require(result[key] == value, f"{report.stem}: {key} = {result[key]!r}, cần {value!r}.")
     return result
 
 
-def diagnose(exe, cwd, run_name, **expected):
+def diagnose(exe, cwd, run_name, *, workspace=None, **expected):
     report = cwd / (run_name + ".json")
-    subprocess.run([exe, "--diagnostics", report], cwd=cwd, env=runtime_env(), check=True, timeout=45)
+    workspace_args = ["--workspace", workspace] if workspace is not None else []
+    subprocess.run([exe, *workspace_args, "--diagnostics", report], cwd=cwd, env=runtime_env(),
+                   check=True, timeout=45)
     return _verify_diagnostics(report, **expected)
 
 
@@ -199,6 +201,10 @@ def check_portable(archive, startup_runs=3):
         legacy.write_bytes(original_legacy)
         diagnose(exe, cwd, "legacy", records=1, data_error=False, templates=0)
         require(legacy.read_bytes() == original_legacy, "Ứng dụng sửa kho JSON cũ khi đọc.")
+        native_window(exe, cwd)
+        require(json.loads(data.read_text(encoding="utf-8"))["records"] == record["records"],
+                "Ứng dụng không giữ hồ sơ khi nâng cấp từ kho JSON cũ.")
+        require(legacy.read_bytes() == original_legacy, "Ứng dụng sửa kho JSON cũ khi lưu.")
         legacy.unlink()
         group = templates.joinpath(*(f"Cấp {level}" for level in range(1, 11)))
         group.mkdir(parents=True)
@@ -231,6 +237,21 @@ def check_portable(archive, startup_runs=3):
         data.write_bytes(b"{ JSON hong")
         diagnose(exe, cwd, "corrupt", data_error=True, records=0)
         require(data.read_bytes() == b"{ JSON hong", "Tệp JSON hỏng đã bị thay thế.")
+        workspace = scratch / "Kho hồ sơ độc lập"
+        selected_template = workspace / "Templates" / "Nhóm thử" / "Mẫu.docx"
+        selected_template.parent.mkdir(parents=True)
+        save_template(selected_template, ['CCCD | default("Chưa có")', 'Ngày sinh | age(@"Ngày xảy ra")'])
+        rules = {"CCCD": {"kind": "digits", "parameters": ["12"]}}
+        name = "Nhóm thử/Mẫu.docx"
+        raw = json.dumps({**record, "template_required_fields": {name: ["CCCD"]},
+                          "template_validation": {name: {"version": 1, "fields": rules}}},
+                         ensure_ascii=False).encode("utf-8")
+        (workspace / "data.json").write_bytes(raw)
+        original_template = selected_template.read_bytes()
+        diagnose(exe, cwd, "workspace", workspace=workspace, templates_adjacent=False, data_error=False,
+                 templates=1, template_depth=1, template_fields=3, active_validation_fields=1, records=1)
+        require((workspace / "data.json").read_bytes() == raw, "Chẩn đoán đã sửa dữ liệu nhập.")
+        require(selected_template.read_bytes() == original_template, "Chẩn đoán đã sửa biểu mẫu nhập.")
     return {"version": version, "native_window_seconds": median(seconds for seconds, _ in samples),
             "working_set_bytes": int(median(working_sets)),
             "startup_samples": [{"seconds": seconds, "working_set_bytes": ram} for seconds, ram in samples],

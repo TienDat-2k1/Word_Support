@@ -1,30 +1,51 @@
 """Hộp thoại cấu hình và điều hướng các trường bắt buộc."""
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QDialog, QDialogButtonBox, QHeaderView, QLabel, QListWidget, QListWidgetItem,
-    QTreeWidget, QTreeWidgetItem, QVBoxLayout,
+    QComboBox, QDialog, QDialogButtonBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
+    QPushButton, QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
+
+from src.services.data_validation import RULES, configured_rule, suggested_rule
 
 
 class RequiredFieldsDialog(QDialog):
-    def __init__(self, parent, template, fields, required):
+    def __init__(self, parent, template, fields, required, configured=None):
         super().__init__(parent)
-        self.setWindowTitle("Trường bắt buộc của mẫu")
-        self.resize(560, 455)
+        self.setWindowTitle("Trường bắt buộc và kiểm tra dữ liệu")
+        self.resize(930, 500)
         layout = QVBoxLayout(self)
         title = QLabel(template)
         title.setTextFormat(Qt.TextFormat.PlainText)
         title.setWordWrap(True)
         layout.addWidget(title)
-        layout.addWidget(QLabel("Đánh dấu các trường phải nhập trước khi xuất."))
-        self.fields = QListWidget()
-        layout.addWidget(self.fields, 1)
-        for field in dict.fromkeys((*fields, *required)):
-            item = QListWidgetItem(field if field in fields else f"{field} (Thẻ không còn trong mẫu)")
-            item.setToolTip(item.text())
-            item.setData(Qt.ItemDataRole.UserRole, field)
-            item.setCheckState(Qt.CheckState.Checked if field in required else Qt.CheckState.Unchecked)
-            self.fields.addItem(item)
+        hint = QLabel("Đánh dấu Bắt buộc để bật điều kiện. Bỏ dấu chọn để tạm tắt và giữ thiết lập.")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        self.error = QLabel()
+        self.error.setTextFormat(Qt.TextFormat.PlainText)
+        self.error.setProperty("validationError", True)
+        self.error.setWordWrap(True)
+        self.error.hide()
+        layout.addWidget(self.error)
+        configured = configured or {}
+        names = tuple(dict.fromkeys((*fields, *required, *configured)))
+        self.table = QTableWidget(len(names), 5)
+        self.table.setHorizontalHeaderLabels(["Bắt buộc", "Tên trường", "Điều kiện kiểm tra", "Tham số", "Trạng thái"])
+        self.table.verticalHeader().hide()
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        header.resizeSection(2, 220)
+        header.resizeSection(3, 175)
+        header.resizeSection(4, 155)
+        layout.addWidget(self.table, 1)
+        self.rows = {}
+        self.updaters = {}
+        self.removed = set()
+        self.selection = None
+        for row, field in enumerate(names):
+            self._add_row(row, field, field in required, configured.get(field), field in fields)
+        self.table.itemChanged.connect(self._update_row)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save |
                                    QDialogButtonBox.StandardButton.Cancel)
         buttons.button(QDialogButtonBox.StandardButton.Save).setText("Lưu cấu hình")
@@ -32,18 +53,105 @@ class RequiredFieldsDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 
-    def required_fields(self):
-        return [self.fields.item(row).data(Qt.ItemDataRole.UserRole)
-                for row in range(self.fields.count())
-                if self.fields.item(row).checkState() == Qt.CheckState.Checked]
+    def _add_row(self, row, field, required, configured, present):
+        item = QTableWidgetItem()
+        item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsUserCheckable)
+        item.setCheckState(Qt.CheckState.Checked if required else Qt.CheckState.Unchecked)
+        self.table.setItem(row, 0, item)
+        name = QTableWidgetItem(field)
+        name.setToolTip(field)
+        name.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
+        self.table.setItem(row, 1, name)
+        choice = QComboBox()
+        choice.setAccessibleName(f"Điều kiện của {field}")
+        for kind, spec in RULES.items():
+            choice.addItem(spec.label, kind)
+        self.table.setCellWidget(row, 2, choice)
+        parameter_cell = QWidget()
+        layout = QHBoxLayout(parameter_cell)
+        layout.setContentsMargins(2, 0, 2, 0)
+        entries = (QLineEdit(), QLineEdit())
+        for entry in entries:
+            layout.addWidget(entry)
+        self.table.setCellWidget(row, 3, parameter_cell)
+
+        def update(*_):
+            active = item.checkState() == Qt.CheckState.Checked
+            choice.setEnabled(active)
+            labels = RULES[choice.currentData()].parameters
+            for index, entry in enumerate(entries):
+                entry.setVisible(index < len(labels))
+                entry.setEnabled(active)
+                if index < len(labels):
+                    entry.setAccessibleName(f"{field} · {labels[index]}")
+                    entry.setPlaceholderText(labels[index])
+            if suggestion_button is not None:
+                suggestion_button.setEnabled(active)
+
+        suggestion = suggested_rule(field) if present else None
+        suggestion_button = QPushButton("Dùng gợi ý") if suggestion else None
+        if suggestion_button is not None:
+            def suggest():
+                kind, parameters = suggestion
+                choice.setCurrentIndex(choice.findData(kind))
+                for index, entry in enumerate(entries):
+                    entry.setText(parameters[index] if index < len(parameters) else "")
+
+            suggestion_button.clicked.connect(suggest)
+            self.table.setCellWidget(row, 4, suggestion_button)
+        elif not present:
+            remove = QPushButton("Bỏ cấu hình cũ")
+            remove.setToolTip("Trường không còn trong biểu mẫu.")
+            def remove_row():
+                self.removed.add(field)
+                self.table.hideRow(row)
+
+            remove.clicked.connect(remove_row)
+            self.table.setCellWidget(row, 4, remove)
+        if configured:
+            choice.setCurrentIndex(choice.findData(configured["kind"]))
+            for entry, value in zip(entries, configured["parameters"]):
+                entry.setText(value)
+        self.rows[field] = (item, choice, entries)
+        self.updaters[row] = update
+        choice.currentIndexChanged.connect(update)
+        update()
+        self.table.setRowHeight(row, 33)
+
+    def _update_row(self, item):
+        if item.column() == 0:
+            self.updaters[item.row()]()
+
+    def accept(self):
+        required, settings = [], {}
+        for field, (item, choice, entries) in self.rows.items():
+            if field in self.removed:
+                continue
+            if item.checkState() == Qt.CheckState.Checked:
+                required.append(field)
+            kind = choice.currentData()
+            if kind == "required":
+                continue
+            parameters = [entry.text().strip() for entry in entries[:len(RULES[kind].parameters)]]
+            try:
+                configured_rule(field, kind, parameters)
+            except ValueError as exc:
+                self.error.setText(f"{field} — {exc}")
+                self.error.show()
+                self.table.scrollToItem(item)
+                return
+            settings[field] = {"kind": kind, "parameters": parameters}
+        self.selection = required, settings
+        super().accept()
 
 
 class CompletionDialog(QDialog):
-    def __init__(self, parent, issues, reports):
+    def __init__(self, parent, issues, reports, *, skip=False):
         super().__init__(parent)
         self.setWindowTitle("Trường cần hoàn tất")
         self.resize(695, 485)
         self.field = None
+        self.skip = False
         layout = QVBoxLayout(self)
         self.tree = QTreeWidget()
         self.tree.setHeaderLabels(["Mẫu / Trường", "Cần sửa"])
@@ -69,6 +177,9 @@ class CompletionDialog(QDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         self.go = buttons.addButton("Đi tới ô nhập", QDialogButtonBox.ButtonRole.ActionRole)
         self.go.clicked.connect(self._jump)
+        if skip:
+            proceed = buttons.addButton("Bỏ qua mẫu lỗi", QDialogButtonBox.ButtonRole.ActionRole)
+            proceed.clicked.connect(self._skip)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
         self.tree.currentItemChanged.connect(self._update)
@@ -87,3 +198,7 @@ class CompletionDialog(QDialog):
         self.field = self._selected_field()
         if self.field:
             self.accept()
+
+    def _skip(self):
+        self.skip = True
+        self.accept()

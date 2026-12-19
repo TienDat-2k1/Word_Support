@@ -27,7 +27,8 @@ def build(args):
     with TemporaryDirectory(prefix=".word-support-portable-", dir=destination) as directory:
         scratch = Path(directory)
         timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        release = scratch / f"Portable-{version}-{timestamp}-{scratch.name.rsplit('-', 1)[-1]}"
+        prefix = "QA-Portable" if args.qa else "Portable"
+        release = scratch / f"{prefix}-{version}-{timestamp}-{scratch.name.rsplit('-', 1)[-1]}"
         release.mkdir()
         python = scratch / "venv/Scripts/python.exe"
         log = release / "BUILD_LOG.txt"
@@ -72,6 +73,7 @@ def build(args):
             "--report", results)
         report = json.loads(results.read_text(encoding="utf-8"))
         report.update({
+            "qa_only": args.qa,
             "source_tests": "PASSED",
             "pyside_smoke_dpi": [100, 125, 150],
             "build_seconds": round(perf_counter() - started, 3),
@@ -91,6 +93,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--wheelhouse", type=Path)
     parser.add_argument("--source-cache", type=Path)
+    parser.add_argument("--qa", action="store_true", help="Đặt kết quả trong thư mục QA riêng để kiểm thử nội bộ.")
     args = parser.parse_args()
     try:
         print(build(args))

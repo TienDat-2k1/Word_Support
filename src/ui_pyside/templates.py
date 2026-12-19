@@ -221,7 +221,7 @@ def show_template_details(window, name):
 
     while name in window.reports:
         report = bind_report(window.reports[name], window.declared_fields())
-        required = window.store.template_required_fields.get(name, ())
+        required = window.store.active_validation().get(name, {})
         if report.checked:
             report = check_values(report, window._snapshot()[1], required)
         message = _report_text(name, report, required) + "\n\n" + SCOPE
@@ -255,7 +255,7 @@ def check_templates(window, *, all_templates=False):
         return
     values = window._snapshot()[1]
     resolver = VariableResolver(values, declared=window.declared_fields())
-    rules = window.store.template_required_fields
+    rules = window.store.active_validation()
     lines = [SCOPE]
     for name in names:
         required = rules.get(name, ())

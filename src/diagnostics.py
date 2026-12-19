@@ -11,6 +11,7 @@ from src.services.backup_service import create_backup, preview_backup, restore_b
 from src.services.import_service import export_sample_xlsx, read_table
 from src.services.record_export_service import export_saved_records
 from src.services.storage_service import Store
+from src.services.template_validation_service import check_values, inspect_document
 from src.services.word_service import fill_document
 from src.services.xlsx_service import prepare_xlsx_target_export, read_xlsx_target, write_xlsx_export
 from src.utils.file_utils import write_lock
@@ -21,6 +22,8 @@ def _storage(work):
     store = Store(path)
     record = {"name": "Kiểm tra", "values": {"Tên": "Kiểm tra"}}
     store.save_record(record)
+    settings = {"CCCD": {"kind": "digits", "parameters": ["12"]}}
+    store.save_template_validation("Nhóm/Mẫu.docx", ["CCCD"], settings)
     with write_lock(path):
         try:
             Store(path).save_record({"name": "Khóa", "values": {}})
@@ -30,21 +33,34 @@ def _storage(work):
             locked = False
     archive = create_backup(work, work / "diagnostics.wsbackup")
     restored = restore_backup(archive, work / "restored", preview_backup(archive))
-    persisted = Store(restored / path.name).records == Store(path).records == [record]
-    return {"storage": persisted, "write_lock": locked}
+    restored_store = Store(restored / path.name)
+    persisted = restored_store.records == Store(path).records == [record]
+    sample = Document()
+    sample.add_paragraph('{{CCCD | default("Chưa có")}}')
+    fields = inspect_document(sample)
+    rules = restored_store.active_validation().get("Nhóm/Mẫu.docx", {})
+    missing = check_values(fields, {}, rules)
+    invalid = check_values(fields, {"CCCD": "00012345678"}, rules)
+    valid = check_values(fields, {"CCCD": "000123456789"}, rules)
+    validation = (
+        restored_store.validation_for("Nhóm/Mẫu.docx") == settings
+        and len(missing.required_issues) == 1 and len(invalid.required_issues) == 1
+        and not valid.errors and not valid.required_issues
+    )
+    return {"storage": persisted, "write_lock": locked, "validation": validation}
 
 
 def _documents(work):
     doc = Document()
     paragraph = doc.add_paragraph()
-    run = paragraph.add_run("{{Tên | trim | title}} · {{Ngày | longday}}")
+    run = paragraph.add_run("{{Tên | trim | title}} · {{Ngày | longday}} · {{Tiền | moneytext}}")
     run.bold = True
     doc.sections[0].header.paragraphs[0].text = "{{Tên | trim | title}}"
     doc.sections[0].footer.paragraphs[0].text = "{{Tên | trim | title}}"
     doc.add_comment(run, "Kiểm tra")
     doc.settings.odd_and_even_pages_header_footer = False
     word = work / "diagnostics.docx"
-    fill_document(doc, {"Tên": " kIỂM tRA ", "Ngày": "02/2001"}, word)
+    fill_document(doc, {"Tên": " kIỂM tRA ", "Ngày": "02/2001", "Tiền": "105"}, word)
     reopened = Document(word)
     paragraph = reopened.paragraphs[0]
     excel = work / "diagnostics.xlsx"
@@ -69,7 +85,8 @@ def _documents(work):
     all_excel = work / "all.xlsx"
     all_count = export_saved_records(store.path, all_excel)
     all_rows = read_table(all_excel)
-    return {"word": (paragraph.text == "Kiểm Tra · tháng 02 năm 2001" and paragraph.runs[0].bold is True
+    return {"word": (paragraph.text == "Kiểm Tra · tháng 02 năm 2001 · Một trăm lẻ năm đồng"
+                     and paragraph.runs[0].bold is True
                      and reopened.sections[0].header.paragraphs[0].text == "Kiểm Tra"
                      and reopened.sections[0].footer.paragraphs[0].text == "Kiểm Tra"
                      and reopened.comments.get(0).text == "Kiểm tra"),
@@ -91,6 +108,7 @@ def write_diagnostics(path, window, app, created_templates):
         "template_errors": sum(len(report.errors) for report in window.reports.values() if report.readable),
         "template_depth": max((name.count("/") for name in window.reports), default=0),
         "records": len(window.store.records),
+        "active_validation_fields": sum(len(rules) for rules in window.store.active_validation().values()),
         "data_error": bool(window.store.load_error),
         "templates_adjacent": TEMPLATE_DIR.parent == BASE_DIR,
     }
@@ -100,4 +118,5 @@ def write_diagnostics(path, window, app, created_templates):
         result.update(_documents(work))
     with path.open("x", encoding="utf-8") as stream:
         json.dump(result, stream, ensure_ascii=False, indent=2)
-    return all(result[key] for key in ("catalog_loaded", "storage", "write_lock", "word", "xlsx", "all_records_xlsx"))
+    return all(result[key] for key in ("catalog_loaded", "storage", "write_lock", "validation", "word", "xlsx",
+                                       "all_records_xlsx"))

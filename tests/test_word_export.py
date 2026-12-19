@@ -180,10 +180,13 @@ class WordExportTests(unittest.TestCase):
         paragraph._p.append(link)
         table = doc.add_table(rows=1, cols=2)
         table.cell(0, 0).merge(table.cell(0, 1)).text = "{{Ngày sinh|day}}/{{Ngày sinh|tháng}}/{{Ngày sinh|year}}"
+        static = doc.add_paragraph("Giữ nguyên\tđoạn này. ")
+        static.add_run("Chữ nghiêng").italic = True
         doc.sections[0].header.paragraphs[0].text = "{{Tiêu đề}}"
         doc.sections[0].footer.paragraphs[0].text = "{{today|năm}}"
         path = self.templates / "chuẩn.docx"
         doc.save(path)
+        original = path.read_bytes()
 
         report = inspect_template(path)
         self.assertEqual(report.issues, ())
@@ -196,6 +199,8 @@ class WordExportTests(unittest.TestCase):
         self.assertEqual(output.paragraphs[0].text, "Nguyễn AMở")
         self.assertTrue(output.paragraphs[0].runs[0].bold)
         self.assertEqual(output.paragraphs[0].hyperlinks[0].fragment, "anchor")
+        self.assertEqual(output.paragraphs[1]._p.xml, Document(path).paragraphs[1]._p.xml)
+        self.assertEqual(path.read_bytes(), original)
         self.assertEqual(output.tables[0].cell(0, 1).text, "29/02/2000")
         self.assertEqual(output.sections[0].header.paragraphs[0].text, "Hồ sơ")
         self.assertRegex(output.sections[0].footer.paragraphs[0].text, r"^\d{4}$")

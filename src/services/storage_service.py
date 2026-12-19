@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 
 _STORED_FIELDS = (
     "records", "history", "ticked", "out_dir", "template_sets", "active_template_set",
-    "template_required_fields", "aliases", "ignored_cols", "xlsx_writebacks",
+    "template_required_fields", "template_validation", "aliases", "ignored_cols", "xlsx_writebacks",
 )
 
 
@@ -95,6 +95,31 @@ def _valid_required_fields(rules):
     )
 
 
+def _valid_validation(config):
+    if not isinstance(config, dict):
+        return False
+    if not config:
+        return True
+    from src.services.data_validation import configured_rule
+
+    for path, entry in config.items():
+        if not valid_template_path(path) or not isinstance(entry, dict) or entry.get("version") != 1:
+            return False
+        fields = entry.get("fields")
+        if not isinstance(fields, dict) or not fields:
+            return False
+        for field, rule in fields.items():
+            if not isinstance(field, str) or not field or field.strip() != field or not isinstance(rule, dict):
+                return False
+            if not isinstance(rule.get("kind"), str) or not isinstance(rule.get("parameters"), list):
+                return False
+            try:
+                configured_rule(field, rule["kind"], rule["parameters"])
+            except (ValueError, TypeError):
+                return False
+    return True
+
+
 def _valid_template_sets(sets, active):
     if not isinstance(sets, dict) or not isinstance(active, str) or (active and active not in sets):
         return False
@@ -160,6 +185,7 @@ def _valid_data(data):
         and strings(data.get("ignored_cols", []))
         and _valid_template_sets(data.get("template_sets", {}), data.get("active_template_set", ""))
         and _valid_required_fields(data.get("template_required_fields", {}))
+        and _valid_validation(data.get("template_validation", {}))
         and _valid_xlsx_writebacks(data.get("xlsx_writebacks", {}))
     )
 
@@ -187,6 +213,7 @@ class Store:
         self.template_sets = {}
         self.active_template_set = ""
         self.template_required_fields = {}
+        self.template_validation = {}
         self.out_dir = ""
         self.aliases = {}      # {tên cột chuẩn hóa: trường} - cách ghép cột đã nhớ khi nhập Excel/CSV
         self.ignored_cols = [] # tên cột chuẩn hóa mà người dùng đã chủ động bỏ qua
@@ -222,6 +249,7 @@ class Store:
         self.template_sets = data.get("template_sets", {})
         self.active_template_set = data.get("active_template_set", "")
         self.template_required_fields = data.get("template_required_fields", {})
+        self.template_validation = data.get("template_validation", {})
         self.out_dir = data.get("out_dir", "")
         self.aliases = data.get("aliases", {})
         self.ignored_cols = data.get("ignored_cols", [])
@@ -302,11 +330,50 @@ class Store:
             self.template_required_fields = previous
             raise
 
+    def validation_for(self, path):
+        return self.template_validation.get(path, {}).get("fields", {})
+
+    def active_validation(self):
+        from src.services.data_validation import REQUIRED, configured_rule
+
+        return {
+            path: {
+                field: configured_rule(field, config[field]["kind"], config[field]["parameters"])
+                if field in config else REQUIRED for field in fields
+            }
+            for path, fields in self.template_required_fields.items()
+            for config in (self.validation_for(path),)
+        }
+
+    def save_template_validation(self, path, required, fields):
+        from copy import deepcopy
+
+        rules = self.template_required_fields.copy()
+        config = self.template_validation.copy()
+        if required:
+            rules[path] = list(required)
+        else:
+            rules.pop(path, None)
+        if fields:
+            config[path] = {"version": 1, "fields": deepcopy(fields)}
+        else:
+            config.pop(path, None)
+        if not valid_template_path(path) or not _valid_required_fields(rules) or not _valid_validation(config):
+            raise ValueError("Cấu hình kiểm tra dữ liệu không hợp lệ.")
+        previous = self.template_required_fields, self.template_validation
+        self.template_required_fields, self.template_validation = rules, config
+        try:
+            self.save()
+        except OSError:
+            self.template_required_fields, self.template_validation = previous
+            raise
+
     def rename_template_references(self, old, new):
         """Đổi các tham chiếu đến mẫu trong một lần ghi hồ sơ."""
-        previous = self.ticked, self.template_sets, self.template_required_fields
+        previous = self.ticked, self.template_sets, self.template_required_fields, self.template_validation
+        configured = self.template_required_fields.keys() | self.template_validation.keys()
         if any(old in paths and new in paths for paths in self.template_sets.values()) or (
-            old in self.template_required_fields and new in self.template_required_fields
+            old in configured and new in configured
         ):
             raise ValueError("Tên đích đã được sử dụng trong cấu hình biểu mẫu.")
         self.ticked = list(dict.fromkeys(new if path == old else path for path in self.ticked))
@@ -314,12 +381,14 @@ class Store:
                               for name, paths in self.template_sets.items()}
         self.template_required_fields = {new if path == old else path: fields
                                          for path, fields in self.template_required_fields.items()}
-        if previous == (self.ticked, self.template_sets, self.template_required_fields):
+        self.template_validation = {new if path == old else path: entry
+                                    for path, entry in self.template_validation.items()}
+        if previous == (self.ticked, self.template_sets, self.template_required_fields, self.template_validation):
             return
         try:
             self.save()
         except OSError:
-            self.ticked, self.template_sets, self.template_required_fields = previous
+            self.ticked, self.template_sets, self.template_required_fields, self.template_validation = previous
             raise
 
     def _replace_file(self, raw):

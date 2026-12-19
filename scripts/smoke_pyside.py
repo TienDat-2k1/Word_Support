@@ -612,20 +612,38 @@ def _check_required_fields(window, app, output):
     window.templates.setCurrentItem(window.template_items[short])
 
     def configure(dialog):
-        for row in range(dialog.fields.count()):
-            item = dialog.fields.item(row)
-            if item.text() == "Mã riêng":
-                item.setCheckState(Qt.CheckState.Checked)
+        item, choice, parameters = dialog.rows["Mã riêng"]
+        assert not choice.isEnabled()
+        item.setCheckState(Qt.CheckState.Checked)
+        choice.setCurrentIndex(choice.findData("digits"))
+        parameters[0].setText("0")
+        dialog.accept()
+        assert dialog.error.text() and dialog.selection is None
+        parameters[0].setText("5")
         dialog.accept()
         return dialog.result()
 
     assert window.required_fields_action.isEnabled()
+
+    before = window.store.path.read_bytes()
+
+    def cancel(dialog):
+        item, _, _ = dialog.rows["Mã riêng"]
+        item.setCheckState(Qt.CheckState.Checked)
+        dialog.reject()
+        return dialog.result()
+
+    with patch.object(RequiredFieldsDialog, "exec", cancel):
+        window.required_fields_action.trigger()
+    assert window.store.path.read_bytes() == before
     with patch.object(RequiredFieldsDialog, "exec", configure):
         window.required_fields_action.trigger()
     assert Store().template_required_fields == {short: ["Mã riêng"], grouped: ["Mã riêng"]}
+    assert Store().validation_for(short)["Mã riêng"] == {"kind": "digits", "parameters": ["5"]}
     original = window.edits["Mã riêng"].text()
     assert original
     window.edits["Mã riêng"].clear()
+    window._flush_validation()
     assert window.completion_button.isEnabled()
     assert window.completion_button.text() == "Trường cần hoàn tất (2)"
     _check_template_status(window.template_items[short], "Cần sửa 1", "warning")
@@ -653,6 +671,7 @@ def _check_required_fields(window, app, output):
         choose_folder.assert_not_called()
 
     window.edits["Mã riêng"].setText(original)
+    window._flush_validation()
     assert not window.completion_button.isEnabled()
     assert window.completion_button.text() == "Trường cần hoàn tất (0)"
     with (
@@ -661,6 +680,39 @@ def _check_required_fields(window, app, output):
     ):
         window.export()
     assert all(row.path for row in result.call_args.args[0])
+    assert len(original) == 5
+    window.edits["Mã riêng"].setText(original + " ")
+    assert window.validation_timer.isActive()
+    from PySide6.QtTest import QTest
+
+    QTest.qWait(210)
+    assert "ASCII" in window.field_feedback["Mã riêng"].text()
+    assert window._snapshot()[1]["Mã riêng"] == original + " "
+    window.edits["Mã riêng"].setText(original)
+    window._flush_validation()
+
+    conflict = {"Mã riêng": {"kind": "digits", "parameters": ["4"]}}
+    window.store.save_template_validation(grouped, ["Mã riêng"], conflict)
+    window._rebuild_validation()
+    assert "Xung đột" in window.field_feedback["Mã riêng"].text()
+    assert grouped in window.field_feedback["Mã riêng"].text()
+
+    def skip_invalid(dialog):
+        assert dialog.tree.topLevelItemCount() == 1
+        assert dialog.tree.topLevelItem(0).text(0) == grouped
+        dialog._skip()
+        return dialog.result()
+
+    with (
+        patch.object(CompletionDialog, "exec", skip_invalid),
+        patch.object(QFileDialog, "getExistingDirectory", return_value=str(output)),
+        patch.object(window, "_show_export_results", return_value=[]) as result,
+    ):
+        window.export()
+    outcome = {row.name: row for row in result.call_args.args[0]}
+    assert outcome[short].path and not outcome[grouped].path
+    window.store.save_template_validation(grouped, ["Mã riêng"], {})
+    window._rebuild_validation()
 
 
 def _check_backup(window, work):
@@ -906,6 +958,7 @@ def main():
                 restored = Store(work / "Phục hồi" / "data.json")
                 assert restored.template_sets == Store().template_sets
                 assert restored.template_required_fields == Store().template_required_fields
+                assert restored.template_validation == Store().template_validation
                 assert restored.active_template_set == Store().active_template_set
                 reopened_window = MainWindow(settings=settings)
                 try:
