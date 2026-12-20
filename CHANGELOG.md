@@ -1,5 +1,17 @@
 # Ghi chú phát hành Word Support
 
+## 1.6.1
+
+- Nhấn Tab để điền mục đang chọn trong danh sách gợi ý của trường hồ sơ. Nếu chưa chọn mục nào, dùng gợi ý đầu tiên.
+- Hiển thị tiến trình chuyển DOC sang DOCX trong ứng dụng. PowerShell và LibreOffice chạy nền trên Windows.
+
+## 1.6.0
+
+- Thêm hai cách sắp xếp trường hồ sơ. Mặc định theo bố cục nghiệp vụ, có thể chuyển sang thứ tự xuất hiện trong biểu mẫu.
+- Bố trí trường ngắn theo hai cột khi đủ chỗ và dùng ô nhiều dòng cho địa chỉ, nội dung, lời khai và ghi chú.
+- Mở chi tiết kiểm tra bằng một lần nhấp vào chấm màu hoặc phím Enter. Dành phần còn lại của mỗi dòng cho tên mẫu.
+- Thay biểu tượng ứng dụng và biểu tượng EXE bằng thiết kế tài liệu có dấu kiểm.
+
 ## 1.5.0
 
 - Nâng cấp giao diện ba vùng theo phong cách Modern Office, với giao diện sáng và tối, trạng thái lưu và tiến độ của các trường bắt buộc.

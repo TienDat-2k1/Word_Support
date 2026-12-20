@@ -200,8 +200,12 @@ def _report_text(name, report, required=()):
         lines.append("Chưa kiểm tra.")
     elif not report.readable:
         lines.append("Không thể đọc file.")
-    else:
-        lines.append(f"{len(report.fields)} trường dữ liệu")
+    if report.checked:
+        warnings = sum(not issue.error for issue in report.issues)
+        lines.extend((f"{len(report.fields)} trường dữ liệu · {len(report.errors)} lỗi · {warnings} cảnh báo",
+                      f"{len(report.required_issues)} trường bắt buộc cần hoàn tất"))
+        if report.readable and not report.issues:
+            lines.append(f"Cú pháp hợp lệ · {len(report.fields)} trường")
     for index, issue in enumerate(report.issues, 1):
         kind = "Lỗi" if issue.error else "Cảnh báo"
         lines.extend(("", f"{kind} {index:02d}", f"Loại: {issue.message}", f"Vị trí: {issue.location}"))

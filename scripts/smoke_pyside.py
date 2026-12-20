@@ -15,7 +15,7 @@ from PySide6.QtCore import QPoint, QSettings, Qt, QTimer
 from PySide6.QtGui import QAction, QColor, QDesktopServices, QFont, QFontDatabase, QPalette
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
-    QApplication, QDialog, QFileDialog, QInputDialog, QLabel, QMessageBox, QPlainTextEdit,
+    QApplication, QCompleter, QDialog, QFileDialog, QInputDialog, QLabel, QMessageBox, QPlainTextEdit,
     QPushButton, QStyle, QStyleOptionViewItem, QTreeWidget,
 )
 
@@ -62,6 +62,42 @@ def _check_cancel(window, app):
         assert pressed
     else:
         raise AssertionError("Yêu cầu hủy phải kết thúc tác vụ chuẩn bị.")
+
+
+def _check_doc_conversion_progress(window, app, work, doc):
+    from src.services.template_import_service import add_template_batch
+    from src.ui_pyside.progress import ProgressDialog
+
+    source = work / "Mẫu cũ.doc"
+    source.write_bytes(b"Synthetic DOC")
+    folder = work / "doc-stage"
+    folder.mkdir()
+    converted = folder / "Mẫu cũ.docx"
+    doc.save(converted)
+    release = Event()
+    observed = []
+
+    def convert(path):
+        assert path == source and release.wait(5)
+        return str(converted)
+
+    def inspect_progress():
+        dialog = app.activeModalWidget()
+        if isinstance(dialog, ProgressDialog) and "Đang chuyển DOC sang DOCX" in dialog.message.text():
+            observed.append((dialog.bar.minimum(), dialog.bar.maximum(), source.name in dialog.message.text()))
+            release.set()
+        elif not release.is_set():
+            QTimer.singleShot(20, inspect_progress)
+
+    QTimer.singleShot(25, inspect_progress)
+    with patch("src.services.template_import_service.convert_doc_to_docx", side_effect=convert):
+        result = window._run_task("Đang thêm biểu mẫu Word…", add_template_batch,
+                                  [(source, converted.name, False)], stop_after_file=True)
+    release.set()
+    assert observed == [(0, 0, True)]
+    assert result.added == [converted.name] and not result.errors
+    assert not folder.exists()
+    (work / "Templates" / converted.name).unlink()
 
 
 def _check_import(window, work):
@@ -314,7 +350,7 @@ def _check_template_double_click(window):
 
 
 def _check_template_status(item, status, color):
-    assert item.text(1) == status.split(" · ", 1)[0]
+    assert not item.text(1)
     assert item.data(1, Qt.ItemDataRole.UserRole) == color
     assert item.data(1, Qt.ItemDataRole.AccessibleTextRole) == status
     assert item.toolTip(1).splitlines()[0] == status
@@ -362,8 +398,12 @@ def _check_nested_template_validation(window, app, templates, doc, output):
     tree.scrollTo(index)
     app.processEvents()
     with patch.object(actions, "show_report", return_value=False) as details:
-        QTest.mouseDClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=tree.visualRect(index).center())
+        QTest.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=tree.visualRect(index).center())
     details.assert_called_once()
+    assert bad_item.checkState(0) == states.Unchecked
+    with patch.object(actions, "show_report", return_value=False) as keyboard_details:
+        QTest.keyClick(tree, Qt.Key.Key_Return)
+    keyboard_details.assert_called_once()
     message = details.call_args.args[2]
     assert bad in message and "{{thời gian}" in message and "Mốc:" in message
     assert "Nội dung, đoạn 1" in message and "{{thời gian}}" in message
@@ -408,8 +448,10 @@ def _check_nested_template_validation(window, app, templates, doc, output):
         patch.object(actions, "show_report", side_effect=[True, False]) as details,
         patch("src.ui_pyside.window.validate_templates", wraps=validate_templates) as validate,
     ):
-        actions.show_template_details(window, bad)
-    assert details.call_count == 2 and validate.call_args.args[0] == [bad]
+        window._inspect_template_status(bad)
+    assert details.call_count == 2
+    assert all(call.args[0] == [bad] for call in validate.call_args_list)
+    assert "Cú pháp hợp lệ · 2 trường" in details.call_args_list[0].args[2]
     _check_template_status(window.template_items[bad], "Hợp lệ · 2 trường", "valid")
     (templates / deep).unlink()
     (templates / bad).unlink()
@@ -457,7 +499,9 @@ def _check_long_template_name(window, app, templates, doc):
     tree.scrollToItem(name, tree.ScrollHint.PositionAtBottom)
     rect = tree.visualItemRect(name)
     short_height = tree.visualItemRect(short).height()
-    assert rect.height() > wide > short_height, (wide_column, tree.columnWidth(0), wide, rect.height(), short_height)
+    assert rect.height() == wide == short_height
+    assert tree.columnWidth(0) < wide_column and tree.columnWidth(1) == 32
+    assert tree.textElideMode() == Qt.TextElideMode.ElideRight
     visible = tree.visualRect(tree.indexFromItem(name)).intersected(tree.viewport().rect())
     assert not visible.isEmpty()
     QTest.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton,
@@ -483,6 +527,99 @@ def _check_long_template_name(window, app, templates, doc):
     assert f"{group.name}/{filename}" not in window.template_items
     dock.setFloating(False)
     window.refresh_templates()
+
+
+def _check_field_order(window, app, templates):
+    from PySide6.QtWidgets import QPlainTextEdit
+
+    first = "Thứ tự 1.docx"
+    second = "Thứ tự 2.docx"
+    doc = Document()
+    doc.add_paragraph("{{Ghi chú}} {{Mã Z}}")
+    doc.add_table(rows=1, cols=1).cell(0, 0).text = "{{Ngày sinh}} {{Giờ}} {{Phút}}"
+    doc.add_paragraph("{{Mã A}} {{Ngày sinh}}")
+    doc.save(templates / first)
+    doc = Document()
+    doc.add_paragraph("{{Mã A}} {{Số hồ sơ}} {{Mã mới rất dài cần toàn bộ chiều rộng của cột nhập liệu}}")
+    doc.save(templates / second)
+    old_selection = window.selected_templates()
+    draft = dict(window.draft_values)
+    try:
+        window.refresh_templates([first])
+        expected = ["Giờ", "Phút", "Ngày sinh", "Ghi chú", "Mã Z", "Mã A"]
+
+        def shown(keys):
+            return [field for field in window.field_cards if field in keys]
+
+        assert shown(expected) == expected
+        window.field_order.setCurrentIndex(window.field_order.findData("template"))
+        assert shown(expected) == ["Ghi chú", "Mã Z", "Ngày sinh", "Giờ", "Phút", "Mã A"]
+        note = window.edits["Ghi chú"]
+        assert isinstance(note, QPlainTextEdit)
+        note.setPlainText("Dòng một\nDòng hai")
+        window.activateWindow()
+        app.processEvents()
+        note.setFocus()
+        assert note.hasFocus(), (note.isVisible(), note.isEnabled(), app.activeWindow(), window.focusWidget())
+        cursor = note.textCursor()
+        cursor.setPosition(4)
+        note.setTextCursor(cursor)
+        window.template_items[second].setCheckState(0, Qt.CheckState.Checked)
+        window._update_template_selection()
+        window._flush_validation()
+        assert shown(expected) == ["Ghi chú", "Mã Z", "Ngày sinh", "Giờ", "Phút", "Mã A"]
+        assert window.edits["Ghi chú"] is note and note.textCursor().position() == 4
+        assert note.hasFocus()
+        assert window.draft_values["Ghi chú"] == "Dòng một\nDòng hai"
+        window.field_order.setCurrentIndex(window.field_order.findData("business"))
+        assert list(window.field_cards).index("Số hồ sơ") < list(window.field_cards).index("Giờ")
+        assert shown(expected) == expected
+        assert window.edits["Ghi chú"] is note and note.textCursor().position() == 4
+        assert window.settings.value("window/fieldOrder") == "business"
+        for field, row in (("Giờ", None), ("Ghi chú", 1)):
+            entry = window.edits[field]
+            window.activateWindow()
+            app.processEvents()
+            entry.setFocus()
+            entry.clear()
+            choices = ["09", "10"] if row is None else ["Ghi nhận", "Ghi nhận\nDòng thứ hai"]
+            with patch.object(window.store, "suggestions", return_value=choices):
+                QTest.keyClicks(entry, "g")
+                completer = entry.findChild(QCompleter)
+                popup = completer.popup()
+                assert popup.isVisible()
+                if row is not None:
+                    popup.setCurrentIndex(popup.model().index(row, 0))
+                QTest.keyClick(entry if row is None else popup, Qt.Key.Key_Tab)
+                assert window.draft_values[field] == choices[row or 0]
+                assert not popup.isVisible() and entry.hasFocus()
+            with patch.object(window.store, "suggestions", return_value=[]):
+                QTest.keyClicks(entry, "x")
+                assert not popup.isVisible()
+        original = window.scroll.viewport().size()
+        try:
+            # Kiểm tra ngưỡng responsive mà không phụ thuộc kích thước desktop thử nghiệm.
+            window.scroll.viewport().resize(740, original.height())
+            window._layout_fields()
+            hour = window.fields.getItemPosition(window.fields.indexOf(window.field_cards["Giờ"]))
+            minute = window.fields.getItemPosition(window.fields.indexOf(window.field_cards["Phút"]))
+            long_field = next(field for field in window.field_cards if field.startswith("Mã mới rất dài"))
+            assert hour[:2] == (hour[0], 0) and minute[:2] == (hour[0], 1)
+            assert window.fields.getItemPosition(window.fields.indexOf(window.field_cards[long_field]))[3] == 2
+            window.edits["Giờ"].setFocus()
+            QTest.keyClick(window.edits["Giờ"], Qt.Key.Key_Tab)
+            assert window.edits["Phút"].hasFocus()
+            window.scroll.viewport().resize(180, original.height())
+            window._layout_fields()
+            assert window.field_columns == 1 and window.edits["Phút"].hasFocus()
+        finally:
+            window.scroll.viewport().resize(original)
+            app.processEvents()
+    finally:
+        (templates / first).unlink()
+        (templates / second).unlink()
+        window.draft_values = draft
+        window.refresh_templates(old_selection)
 
 
 def _check_template_sets(window, work, output):
@@ -548,7 +685,9 @@ def _check_template_sets(window, work, output):
     selected_list = window.selected_template_list
     assert selected_list.isVisible()
     assert window.selected_template_heading.text() == "Biểu mẫu đã chọn (2)"
-    assert [selected_list.item(row).text() for row in range(selected_list.count())] == [grouped, short]
+    assert [selected_list.item(row).text() for row in range(selected_list.count())] == ["Bổ sung.docx", short]
+    assert [selected_list.item(row).data(Qt.ItemDataRole.UserRole)
+            for row in range(selected_list.count())] == [grouped, short]
     selected_list.setCurrentRow(1)
     QTest.keyClick(selected_list, Qt.Key.Key_Delete)
     window._update_template_selection()
@@ -576,7 +715,7 @@ def _check_template_sets(window, work, output):
     select = next(button for button in panel.findChildren(QPushButton) if button.text() == "Chọn tất cả")
     select.click()
     assert window.selected_templates() == [grouped]
-    assert selected_list.item(0).text() == grouped
+    assert selected_list.item(0).data(Qt.ItemDataRole.UserRole) == grouped
     window.set_combo.setCurrentIndex(window.set_combo.findData(active))
     assert window.selected_templates() == [grouped, short]
 
@@ -990,9 +1129,11 @@ def main():
                 _check_xlsx_update(window, work)
                 _check_xlsx_all(window, work)
                 _check_templates(window, work, templates, doc)
+                _check_doc_conversion_progress(window, app, work, doc)
                 _check_template_double_click(window)
                 _check_long_template_name(window, app, templates, doc)
                 _check_nested_template_validation(window, app, templates, doc, output)
+                _check_field_order(window, app, templates)
                 _check_template_sets(window, work, output)
                 _check_required_fields(window, app, output)
                 _check_backup(window, work)

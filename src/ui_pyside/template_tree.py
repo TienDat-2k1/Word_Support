@@ -1,6 +1,8 @@
-"""Hiển thị tên dài và phân biệt mở tệp với đánh dấu mẫu."""
-from PySide6.QtCore import QPointF, QRect, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPalette, QTextLayout, QTextOption
+﻿"""Cây biểu mẫu và delegate vẽ trạng thái kiểm tra."""
+from functools import lru_cache
+
+from PySide6.QtCore import QPointF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QPainter, QPalette
 from PySide6.QtWidgets import QAbstractItemView, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTreeWidget
 
 from src.ui_pyside.appearance import contrast_ratio
@@ -14,140 +16,74 @@ _STATUS_COLORS = {
 }
 
 
-class TemplateNameDelegate(QStyledItemDelegate):
-    """Dùng cùng cách ngắt dòng khi đo chiều cao và khi vẽ tên mẫu."""
-
-    def _layout(self, option, width):
-        text_option = QTextOption()
-        text_option.setWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
-        layout = QTextLayout(option.text, option.font)
-        layout.setTextOption(text_option)
-        layout.beginLayout()
-        height = 0
-        while True:
-            line = layout.createLine()
-            if not line.isValid():
-                break
-            line.setLineWidth(max(1, width))
-            line.setPosition(QPointF(0, height))
-            height += line.height()
-        layout.endLayout()
-        return layout, height
-
-    def _text_rect(self, option):
-        return self.parent().style().subElementRect(QStyle.SubElement.SE_ItemViewItemText,
-                                                   option, self.parent())
-
-    def sizeHint(self, option, index):
-        styled = QStyleOptionViewItem(option)
-        self.initStyleOption(styled, index)
-        view = self.parent()
-        levels = int(view.rootIsDecorated())
-        ancestor = index.parent()
-        while ancestor.isValid():
-            levels += 1
-            ancestor = ancestor.parent()
-        size = super().sizeHint(option, index)
-        styled.rect = QRect(0, 0, max(1, view.columnWidth(0) - levels * view.indentation()), size.height())
-        _, height = self._layout(styled, self._text_rect(styled).width() - 4)
-        size.setHeight(max(size.height(), round(height) + 6))
-        return size
-
-    def paint(self, painter, option, index):
-        styled = QStyleOptionViewItem(option)
-        self.initStyleOption(styled, index)
-        rect = self._text_rect(styled).adjusted(2, 0, -2, 0)
-        layout, height = self._layout(styled, rect.width())
-        styled.text = ""
-        view = self.parent()
-        view.style().drawControl(QStyle.ControlElement.CE_ItemViewItem, styled, painter, view)
-        role = (QPalette.ColorRole.HighlightedText if styled.state & QStyle.StateFlag.State_Selected
-                else QPalette.ColorRole.Text)
-        group = QPalette.ColorGroup.Inactive
-        if not styled.state & QStyle.StateFlag.State_Enabled:
-            group = QPalette.ColorGroup.Disabled
-        elif styled.state & QStyle.StateFlag.State_Active:
-            group = QPalette.ColorGroup.Active
-        painter.save()
-        painter.setClipRect(rect, Qt.ClipOperation.IntersectClip)
-        painter.setPen(styled.palette.color(group, role))
-        layout.draw(painter, QPointF(rect.x(), rect.y() + max(0, (rect.height() - height) / 2)))
-        painter.restore()
+@lru_cache(maxsize=32)
+def _dot_color(status, background_rgb):
+    background = QColor.fromRgb(background_rgb)
+    return max(map(QColor, _STATUS_COLORS[status]), key=lambda candidate: contrast_ratio(candidate, background))
 
 
 class TemplateStatusDelegate(QStyledItemDelegate):
     def paint(self, painter, option, index):
-        variants = _STATUS_COLORS.get(index.data(Qt.ItemDataRole.UserRole))
-        if variants is None:
-            super().paint(painter, option, index)
+        super().paint(painter, option, index)
+        status = index.data(Qt.ItemDataRole.UserRole)
+        if status not in _STATUS_COLORS:
             return
-        content = QStyleOptionViewItem(option)
-        content.rect.adjust(14, 0, 0, 0)
-        super().paint(painter, content, index)
         role = QPalette.ColorRole.Base
         if option.state & QStyle.StateFlag.State_Selected:
             role = QPalette.ColorRole.Highlight
         elif option.features & QStyleOptionViewItem.ViewItemFeature.Alternate:
             role = QPalette.ColorRole.AlternateBase
-        background = option.palette.color(role)
-        color = max(map(QColor, variants), key=lambda candidate: contrast_ratio(candidate, background))
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(color)
-        painter.drawEllipse(QPointF(option.rect.left() + 8, option.rect.center().y()), 3, 3)
+        painter.setBrush(_dot_color(status, option.palette.color(role).rgb()))
+        painter.drawEllipse(QPointF(option.rect.center()) + QPointF(.5, .5), 4.5, 4.5)
         painter.restore()
-
-    def sizeHint(self, option, index):
-        size = super().sizeHint(option, index)
-        if index.data(Qt.ItemDataRole.UserRole):
-            size.setWidth(size.width() + 14)
-        return size
 
 
 class TemplateTree(QTreeWidget):
     fileDoubleClicked = Signal(str)
-    statusDoubleClicked = Signal(str)
+    statusActivated = Signal(str)
 
     def __init__(self):
         super().__init__()
-        self.name_minimum = 0
-        self.setIndentation(14)
+        self.setObjectName("templateTree")
+        self.setIndentation(13)
+        self.setIconSize(QSize(14, 14))
+        self.setUniformRowHeights(True)
+        self.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
-        self.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setItemDelegateForColumn(1, TemplateStatusDelegate(self))
-        self.header().sectionResized.connect(self._resize_name_column)
 
-    def set_folder_depth(self, levels):
-        self.name_minimum = (levels + 1) * self.indentation() + 60
-        self._resize_name_column()
+    def mouseReleaseEvent(self, event):
+        index = self.indexAt(event.position().toPoint())
+        name = index.siblingAtColumn(0).data(Qt.ItemDataRole.UserRole)
+        super().mouseReleaseEvent(event)
+        if name and index.column() == 1 and event.button() == Qt.MouseButton.LeftButton:
+            self.statusActivated.emit(name)
 
-    def _resize_name_column(self, column=1, *_):
-        if column == 1 and self.columnCount() == 2:
-            width = max(self.name_minimum, self.viewport().width() - self.columnWidth(1))
-            self.setColumnWidth(0, width)
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self._resize_name_column()
+    def keyPressEvent(self, event):
+        name = self.currentIndex().siblingAtColumn(0).data(Qt.ItemDataRole.UserRole)
+        if name and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and not event.isAutoRepeat():
+            self.statusActivated.emit(name)
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def mouseDoubleClickEvent(self, event):
         position = event.position().toPoint()
         index = self.indexAt(position)
         name = index.siblingAtColumn(0).data(Qt.ItemDataRole.UserRole)
-        if name and event.button() == Qt.MouseButton.LeftButton:
-            if index.column() == 1:
-                self.setCurrentIndex(index)
-                self.statusDoubleClicked.emit(name)
-                return
+        if name and event.button() == Qt.MouseButton.LeftButton and index.column() == 0:
             option = QStyleOptionViewItem()
             self.initViewItemOption(option)
             self.itemDelegateForIndex(index).initStyleOption(option, index)
             option.rect = self.visualRect(index)
             style = self.style()
             checkbox = style.subElementRect(QStyle.SubElement.SE_ItemViewItemCheckIndicator, option, self)
-            text = style.subElementRect(QStyle.SubElement.SE_ItemViewItemText, option, self)
-            if text.contains(position) and not checkbox.contains(position):
+            label = style.subElementRect(QStyle.SubElement.SE_ItemViewItemText, option, self)
+            if label.contains(position) and not checkbox.contains(position):
                 super().mouseDoubleClickEvent(event)
                 self.fileDoubleClicked.emit(name)
                 return

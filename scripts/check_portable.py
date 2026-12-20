@@ -3,6 +3,7 @@ import argparse
 import ctypes
 import json
 import os
+import struct
 import subprocess
 import sys
 from contextlib import contextmanager
@@ -13,6 +14,7 @@ from tempfile import TemporaryDirectory
 from time import perf_counter, sleep
 
 from docx import Document
+from pefile import PE, RESOURCE_TYPE
 
 from verify_release import EXE, verify_release
 
@@ -99,6 +101,10 @@ def native_window(exe, cwd):
         sleep(0.5)
         ram = working_set(process.pid)
         user32 = ctypes.WinDLL("user32", use_last_error=True)
+        user32.SendMessageW.argtypes = wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM
+        user32.SendMessageW.restype = wintypes.LPARAM
+        require(user32.SendMessageW(window, 0x007F, 0, 0) and
+                user32.SendMessageW(window, 0x007F, 1, 0), "Cửa sổ Windows thiếu icon nhỏ hoặc lớn.")
         user32.PostMessageW.argtypes = wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM
         require(user32.PostMessageW(window, 0x0010, 0, 0), "Không gửi được WM_CLOSE.")
         require(process.wait(timeout=15) == 0, "Ứng dụng thoát với lỗi.")
@@ -107,6 +113,30 @@ def native_window(exe, cwd):
         if process.poll() is None:
             process.kill()
             process.wait()
+
+
+def verify_icon(app):
+    path = app / "_internal/src/ui_pyside/app_icon.ico"
+    icon = path.read_bytes()
+    reserved, kind, count = struct.unpack_from("<HHH", icon)
+    require((reserved, kind, count) == (0, 1, 7), "Sai định dạng ICO.")
+    sizes, frames = [], set()
+    for index in range(count):
+        width, height, _, _, _, _, length, offset = struct.unpack_from("<BBBBHHII", icon, 6 + index * 16)
+        require(width == height and offset + length <= len(icon), "Khung hình ICO không hợp lệ.")
+        sizes.append(width or 256)
+        frames.add(icon[offset:offset + length])
+    require(sizes == [16, 24, 32, 48, 64, 128, 256], "Thiếu kích thước icon.")
+    with PE(str(app / EXE)) as executable:
+        resources = {entry.id: entry.directory.entries for entry in executable.DIRECTORY_ENTRY_RESOURCE.entries}
+        require(RESOURCE_TYPE["RT_GROUP_ICON"] in resources, "EXE thiếu nhóm icon.")
+        images = set()
+        for resource in resources[RESOURCE_TYPE["RT_ICON"]]:
+            for language in resource.directory.entries:
+                data = language.data.struct
+                images.add(executable.get_data(data.OffsetToData, data.Size))
+        require(images == frames, "Icon của EXE khác icon ứng dụng.")
+    return sizes
 
 
 def _verify_diagnostics(report, **expected):
@@ -175,6 +205,7 @@ def check_portable(archive, startup_runs=3):
         cwd = scratch / "Separate working directory"
         cwd.mkdir()
         version = verify_release(archive, app)
+        icon_sizes = verify_icon(app)
         samples = [native_window(app / EXE, cwd) for _ in range(startup_runs)]
         working_sets = [ram for _, ram in samples if ram is not None]
         require(len(working_sets) == startup_runs, "Không đo được RAM của EXE.")
@@ -258,6 +289,7 @@ def check_portable(archive, startup_runs=3):
             "working_set_bytes": int(median(working_sets)),
             "startup_samples": [{"seconds": seconds, "working_set_bytes": ram} for seconds, ram in samples],
             "windows_release": sys.getwindowsversion().build,
+            "icon_sizes": icon_sizes, "native_window_icon": True,
             "shortcut": "PASSED", "binary_tests": "PASSED"}
 
 

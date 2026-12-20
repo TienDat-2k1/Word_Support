@@ -56,8 +56,12 @@ def add_template_batch(jobs, *, task=None):
         temporary = None
         try:
             if source.suffix.lower() == ".doc":
+                if task is not None:
+                    task.report(index, None, f"Đang chuyển DOC sang DOCX ({index + 1}/{total})\n{source.name}")
                 source = Path(convert_doc_to_docx(source))
                 temporary = source.parent
+                if task is not None:
+                    task.report(index, total, f"Đang kiểm tra và lưu mẫu {index + 1}/{total}")
             report = _copy_checked(source, tpl_path(name), overwrite)
             result.added.append(name)
             if report.issues:

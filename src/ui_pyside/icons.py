@@ -1,5 +1,6 @@
 ﻿"""Biểu tượng outline vẽ bằng Qt, dùng được trong bản đóng gói offline."""
 from functools import lru_cache
+from pathlib import Path
 
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap, QPolygonF
@@ -21,6 +22,11 @@ _PATHS = {
     "layers": [[(2, 5), (8, 2), (14, 5), (8, 8), (2, 5)],
                [(2, 8), (8, 11), (14, 8)], [(2, 11), (8, 14), (14, 11)]],
 }
+
+
+@lru_cache(maxsize=1)
+def app_icon():
+    return QIcon(str(Path(__file__).with_name("app_icon.ico")))
 
 
 @lru_cache(maxsize=32)

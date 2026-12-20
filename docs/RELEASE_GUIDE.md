@@ -16,7 +16,10 @@ EXE chưa ký số. SmartScreen có thể hiển thị cảnh báo. Kiểm tra n
 
 - Chọn **Biểu mẫu → Mở thư mục biểu mẫu** để mở kho `Templates`. Dán mẫu DOCX vào đây hoặc đặt trong các thư mục con nhiều cấp. Gói ban đầu cung cấp kho trống.
 - Đặt thẻ như `{{Họ và tên}}` trong một đoạn văn hoặc ô bảng. Chọn các mẫu cần dùng rồi điền trường hồ sơ. Có thể bấm đúp tên mẫu để mở bằng trình soạn thảo mặc định hoặc chọn **Mở để chỉnh sửa** để mở bằng Microsoft Word.
-- Rê chuột lên chấm màu trong cột **Kiểm tra** để xem trạng thái. Bấm đúp để xem vị trí và đề xuất sửa. Lưu tệp trong Word rồi bấm **Kiểm tra lại**. Khi xuất lô có mẫu lỗi, dùng **Bỏ qua mẫu lỗi** để xuất các mẫu còn lại.
+- Dùng danh sách **Thứ tự trường** trong vùng **Thông tin hồ sơ** để chuyển giữa bố cục nghiệp vụ và thứ tự biểu mẫu.
+- Khi danh sách gợi ý đang mở, nhấn **Tab** để điền mục đang chọn hoặc gợi ý đầu tiên. Khi danh sách đóng, **Tab** chuyển sang ô kế tiếp.
+- Khi thêm tệp .doc từ menu **Biểu mẫu**, ứng dụng hiện tiến trình chuyển sang DOCX. Với lô nhiều tệp, nút **Dừng sau tệp hiện tại** cho phép hoàn tất tệp đang xử lý rồi dừng.
+- Rê chuột lên chấm màu để xem trạng thái. Nhấp chấm hoặc nhấn **Enter** khi đang trỏ tới mẫu để xem vị trí lỗi và đề xuất sửa. Lưu tệp trong Word rồi bấm **Kiểm tra lại**. Khi xuất lô có mẫu lỗi, dùng **Bỏ qua mẫu lỗi** để xuất các mẫu còn lại.
 - Lưu thay đổi trong Word rồi nhấn **F5** để đọc lại danh sách. Dùng **Thêm biểu mẫu…**, **Đổi tên mẫu…**, **Chuyển nhóm…** hoặc **Xóa mẫu…** trong menu **Biểu mẫu**. Để phục hồi mẫu đã xóa, chép tệp từ `Backups/Deleted Templates` về `Templates` rồi nhấn F5. Khi đổi tên hoặc di chuyển bằng Explorer, sửa các bộ mẫu và cấu hình trường bắt buộc có tham chiếu cũ.
 - Bấm **Lưu hồ sơ** hoặc `Ctrl+S`. Tick các mẫu rồi bấm **Xuất Word…**. Thư mục ban đầu là `Output`. Kết quả của mỗi mẫu xuất hiện trong cửa sổ kết quả lô.
 - Bấm **Nhập Excel/CSV…** để xem trước và xác nhận nhập. Dùng **Hồ sơ → Xuất cập nhật Excel…** để tự ghép cột, tìm dòng hoặc thêm dòng trong tệp XLSX cho hồ sơ đang mở. Sau khi xem trước, bấm **Cập nhật tệp gốc** để ghi ngay hoặc **Xuất bản sao…** để lưu thành tệp riêng.

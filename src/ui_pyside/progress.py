@@ -45,8 +45,8 @@ class ProgressDialog(QDialog):
         progress = self.task.progress() if self.task is not None else None
         if progress is not None and not self.task.stop_requested:
             self.message.setText(progress.message)
-            if progress.total is not None and progress.total > 0:
-                self.bar.setRange(0, progress.total)
+            self.bar.setRange(0, progress.total or 0)
+            if progress.total:
                 self.bar.setValue(progress.completed)
         if self.future.done():
             self.timer.stop()

@@ -7,7 +7,7 @@ from PyInstaller.utils.win32.versioninfo import (
 
 root = Path(SPECPATH)
 version = (root / "VERSION").read_text(encoding="ascii").strip()
-icon_path = root / "src/ui_pyside/word_support.ico"
+icon_path = root / "src/ui_pyside/app_icon.ico"
 numbers = (*map(int, version.split(".")), 0)
 version_info = VSVersionInfo(
     FixedFileInfo(filevers=numbers, prodvers=numbers, mask=0x3F, flags=0, OS=0x40004,

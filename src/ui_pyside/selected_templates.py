@@ -6,12 +6,6 @@ from src.ui_pyside.icons import icon
 
 
 class RemoveTemplateDelegate(QStyledItemDelegate):
-    def initStyleOption(self, option, index):
-        super().initStyleOption(option, index)
-        path = index.data(Qt.ItemDataRole.UserRole)
-        if path:
-            option.text = path.rsplit("/", 1)[-1]
-
     @staticmethod
     def _remove_rect(option):
         return QRect(option.rect.right() - 25, option.rect.top(), 26, option.rect.height())

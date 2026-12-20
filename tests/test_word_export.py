@@ -341,11 +341,13 @@ class WordExportTests(unittest.TestCase):
         stage.mkdir()
 
         def convert(command, **options):
+            self.assertEqual(options["creationflags"], getattr(converter_service.subprocess, "CREATE_NO_WINDOW", 0))
             if command[0] == "soffice":
                 self.assertIn("--headless", command)
                 self.assertTrue(command[1].startswith("-env:UserInstallation=file:"))
                 (stage / "source.docx").write_bytes(b"invalid")
             else:
+                self.assertIn("-NonInteractive", command)
                 self.assertEqual(Path(options["env"]["DOC_SRC"]), source)
                 doc = Document()
                 doc.add_paragraph("{{Tên}}")

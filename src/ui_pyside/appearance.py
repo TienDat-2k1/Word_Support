@@ -85,6 +85,7 @@ def widget_styles(palette):
         selection-background-color: %(selection)s; selection-color: %(text)s;
     }
     QListView::item { padding: 4px; }
+    QTreeView#templateTree::item { padding: 2px 0; }
     QListView::item:hover, QTreeView::item:hover { background: %(secondary)s; }
     QListView::item:selected, QTreeView::item:selected { background: %(selection)s; color: %(text)s; }
     QHeaderView::section {
@@ -97,9 +98,9 @@ def widget_styles(palette):
         selection-background-color: %(selection)s; selection-color: %(text)s;
     }
     QLineEdit:hover, QComboBox:hover, QSpinBox:hover { border-color: %(muted)s; }
-    QLineEdit[validationState="valid"] { border-color: %(success)s; }
-    QLineEdit[validationState="error"] { border-color: %(error)s; }
-    QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDateEdit:focus {
+    QLineEdit[validationState="valid"], QPlainTextEdit[validationState="valid"] { border-color: %(success)s; }
+    QLineEdit[validationState="error"], QPlainTextEdit[validationState="error"] { border-color: %(error)s; }
+    QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus, QSpinBox:focus, QDateEdit:focus {
         border-color: %(primary)s;
     }
     QPushButton, QToolButton {

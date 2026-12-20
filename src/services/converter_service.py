@@ -39,7 +39,7 @@ def _command(engine, source, destination, soffice):
         return ([soffice, f"-env:UserInstallation={profile}", "--headless",
                  "--convert-to", "docx", "--outdir", str(destination.parent), str(source)], None)
     env = dict(os.environ, DOC_SRC=str(source), DOC_DST=str(destination))
-    return (["powershell", "-NoProfile", "-Command", _WORD_CONVERT], env)
+    return (["powershell", "-NoProfile", "-NonInteractive", "-Command", _WORD_CONVERT], env)
 
 
 def convert_doc_to_docx(src, *, engine=None):
@@ -62,7 +62,9 @@ def convert_doc_to_docx(src, *, engine=None):
         for name in engines:
             try:
                 command, env = _command(name, source, destination, soffice)
-                subprocess.run(command, capture_output=True, timeout=180, env=env, check=True)
+                flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+                subprocess.run(command, capture_output=True, timeout=180, env=env, check=True,
+                               creationflags=flags)
                 open_document(destination)
             except subprocess.CalledProcessError as exc:
                 detail = (exc.stderr or exc.stdout or b"").decode(errors="replace").strip()[:480]
