@@ -37,6 +37,8 @@ Thẻ có thể nằm trong thân tài liệu, bảng, đầu trang hoặc chân
 
 Nếu một mẫu bị lỗi, sửa mẫu rồi chọn **Thử lại mẫu lỗi đã chọn** hoặc **Thử lại tất cả mẫu lỗi**. Nếu đã bấm **Dừng sau tệp hiện tại**, dùng **Tiếp tục mẫu chưa xuất** để hoàn thành phần còn lại. Các lượt này dùng dữ liệu hồ sơ và thư mục xuất của lô hiện tại. Muốn đổi dữ liệu, đóng bảng kết quả và bắt đầu lượt xuất mới.
 
+Với mẫu có thẻ như `{{record1.Họ và tên}}` và `{{record2.Họ và tên}}`, bấm **Chọn nguồn và xuất Word…** để gán từng vị trí cho một hồ sơ đã lưu. Xem [hướng dẫn Multi-Record Merge và biểu mẫu mẫu](docs/multi-record/README.md).
+
 ### Trường cần hoàn tất
 
 1. Bấm tên tệp trong ngăn **Biểu mẫu Word**, rồi chọn **Biểu mẫu → Trường bắt buộc của mẫu…**. Đánh dấu **Bắt buộc**, chọn điều kiện và nhập tham số nếu có. Ví dụ, chọn **Chỉ chứa chữ số**, nhập `12` cho CCCD rồi bấm **Lưu cấu hình**. Nút **Dùng gợi ý** điền điều kiện gợi ý khi bạn chọn.

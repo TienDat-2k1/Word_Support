@@ -143,7 +143,7 @@ def _verify_diagnostics(report, **expected):
     result = json.loads(report.read_text(encoding="utf-8"))
     for key, value in {"frozen": True, "platform": "windows", "catalog_loaded": True, "templates_adjacent": True,
                        "storage": True, "write_lock": True, "validation": True, "word": True, "xlsx": True,
-                       "all_records_xlsx": True, **expected}.items():
+                       "all_records_xlsx": True, "multi_record": True, **expected}.items():
         require(result[key] == value, f"{report.stem}: {key} = {result[key]!r}, cần {value!r}.")
     return result
 

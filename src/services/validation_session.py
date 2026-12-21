@@ -2,7 +2,7 @@
 from collections import defaultdict
 
 from src.services.data_validation import conflicting_templates
-from src.services.placeholder_service import VariableResolver, is_blank
+from src.services.placeholder_service import VariableResolver, is_blank, split_record
 from src.services.template_validation_service import bind_report, expression_issue, required_issue
 
 
@@ -26,11 +26,14 @@ class ValidationSession:
             rules = active.get(name, {})
             fields = frozenset(report.fields)
             for field, rule in rules.items():
+                if split_record(field)[0]:
+                    continue
                 self.rules[field][name] = fields, rule
             for use, expression in report.expressions:
                 sources = expression.references if expression.system else (expression.source, *expression.references)
                 key = name, expression
-                if not sources or key in self.expressions or (name not in self.selected and not rules.keys() & set(sources)):
+                if (not sources or any(split_record(source)[0] for source in sources)
+                        or key in self.expressions or (name not in self.selected and not rules.keys() & set(sources))):
                     continue
                 self.expressions[key] = use
                 for source in sources:

@@ -2,6 +2,7 @@
 import logging
 from dataclasses import dataclass
 
+from src.services.multi_record_service import declared_for_export
 from src.services.placeholder_service import VariableResolver
 from src.services.template_service import inspect_named_template, tpl_path, tpl_title
 from src.services.template_validation_service import check_values, inspect_document, unreadable_report
@@ -20,24 +21,29 @@ class ExportResult:
     missing: tuple[str, ...] = ()
 
 
-def check_export(names, values, required_fields=None, cache=None, *, today=None, declared=(), task=None):
+def check_export(names, values, required_fields=None, cache=None, *, today=None, declared=(),
+                 record_bindings=None, allow_shared=(), preview_sources=False, task=None):
     names = list(names)
     required_fields = required_fields or {}
-    resolver = VariableResolver(values, today, (*declared, *(field for fields in required_fields.values() for field in fields)))
+    declared = declared_for_export(declared, required_fields)
+    resolver = VariableResolver(values, today, declared)
+    record_bindings = record_bindings or {}
     reports = {}
     for index, name in enumerate(names):
         if task is not None:
             task.checkpoint()
             task.report(index, len(names), f"Đang kiểm tra mẫu {index + 1}/{len(names)}")
         report = inspect_named_template(name) if cache is None else inspect_named_template(name, cache)
-        reports[name] = check_values(report, values, required_fields.get(name, ()), resolver=resolver)
+        scoped = VariableResolver(values, today, declared, records=record_bindings[name]) if name in record_bindings else resolver
+        reports[name] = check_values(report, values, required_fields.get(name, ()),
+                                     resolver=scoped, allow_shared=name in allow_shared, preview_sources=preview_sources)
     if task is not None:
         task.checkpoint()
         task.report(len(names), len(names), "Đã kiểm tra biểu mẫu")
     return reports
 
 
-def _export_one(name, values, rec_name, out_dir, approved_missing, required, resolver):
+def _export_one(name, values, rec_name, out_dir, approved_missing, required, resolver, allow_shared):
     try:
         doc = open_document(tpl_path(name))
     except Exception as exc:
@@ -46,7 +52,7 @@ def _export_one(name, values, rec_name, out_dir, approved_missing, required, res
     try:
         plans = []
         report = inspect_document(doc, plans=plans, declared=resolver.declared)
-        report = check_values(report, values, required, resolver=resolver)
+        report = check_values(report, values, required, resolver=resolver, allow_shared=allow_shared)
         missing = report.missing
         errors = report.errors + report.required_issues
         if errors:
@@ -75,19 +81,24 @@ def _export_one(name, values, rec_name, out_dir, approved_missing, required, res
                             missing=missing)
 
 
-def export_batch(names, values, rec_name, out_dir, approved_missing, required_fields=None, *, today=None, declared=(), task=None):
+def export_batch(names, values, rec_name, out_dir, approved_missing, required_fields=None, *, today=None, declared=(),
+                 record_bindings=None, allow_shared=(), task=None):
     """Chỉ dừng giữa hai tệp. Mỗi mẫu có kết quả đúng với phần đã xử lý."""
     names = list(names)
     results = []
     required_fields = required_fields or {}
-    resolver = VariableResolver(values, today, (*declared, *(field for fields in required_fields.values() for field in fields)))
+    declared = declared_for_export(declared, required_fields)
+    resolver = VariableResolver(values, today, declared)
+    record_bindings = record_bindings or {}
     for index, name in enumerate(names):
         if task is not None:
             if task.stop_requested:
                 results.extend(ExportResult(pending, stopped=True) for pending in names[index:])
                 break
             task.report(index, len(names), f"Đang xuất mẫu {index + 1}/{len(names)}")
-        results.append(_export_one(name, values, rec_name, out_dir, approved_missing, required_fields.get(name, ()), resolver))
+        scoped = VariableResolver(values, today, declared, records=record_bindings[name]) if name in record_bindings else resolver
+        results.append(_export_one(name, values, rec_name, out_dir, approved_missing,
+                                   required_fields.get(name, ()), scoped, name in allow_shared))
         if task is not None:
             task.report(index + 1, len(names), f"Đã xử lý {index + 1}/{len(names)} mẫu")
     logger.info("Xuất Word hoàn tất: đã ghi %d, lỗi %d, đã dừng %d",

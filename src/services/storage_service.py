@@ -6,6 +6,7 @@ import os
 from dataclasses import dataclass
 from itertools import chain
 from pathlib import Path
+from uuid import uuid4
 
 from src.config import DATA_FILE, LEGACY_DATA_FILENAME
 from src.services.template_service import valid_template_path
@@ -101,12 +102,14 @@ def _valid_validation(config):
     if not config:
         return True
     from src.services.data_validation import configured_rule
+    from src.services.placeholder_service import split_record
 
     for path, entry in config.items():
         if not valid_template_path(path) or not isinstance(entry, dict) or entry.get("version") != 1:
             return False
         fields = entry.get("fields")
-        if not isinstance(fields, dict) or not fields:
+        shared = entry.get("allow_shared_records", False)
+        if not isinstance(shared, bool) or not isinstance(fields, dict) or not (fields or shared):
             return False
         for field, rule in fields.items():
             if not isinstance(field, str) or not field or field.strip() != field or not isinstance(rule, dict):
@@ -114,7 +117,7 @@ def _valid_validation(config):
             if not isinstance(rule.get("kind"), str) or not isinstance(rule.get("parameters"), list):
                 return False
             try:
-                configured_rule(field, rule["kind"], rule["parameters"])
+                configured_rule(split_record(field)[1], rule["kind"], rule["parameters"])
             except (ValueError, TypeError):
                 return False
     return True
@@ -174,8 +177,13 @@ def _valid_data(data):
         return False
     records = data.get("records", [])
     history = data.get("history", {})
+    if not isinstance(records, list):
+        return False
+    ids = [record["profile_id"] for record in records if isinstance(record, dict) and "profile_id" in record]
     return (
-        isinstance(records, list)
+        all(isinstance(value, str) and len(value) == 32 and all(c in "0123456789abcdef" for c in value)
+            for value in ids)
+        and len(set(ids)) == len(ids)
         and all(isinstance(r, dict) and isinstance(r.get("name"), str) and string_map(r.get("values"))
                 and ("xlsx_source" not in r or _valid_xlsx_source(r["xlsx_source"])) for r in records)
         and isinstance(history, dict) and all(strings(v) for v in history.values())
@@ -280,6 +288,18 @@ class Store:
                 raise ImportConflict("Tệp hồ sơ cũ đã thay đổi. Hãy mở lại ứng dụng trước khi lưu.")
         return raw
 
+    def record_sources(self):
+        """Cấp ID cho hồ sơ cũ trong phiên; lần ghi kho kế tiếp sẽ lưu các ID."""
+        for record in self.records:
+            if "profile_id" not in record:
+                record["profile_id"] = uuid4().hex
+        return self.records
+
+    def verify_records_current(self):
+        if self.load_error:
+            raise OSError(self.load_error)
+        self._read_current(retain=False)
+
     def save(self, *, before_import=False):
         if self.load_error:
             raise OSError(self.load_error)
@@ -335,17 +355,18 @@ class Store:
 
     def active_validation(self):
         from src.services.data_validation import REQUIRED, configured_rule
+        from src.services.placeholder_service import split_record
 
         return {
             path: {
-                field: configured_rule(field, config[field]["kind"], config[field]["parameters"])
+                field: configured_rule(split_record(field)[1], config[field]["kind"], config[field]["parameters"])
                 if field in config else REQUIRED for field in fields
             }
             for path, fields in self.template_required_fields.items()
             for config in (self.validation_for(path),)
         }
 
-    def save_template_validation(self, path, required, fields):
+    def save_template_validation(self, path, required, fields, allow_shared_records=False):
         from copy import deepcopy
 
         rules = self.template_required_fields.copy()
@@ -354,8 +375,10 @@ class Store:
             rules[path] = list(required)
         else:
             rules.pop(path, None)
-        if fields:
+        if fields or allow_shared_records:
             config[path] = {"version": 1, "fields": deepcopy(fields)}
+            if allow_shared_records:
+                config[path]["allow_shared_records"] = True
         else:
             config.pop(path, None)
         if not valid_template_path(path) or not _valid_required_fields(rules) or not _valid_validation(config):

@@ -202,10 +202,11 @@ def _report_text(name, report, required=()):
         lines.append("Không thể đọc file.")
     if report.checked:
         warnings = sum(not issue.error for issue in report.issues)
-        lines.extend((f"{len(report.fields)} trường dữ liệu · {len(report.errors)} lỗi · {warnings} cảnh báo",
+        lines.extend((f"{len(report.scoped_fields)} trường dữ liệu · {len(report.errors)} lỗi · {warnings} cảnh báo",
                       f"{len(report.required_issues)} trường bắt buộc cần hoàn tất"))
         if report.readable and not report.issues:
-            lines.append(f"Cú pháp hợp lệ · {len(report.fields)} trường")
+            lines.append(f"Cú pháp hợp lệ · {len(report.scoped_fields)} trường")
+        lines.extend(f"{record.capitalize()} — {', '.join(fields)}" for record, fields in report.record_fields)
     for index, issue in enumerate(report.issues, 1):
         kind = "Lỗi" if issue.error else "Cảnh báo"
         lines.extend(("", f"{kind} {index:02d}", f"Loại: {issue.message}", f"Vị trí: {issue.location}"))
@@ -227,7 +228,7 @@ def show_template_details(window, name):
         report = bind_report(window.reports[name], window.declared_fields())
         required = window.store.active_validation().get(name, {})
         if report.checked:
-            report = check_values(report, window._snapshot()[1], required)
+            report = check_values(report, window._snapshot()[1], required, preview_sources=True)
         message = _report_text(name, report, required) + "\n\n" + SCOPE
         recheck = show_report(
             window, "Chi tiết kiểm tra biểu mẫu", message, confirm=True,
@@ -263,7 +264,8 @@ def check_templates(window, *, all_templates=False):
     lines = [SCOPE]
     for name in names:
         required = rules.get(name, ())
-        lines.append(_report_text(name, check_values(window.reports[name], values, required, resolver=resolver), required))
+        lines.append(_report_text(name, check_values(window.reports[name], values, required, resolver=resolver,
+                                                    preview_sources=True), required))
     message = "\n\n".join(lines)
     show_report(window, "Kiểm tra biểu mẫu", message,
                 actions=(("Sao chép", lambda: QApplication.clipboard().setText(message)),))

@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from src.config import APP_VERSION, FROZEN, LOGS_DIR, OUTPUT_DIR, TEMPLATE_DIR, WORK_DIR, prepare_workspace
-from src.services.placeholder_service import is_blank
+from src.services.placeholder_service import is_blank, split_record
 from src.services.storage_service import Store
 from src.services.task_service import TaskCancelled
 from src.services.template_service import load_template_catalog, tpl_group, tpl_path, validate_templates
@@ -416,7 +416,7 @@ class MainWindow(QMainWindow):
         self.save_action = self._action("Lưu hồ sơ", self.save_record, "Ctrl+S", "save")
         self.save_button.setDefaultAction(self.save_action)
         self.save_button.setText("Lưu")
-        export_action = self._action("Xuất Word…", self.export, "Ctrl+E", "word", "#175A9D")
+        self.export_action = export_action = self._action("Xuất Word…", self.export, "Ctrl+E", "word", "#175A9D")
         records.addAction(self._action("Tìm hồ sơ", self.search.setFocus, "Ctrl+O"))
         for action in (self._action("Hồ sơ mới", self.new_record, "Ctrl+N", "new"),
                        self.save_action, export_action,
@@ -739,21 +739,22 @@ class MainWindow(QMainWindow):
         if self.declared_record_fields is None:
             self.declared_record_fields = {field for record in self.store.records for field in record["values"]}
         return self.declared_record_fields | self.draft_values.keys() | {
-            field for fields in self.store.template_required_fields.values() for field in fields
+            field for fields in self.store.template_required_fields.values() for field in fields if not split_record(field)[0]
         }
 
     def known_fields(self):
         from src.services.template_validation_service import bind_report
 
         declared = self.declared_fields()
-        return list(dict.fromkeys(field for report in self.reports.values() for field in bind_report(report, declared).fields))
+        return list(dict.fromkeys(field for report in self.reports.values()
+                                  for field in bind_report(report, declared).profile_fields))
 
     def template_fields(self):
         from src.services.template_validation_service import bind_report
 
         declared = self.declared_fields()
         return list(dict.fromkeys(field for name in self.selected_templates()
-                                  for field in bind_report(self.reports[name], declared).fields))
+                                  for field in bind_report(self.reports[name], declared).profile_fields))
 
     def _current_template(self):
         item = self.templates.currentItem()
@@ -775,8 +776,9 @@ class MainWindow(QMainWindow):
         if not name or not self.required_fields_action.isEnabled():
             return
         report = bind_report(self.reports[name], self.declared_fields())
-        dialog = RequiredFieldsDialog(self, name, report.fields, self.store.template_required_fields.get(name, ()),
-                                      self.store.validation_for(name))
+        dialog = RequiredFieldsDialog(self, name, report.scoped_fields, self.store.template_required_fields.get(name, ()),
+                                      self.store.validation_for(name),
+                                      allow_shared=self.store.template_validation.get(name, {}).get("allow_shared_records", False))
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         try:
@@ -871,7 +873,7 @@ class MainWindow(QMainWindow):
                 elif name in required_counts:
                     status, color = f"Cần sửa {required_counts[name]}", "warning"
                 else:
-                    status, color = f"Hợp lệ · {len(report.fields)} trường", "valid"
+                    status, color = f"Hợp lệ · {len(report.scoped_fields)} trường", "valid"
                 item.setData(1, Qt.ItemDataRole.UserRole, color)
                 item.setData(1, Qt.ItemDataRole.AccessibleTextRole, status)
                 item.setData(0, Qt.ItemDataRole.AccessibleDescriptionRole, status)
@@ -1134,6 +1136,8 @@ class MainWindow(QMainWindow):
                 self.set_combo.setCurrentIndex(0)
         self._render_fields()
         self._refresh_selected_template_list()
+        multi_record = any(self.reports[name].record_fields for name in self.selected_templates())
+        self.export_action.setText("Chọn nguồn và xuất Word…" if multi_record else "Xuất Word…")
         if self.template_filter.currentData() == "selected":
             self._filter_templates()
 
@@ -1151,7 +1155,7 @@ class MainWindow(QMainWindow):
         previous_template_fields = set(self.field_plan[0])
         if sources != self.field_sources:
             bound = [bind_report(report, declared) for report in selected]
-            self.field_plan = (tuple(dict.fromkeys(field for report in bound for field in report.fields)),
+            self.field_plan = (tuple(dict.fromkeys(field for report in bound for field in report.profile_fields)),
                                frozenset(field for report in bound for field in report.date_fields))
             self.field_sources = sources
         template_fields, date_fields = self.field_plan
@@ -1426,6 +1430,27 @@ class MainWindow(QMainWindow):
             details.append("\n".join(lines))
         return show_report(self, "Kiểm tra trước khi xuất Word", "\n\n".join(details), confirm=True)
 
+    def _select_merge_sources(self, reports, required, values, declared, today, allow_shared):
+        from src.ui_pyside.multi_record import MultiRecordDialog
+
+        records = self.store.record_sources()
+        current_id = records[self.record_index]["profile_id"] if self.record_index is not None else None
+        draft = values if current_id and self._snapshot() != self.saved else None
+        dialog = MultiRecordDialog(self, reports, required, values, declared, today, self.store,
+                                   current_id, draft, allow_shared)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            return dialog.result_bindings
+        if dialog.open_id:
+            index = next((index for index, record in enumerate(records)
+                          if record["profile_id"] == dialog.open_id), None)
+            if index is None:
+                QMessageBox.information(self, "Mở hồ sơ", "Hãy mở lại ứng dụng để chỉnh sửa hồ sơ vừa được lưu bên ngoài.")
+            elif index != self.record_index and self._can_leave():
+                self._load_draft(index)
+            elif index == self.record_index:
+                self.name.setFocus()
+        return None
+
     def export(self):
         from src.services.export_service import ExportResult, check_export, export_batch
 
@@ -1450,10 +1475,14 @@ class MainWindow(QMainWindow):
         name, values = self._snapshot()
         declared = self.declared_fields()
         required_fields = self.store.active_validation()
+        allow_shared = frozenset(template for template, config in self.store.template_validation.items()
+                                 if config.get("allow_shared_records", False))
+        record_bindings = {}
         results, output, notice = {}, None, ""
         while pending:
             try:
-                preview = partial(check_export, today=today, declared=declared)
+                preview = partial(check_export, today=today, declared=declared, record_bindings=record_bindings,
+                                  allow_shared=allow_shared, preview_sources=not record_bindings)
                 reports = self._run_task("Đang kiểm tra biểu mẫu…", preview, pending, values,
                                          required_fields, self.report_cache)
             except TaskCancelled:
@@ -1477,6 +1506,12 @@ class MainWindow(QMainWindow):
                     results[template] = ExportResult(template, error="Đã bỏ qua. " + report.errors[0].message)
                 pending = [template for template in pending if template not in blocked]
                 reports = {template: reports[template] for template in pending}
+            merge = {template: report for template, report in reports.items() if report.record_fields}
+            if merge and not record_bindings:
+                record_bindings = self._select_merge_sources(merge, required_fields, values, declared, today, allow_shared)
+                if record_bindings is None:
+                    return
+                continue
             incomplete = {
                 template: tuple({issue.location: issue
                                  for issue in (*report.value_issues, *report.required_issues)}.values())
@@ -1499,13 +1534,15 @@ class MainWindow(QMainWindow):
                     self, "Thư mục xuất Word", str(saved_dir if saved_dir.is_dir() else OUTPUT_DIR))
                 if not output:
                     return
-                if self._snapshot() != self.saved or self.record_index is None:
+                if any(template not in record_bindings for template in pending) and (
+                        self._snapshot() != self.saved or self.record_index is None):
                     if self.save_record(silent=True):
                         name = self.saved[0]
                     elif name or values:
                         notice = "Hồ sơ chưa được lưu. Dùng Lưu hồ sơ để xem chi tiết."
             approved = {template: report.missing for template, report in reports.items()}
-            write_batch = partial(export_batch, today=today, declared=declared)
+            write_batch = partial(export_batch, today=today, declared=declared,
+                                  record_bindings=record_bindings, allow_shared=allow_shared)
             attempt = self._run_task("Đang xuất Word…", write_batch, pending, values, name or "HoSo",
                                      output, approved, required_fields, stop_after_file=True)
             self.store.out_dir = "Output" if Path(output).resolve() == OUTPUT_DIR else output

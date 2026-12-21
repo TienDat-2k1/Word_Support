@@ -15,11 +15,11 @@ class RecordNames(QAbstractListModel):
         self._linked = None
         self._order = "stored"
 
-    def refresh(self, records):
+    def refresh(self, records, label=None):
         previous = {name: key for name, key, _ in self._records}
         entries = []
         for record in records:
-            name = record["name"]
+            name = record["name"] if label is None else label(record)
             key = previous.get(name)
             entries.append((name, fold(name) if key is None else key, bool(record.get("xlsx_source"))))
         if entries == self._records:

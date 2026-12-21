@@ -1,0 +1,251 @@
+import json
+import os
+import tempfile
+import unittest
+from datetime import datetime
+from pathlib import Path
+from unittest.mock import patch
+
+from docx import Document
+
+from src.services import template_service
+from src.services.export_service import check_export, export_batch
+from src.services.formatter_registry import FORMATTERS
+from src.services.multi_record_service import RecordSource
+from src.services.placeholder_service import PlaceholderError, VariableResolver, parse_expression
+from src.services.record_export_service import export_saved_records
+from src.services.storage_service import ImportConflict, Store
+from src.services.template_validation_service import bind_report, check_values, inspect_document
+
+
+TODAY = datetime(2026, 12, 20, 8, 30)
+NAME = "Họ và tên"
+DOB = "Ngày sinh"
+FIRST = {"name": "Nguyễn Văn Minh", "values": {NAME: "Nguyễn Văn Minh", DOB: "05/03/2001",
+                                                "CCCD": "000000000101", "Số tiền": "1250", "Giờ": "08:30"}}
+SECOND = {"name": "Nguyễn Văn Minh", "values": {NAME: "Nguyễn Văn Minh", DOB: "15/08/1998",
+                                                 "CCCD": "00000000205", "Số tiền": "2450", "Giờ": "09:15"}}
+
+
+class MultiRecordTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.output = self.root / "Output"
+        self.output.mkdir()
+        self.data = self.root / "data.json"
+        self.data.write_text(json.dumps({"records": [FIRST, {"name": "Hồ sơ khác", "values": {}}, SECOND]}),
+                             encoding="utf-8")
+        self.store = Store(self.data)
+        first, _, second = self.store.record_sources()
+        self.sources = {"record1": RecordSource.snapshot(first), "record2": RecordSource.snapshot(second)}
+        templates = patch.object(template_service, "TEMPLATE_DIR", self.root)
+        templates.start()
+        self.addCleanup(templates.stop)
+
+    def template(self, *paragraphs):
+        doc = Document()
+        for paragraph in paragraphs:
+            doc.add_paragraph(paragraph)
+        return doc
+
+    def test_grammar_fields_and_legacy_collision(self):
+        doc = self.template("{{record1.Họ và tên}} {{record1 . Họ và tên | upper}}",
+                            "{{record03.Ngày sinh +18y | longday}} {{today +1 | longday}}",
+                            "{{Điều tra viên}} {{Mã.hồ sơ}} {{Họ và tên}} {{record12.today}}")
+        report = inspect_document(doc)
+        self.assertFalse(report.errors)
+        self.assertEqual(report.fields, ("Điều tra viên", "Mã.hồ sơ", NAME))
+        self.assertEqual(report.record_fields, (("record1", (NAME,)), ("record3", (DOB,)), ("record12", ("today",))))
+        self.assertTrue(any(not issue.error and issue.location == NAME for issue in report.issues))
+        self.assertTrue(bind_report(report, {"record3.Ngày sinh"}).errors)
+        self.assertFalse(check_values(report, {}, preview_sources=True).errors)
+        malformed = ("record0.Họ tên", "record-1.Họ tên", "record2.", "record1.Ngày sinh +2q",
+                     "record1.Ngày sinh | longdays", "record1.Ngày sinh +2y +1m", "record1.CCCD | money")
+        for body in malformed:
+            with self.subTest(body=body), self.assertRaises(PlaceholderError):
+                parse_expression(body)
+        self.assertEqual(inspect_document(self.template("{{record1.Họ và tên}}")).record_fields,
+                         (("record1", (NAME,)),))
+
+    def test_all_formatters_follow_existing_resolver(self):
+        values = {**FIRST["values"], "Văn bản": "  nhiều   khoảng TRỐNG ", "Ngày tham chiếu": "06/03/2019"}
+        record = RecordSource.snapshot({**self.store.records[0], "values": values})
+        resolver = VariableResolver(values, TODAY, records={"record1": record, **{"record2": self.sources["record2"]}})
+        for formatter, spec in FORMATTERS.items():
+            source = DOB if spec.date_parts else "Số tiền" if spec.value_type == "number" else (
+                "Giờ" if spec.value_type == "time" else "Văn bản")
+            call = {"default": 'default("Chưa xác định")', "age": 'age(@"Ngày tham chiếu")',
+                    "money": 'money("VNĐ")', "number": "number(2)"}.get(formatter, formatter)
+            with self.subTest(formatter=formatter):
+                self.assertEqual(resolver.evaluate(parse_expression(f"record1.{source} | {call}")),
+                                 resolver.evaluate(parse_expression(f"{source} | {call}")))
+        self.assertEqual(resolver.evaluate(parse_expression("record1.Ngày sinh +18y | longday | capitalize")),
+                         "Ngày 05 tháng 03 năm 2019")
+        self.assertEqual(resolver.evaluate(parse_expression('record2.Ngày sinh | age(@"record1.Ngày sinh")')), "2")
+        self.assertEqual(resolver.evaluate(parse_expression('record2.Nghề nghiệp | default("Chưa xác định")')),
+                         "Chưa xác định")
+        self.assertEqual(resolver.evaluate(parse_expression("record1.Văn bản | trim | title | normalize_space")),
+                         "Nhiều Khoảng Trống")
+
+    def test_required_sources_and_distinct_profile_policy(self):
+        name = "Hai người.docx"
+        doc = self.template('{{record1.CCCD}} {{record2.CCCD | default("trống")}}')
+        doc.save(self.root / name)
+        rules = {"record1.CCCD": {"kind": "digits", "parameters": ["12"]},
+                 "record2.CCCD": {"kind": "digits", "parameters": ["12"]}}
+        self.store.save_template_validation(name, list(rules), rules, True)
+        reopened = Store(self.data)
+        self.assertTrue(reopened.template_validation[name]["allow_shared_records"])
+        self.assertEqual(reopened.records[0]["profile_id"], self.sources["record1"].profile_id)
+        required = reopened.active_validation()
+        def preview(sources, **kwargs):
+            return check_export([name], {}, required, record_bindings={name: sources}, **kwargs)[name]
+        report = preview(self.sources)
+        self.assertEqual([issue.location for issue in report.required_issues], ["record2.CCCD"])
+        self.assertIn("Thiếu 1 chữ số", report.required_issues[0].message)
+        self.assertIn(self.sources["record2"].label, report.required_issues[0].message)
+        self.assertEqual(preview({"record1": self.sources["record1"]}).source_issues[0].location, "record2")
+        duplicate = dict.fromkeys(self.sources, self.sources["record1"])
+        self.assertTrue(preview(duplicate).source_issues[0].error)
+        self.assertFalse(preview(duplicate, allow_shared={name}).source_issues[0].error)
+        empty = RecordSource.snapshot({**self.store.records[2], "values": {}})
+        self.assertTrue(preview({**self.sources, "record2": empty}).required_issues)
+        self.assertFalse(export_batch([name], {}, "Mẫu", self.output, None, required,
+                                      record_bindings={name: self.sources})[0].path)
+
+    def test_mixed_batch_runs_tables_header_footer_and_no_data_mutation(self):
+        name, legacy = "Hai người.docx", "Mẫu cũ.docx"
+        doc = self.template("{{Điều tra viên}} — {{today +1 | longday}}")
+        paragraph = doc.add_paragraph()
+        run = paragraph.add_run("{{record1.")
+        run.bold = True
+        paragraph.add_run("CCCD}}")
+        cell = doc.add_table(rows=1, cols=1).cell(0, 0)
+        cell.add_table(rows=1, cols=1).cell(0, 0).text = "{{record2.Ngày sinh | iso}}"
+        doc.sections[0].header.paragraphs[0].text = "{{record2.Họ và tên | upper}}"
+        doc.sections[0].footer.paragraphs[0].text = "{{record1.Giờ | longtime}}"
+        doc.save(self.root / name)
+        self.template("{{Họ và tên | title}}").save(self.root / legacy)
+        before = self.data.read_bytes()
+        values = {NAME: "HỒ SƠ CHUNG", "Điều tra viên": "Người lập mẫu"}
+        result = export_batch([legacy, name], values, "Thử nghiệm", self.output, None, today=TODAY,
+                              record_bindings={name: self.sources})
+        self.assertTrue(all(row.path for row in result), result)
+        self.assertEqual(len(list(self.output.glob("*.docx"))), 2)
+        self.assertEqual(Document(result[0].path).paragraphs[0].text, "Hồ Sơ Chung")
+        output = Document(result[1].path)
+        self.assertEqual(output.paragraphs[0].text, "Người lập mẫu — ngày 21 tháng 12 năm 2026")
+        self.assertEqual(output.paragraphs[1].text, FIRST["values"]["CCCD"])
+        self.assertTrue(output.paragraphs[1].runs[0].bold)
+        self.assertEqual(output.tables[0].cell(0, 0).tables[0].cell(0, 0).text, "1998-08-15")
+        self.assertEqual(output.sections[0].header.paragraphs[0].text, SECOND["name"].upper())
+        self.assertEqual(output.sections[0].footer.paragraphs[0].text, "08 giờ 30 phút")
+        self.assertEqual(self.data.read_bytes(), before)
+        from openpyxl import load_workbook
+        spreadsheet = self.root / "Hồ sơ.xlsx"
+        export_saved_records(self.data, spreadsheet)
+        workbook = load_workbook(spreadsheet, read_only=True)
+        try:
+            headers = next(workbook.active.values)
+            self.assertIn(NAME, headers)
+            self.assertNotIn("profile_id", headers)
+            self.assertFalse(any(str(field).startswith("record") for field in headers))
+        finally:
+            workbook.close()
+
+    def test_saved_identity_survives_rename_update_and_delete_of_another_record(self):
+        self.store.save()
+        stale = Store(self.data)
+        ident = self.store.records[2]["profile_id"]
+        self.store.save_record({"name": "Đổi tên hồ sơ", "values": {NAME: "Tên mới"}}, 2)
+        self.store.delete_record(1)
+        self.assertEqual(Store(self.data).records[1]["profile_id"], ident)
+        with self.assertRaises(ImportConflict):
+            stale.verify_records_current()
+        self.assertEqual(self.sources["record2"].values[NAME], SECOND["values"][NAME])
+        self.store.delete_record(1)
+        self.assertNotIn(ident, {record["profile_id"] for record in Store(self.data).record_sources()})
+
+    def test_qt_selector_and_main_window_export(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtCore import QSettings
+        from PySide6.QtWidgets import QApplication, QDialog
+        from src.ui_pyside.multi_record import MultiRecordDialog, ProfilePicker
+        from src.ui_pyside.window import MainWindow
+
+        app = QApplication.instance() or QApplication([])
+        name = "Hai người.docx"
+        self.template("{{record1.Ngày sinh | iso}} · {{record2.Ngày sinh | iso}}").save(self.root / name)
+        with patch("src.ui_pyside.window.Store", return_value=self.store):
+            window = MainWindow(QSettings(str(self.root / "ui.ini"), QSettings.Format.IniFormat))
+        self.addCleanup(window.executor.shutdown)
+        window.refresh_templates([name])
+        window._load_draft(0)
+        window.edits[DOB].setText("06/03/2001")
+        first, second = (self.sources[slot].profile_id for slot in ("record1", "record2"))
+        before = self.data.read_bytes()
+
+        def select(dialog):
+            self.assertEqual(dialog.bindings[name], {"record1": first})
+            self.assertIn("Dữ liệu đang nhập", dialog.rows["record1"][3].text())
+            picker = ProfilePicker(dialog, dialog.records, dialog.model)
+            picker.findChild(type(window.search)).setText("nguyen van minh")
+            self.assertEqual(dialog.model.rowCount(), 2)
+            self.assertNotEqual(dialog.model.index(0, 0).data(), dialog.model.index(1, 0).data())
+            dialog._assign("record2", first)
+            self.assertIn("khác nhau", dialog.warning.text())
+            with patch("src.ui_pyside.multi_record.show_report"):
+                self.assertFalse(dialog._check(continuing=True))
+            dialog._assign("record2", second)
+            dialog.swap.click()
+            self.assertEqual(window.record_index, 0)
+            self.assertEqual(dialog.bindings[name], {"record1": second, "record2": first})
+            dialog.accept()
+            return dialog.result()
+
+        with (patch.object(MultiRecordDialog, "exec", select),
+              patch("src.ui_pyside.window.QFileDialog.getExistingDirectory", return_value=str(self.output)),
+              patch.object(window, "_show_export_results", return_value=[])):
+            window.export()
+        app.processEvents()
+        output = next(self.output.glob("*.docx"))
+        self.assertEqual(Document(output).paragraphs[0].text, "1998-08-15 · 2001-03-06")
+        self.assertEqual(window.edits[DOB].text(), "06/03/2001")
+        self.assertEqual(window.selected_templates(), [name])
+        self.assertEqual(self.data.read_bytes(), before)
+        self.assertEqual(window.record_index, 0)
+        window.hide()
+        window.deleteLater()
+
+    def test_qt_refreshes_changed_profiles_and_preserves_slots_on_delete(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        from src.ui_pyside.multi_record import MultiRecordDialog
+
+        app = QApplication.instance() or QApplication([])
+        self.store.save()
+        names = ("Mẫu A.docx", "Mẫu B.docx")
+        sample = inspect_document(self.template("{{record1.Họ và tên}} {{record2.Họ và tên}}"))
+        dialog = MultiRecordDialog(None, dict.fromkeys(names, sample), {}, {}, (), TODAY, self.store,
+                                   None, None, frozenset())
+        for slot, source in self.sources.items():
+            dialog._assign(slot, source.profile_id)
+        with patch("src.ui_pyside.multi_record.show_report", return_value=True):
+            dialog.share.click()
+        self.assertEqual(dialog.bindings[names[0]], dialog.bindings[names[1]])
+        other_store = Store(self.data)
+        other_store.save_record({"name": "Tên mới", "values": {NAME: "Tên mới"}}, 2)
+        self.assertFalse(dialog._check(continuing=True))
+        self.assertIn("đã thay đổi", dialog.warning.text())
+        dialog._refresh()
+        self.assertEqual(dialog._sources(names[0])["record2"].values[NAME], "Tên mới")
+        other_store.delete_record(2)
+        dialog._refresh()
+        self.assertNotIn("record2", dialog._sources(names[0]))
+        self.assertIn("bị xóa", dialog.rows["record2"][3].text())
+        with patch("src.ui_pyside.multi_record.show_report"):
+            self.assertFalse(dialog._check(continuing=True))
+        dialog.deleteLater()
+        app.processEvents()

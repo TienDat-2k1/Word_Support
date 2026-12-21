@@ -25,6 +25,7 @@ _INNER_TAG = re.compile(r"\{\{([^{}]+)\}\}")
 _OFFSET = re.compile(r"([0-9]+)\s*([a-zA-Z]*)")
 _BAD_OFFSET = re.compile(r"\+|\s-\s*|-\s*(?:[0-9]|$)")
 _SYSTEM_PREFIX = re.compile(r"(today|longday|day|month|year|longtime)\s*[+-]", re.IGNORECASE)
+_RECORD = re.compile(r"record([+-]?[0-9]+)\s*\.\s*(.*)", re.DOTALL)
 
 
 class PlaceholderError(ValueError):
@@ -79,6 +80,25 @@ def source_text(body):
     return body.split("|", 1)[0].strip()
 
 
+@lru_cache(maxsize=4096)
+def split_record(source, *, strict=False):
+    """Trả về (nguồn, trường), giữ nguyên tên có dấu chấm thông thường."""
+    match = _RECORD.fullmatch(source)
+    if match is None:
+        return "", source
+    index, field = match.groups()
+    digits = index.lstrip("0")
+    if not digits or not index.isdecimal():
+        if strict:
+            raise PlaceholderError("Chỉ số record không hợp lệ. Dùng record1, record2, …")
+        return "", source
+    if not field.strip():
+        if strict:
+            raise PlaceholderError("Thiếu tên trường sau dấu chấm của record.")
+        return "", source
+    return f"record{digits}", field.strip()
+
+
 def _split_formatters(body):
     start = 0
     for match in _PIPE.finditer(body):
@@ -108,7 +128,8 @@ def _read_argument(formatter, argument):
     if reference:
         if not value.strip() or value.strip().lower() in _SYSTEM or any(char in value for char in "{}|\r\n"):
             raise ValueError("Tên trường tham chiếu không hợp lệ.")
-        return FieldReference(value.strip())
+        record, field = split_record(value.strip(), strict=True)
+        return FieldReference(f"{record}.{field}" if record else field)
     if kind == "reference":
         result = read_date(value)
         result.full_date()
@@ -127,6 +148,10 @@ def _calculation(source):
 
 
 def potential_declarations(source):
+    if "." in source and _RECORD.fullmatch(source):
+        # Chỉ dùng tên có tiền tố để phát hiện xung đột với trường cũ.
+        calculation = _calculation(source)
+        return (source, calculation[0]) if calculation else (source,)
     if calculation := _calculation(source):
         base = calculation[0]
         return (source, base) if _BAD_OFFSET.search(base) or _SYSTEM_PREFIX.match(base) else (source,)
@@ -135,10 +160,18 @@ def potential_declarations(source):
 
 def parse_expression(body, declared=()):
     source = source_text(body)
-    names = potential_declarations(source)
-    if not names:
-        return _parse_expression(body, False, False)
-    return _parse_expression(body, source in declared, len(names) > 1 and names[1] in declared)
+    if "." in source and _RECORD.fullmatch(source):
+        expression = _parse_expression(body, False, False)
+        if source in declared or expression.source in declared:
+            raise PlaceholderError("Cú pháp record xung đột với tên trường đã lưu: " + expression.source)
+    else:
+        names = potential_declarations(source)
+        expression = _parse_expression(body, bool(names and source in declared),
+                                       len(names) > 1 and names[1] in declared)
+    for reference in expression.references:
+        if reference in declared and split_record(reference)[0]:
+            raise PlaceholderError("Tham chiếu record xung đột với tên trường đã lưu: " + reference)
+    return expression
 
 
 @lru_cache(maxsize=4096)
@@ -146,6 +179,7 @@ def _parse_expression(body, literal, declared_base):
     source, *names = _split_formatters(body)
     if not source:
         raise PlaceholderError("Placeholder thiếu tên trường.", _suggest(""))
+    record, source = split_record(source, strict=True)
     offset, unit = None, "d"
     if not literal:
         if calculation := _calculation(source):
@@ -164,7 +198,9 @@ def _parse_expression(body, literal, declared_base):
         elif potential_declarations(source):
             base = re.split(r"[+-]", source, maxsplit=1)[0].rstrip()
             raise PlaceholderError("Phép tính ngày tháng không hợp lệ.", _correct_source(body, f"{base} +1d"))
-    system = source.lower() if source.lower() in _SYSTEM else ""
+    if record and not source:
+        raise PlaceholderError("Thiếu tên trường sau dấu chấm của record.")
+    system = source.lower() if not record and source.lower() in _SYSTEM else ""
     if system == "longtime" and offset is not None:
         raise PlaceholderError("Phép tính ngày cần nguồn ngày tháng.", _suggest("today +1d"))
     formats = []
@@ -200,18 +236,19 @@ def _parse_expression(body, literal, declared_base):
                 raise PlaceholderError("Trường mã định danh phải được giữ dưới dạng văn bản.", _suggest(source))
             converted = True
         formats.append(FormatterCall(key, argument))
-    return Expression(source, system, offset, unit, tuple(formats))
+    return Expression(f"{record}.{source}" if record else source, system, offset, unit, tuple(formats))
 
 
 class VariableResolver:
     """Tái sử dụng giá trị và chuyển đổi ngày trong một tác vụ."""
 
-    def __init__(self, values, today=None, declared=()):
+    def __init__(self, values, today=None, declared=(), *, records=None):
         self.values = values
         moment = datetime.now() if today is None else today
         self.today = CalendarDate.from_date(moment)
         self.clock = moment.time() if isinstance(moment, datetime) else time()
         self.declared = frozenset(values) | frozenset(declared)
+        self.records = records or {}
         self._rendered = {}
         self._dates = {}
         self._numbers = {}
@@ -238,7 +275,7 @@ class VariableResolver:
         return self._dates[text]
 
     def _render(self, expression):
-        value = self.values.get(expression.source)
+        value = self.get(expression.source)
         if expression.system:
             value = self.clock if expression.system == "longtime" else self.today
         if expression.offset is not None and not is_blank(value):
@@ -272,14 +309,14 @@ class VariableResolver:
             else:
                 value = formatter.apply(self._as_text(value, default))
         value = self._as_text(value, default)
-        if not expression.formatters and is_date_field(expression.source):
+        if not expression.formatters and is_date_field(split_record(expression.source)[1]):
             return normalize_date(value)
         return value
 
     def _reference_date(self, argument):
         if isinstance(argument, FieldReference):
             try:
-                raw = self.values.get(argument.name)
+                raw = self.get(argument.name)
                 if is_blank(raw):
                     raise ValueError("Chưa nhập ngày tham chiếu để tính tuổi.")
                 value = self._date(str(raw))
@@ -288,6 +325,13 @@ class VariableResolver:
             except ValueError as exc:
                 raise FieldValueError(argument.name, str(exc)) from None
         return argument if argument is not None else self.today
+
+    def get(self, name):
+        record, field = split_record(name)
+        if not record:
+            return self.values.get(field)
+        source = self.records.get(record)
+        return source.values.get(field) if source is not None else None
 
     @staticmethod
     def _as_text(value, default):

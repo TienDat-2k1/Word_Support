@@ -1,16 +1,17 @@
 """Hộp thoại cấu hình và điều hướng các trường bắt buộc."""
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QDialogButtonBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
     QPushButton, QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from src.services.data_validation import RULES, configured_rule, suggested_rule
+from src.services.placeholder_service import split_record
 from src.utils.text_utils import fold
 
 
 class RequiredFieldsDialog(QDialog):
-    def __init__(self, parent, template, fields, required, configured=None):
+    def __init__(self, parent, template, fields, required, configured=None, *, allow_shared=False):
         super().__init__(parent)
         self.setWindowTitle("Trường bắt buộc và kiểm tra dữ liệu")
         self.resize(930, 500)
@@ -44,6 +45,17 @@ class RequiredFieldsDialog(QDialog):
         layout.addWidget(self.error)
         configured = configured or {}
         names = tuple(dict.fromkeys((*fields, *required, *configured)))
+        self.group = QComboBox()
+        self.allow_shared = QCheckBox("Cho phép dùng cùng một hồ sơ ở nhiều vai trò trong mẫu này")
+        self.allow_shared.setChecked(allow_shared)
+        groups = dict.fromkeys(record for name in names if (record := split_record(name)[0]))
+        if groups:
+            self.group.setAccessibleName("Nhóm nguồn dữ liệu")
+            self.group.addItem("Tất cả các nhóm", None)
+            self.group.addItem("Thông tin chung", "")
+            for record in groups:
+                self.group.addItem(record.capitalize(), record)
+            filters.insertWidget(0, self.group)
         self.table = QTableWidget(len(names), 5)
         self.table.setHorizontalHeaderLabels(["Bắt buộc", "Tên trường", "Điều kiện kiểm tra", "Tham số", "Trạng thái"])
         self.table.verticalHeader().hide()
@@ -54,6 +66,8 @@ class RequiredFieldsDialog(QDialog):
         header.resizeSection(3, 175)
         header.resizeSection(4, 155)
         layout.addWidget(self.table, 1)
+        if groups:
+            layout.addWidget(self.allow_shared)
         self.rows = {}
         self.updaters = {}
         self.removed = set()
@@ -62,6 +76,7 @@ class RequiredFieldsDialog(QDialog):
             self._add_row(row, field, field in required, configured.get(field), field in fields)
         self.table.itemChanged.connect(self._update_row)
         self.search.textChanged.connect(self._filter_rows)
+        self.group.currentIndexChanged.connect(lambda _: self._filter_rows(self.search.text()))
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save |
                                    QDialogButtonBox.StandardButton.Cancel)
         save = buttons.button(QDialogButtonBox.StandardButton.Save)
@@ -77,7 +92,8 @@ class RequiredFieldsDialog(QDialog):
         item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsUserCheckable)
         item.setCheckState(Qt.CheckState.Checked if required else Qt.CheckState.Unchecked)
         self.table.setItem(row, 0, item)
-        name = QTableWidgetItem(field)
+        record, base = split_record(field)
+        name = QTableWidgetItem(f"{record.capitalize()} · {base}" if record else field)
         name.setToolTip(field)
         name.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
         self.table.setItem(row, 1, name)
@@ -107,7 +123,7 @@ class RequiredFieldsDialog(QDialog):
             if suggestion_button is not None:
                 suggestion_button.setEnabled(active)
 
-        suggestion = suggested_rule(field) if present else None
+        suggestion = suggested_rule(base) if present else None
         suggestion_button = QPushButton("Dùng gợi ý") if suggestion else None
         if suggestion_button is not None:
             def suggest():
@@ -143,8 +159,11 @@ class RequiredFieldsDialog(QDialog):
 
     def _filter_rows(self, query):
         query = fold(query.strip())
+        group = self.group.currentData()
         for field, (item, _, _) in self.rows.items():
-            self.table.setRowHidden(item.row(), field in self.removed or query not in fold(field))
+            record, _ = split_record(field)
+            self.table.setRowHidden(item.row(), field in self.removed or query not in fold(field)
+                                    or (group is not None and record != group))
 
     def _set_visible_checks(self, state):
         for item, _, _ in self.rows.values():
@@ -163,16 +182,17 @@ class RequiredFieldsDialog(QDialog):
                 continue
             parameters = [entry.text().strip() for entry in entries[:len(RULES[kind].parameters)]]
             try:
-                configured_rule(field, kind, parameters)
+                configured_rule(split_record(field)[1], kind, parameters)
             except ValueError as exc:
                 self.error.setText(f"{field} — {exc}")
                 self.error.show()
                 if self.table.isRowHidden(item.row()):
+                    self.group.setCurrentIndex(0)
                     self.search.clear()
                 self.table.scrollToItem(item)
                 return
             settings[field] = {"kind": kind, "parameters": parameters}
-        self.selection = required, settings
+        self.selection = required, settings, self.allow_shared.isChecked()
         super().accept()
 
 

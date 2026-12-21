@@ -9,6 +9,8 @@ from openpyxl import load_workbook
 
 from src.services.backup_service import create_backup, preview_backup, restore_backup
 from src.services.import_service import export_sample_xlsx, read_table
+from src.services.multi_record_service import RecordSource
+from src.services.placeholder_service import VariableResolver
 from src.services.record_export_service import export_saved_records
 from src.services.storage_service import Store
 from src.services.template_validation_service import check_values, inspect_document
@@ -93,6 +95,20 @@ def _documents(work):
             "xlsx": xlsx, "all_records_xlsx": all_count == (1, 1) and all_rows.rows == [["1", "Kiểm tra", "Kiểm tra"]]}
 
 
+def _multi_record(work):
+    store = Store(work / "multi-record.json")
+    store.save_record({"name": "Hồ sơ A", "values": {"Tên": "An"}})
+    store.save_record({"name": "Hồ sơ B", "values": {"Tên": "Bình"}})
+    records = {f"record{index}": RecordSource.snapshot(record)
+               for index, record in enumerate(store.record_sources(), 1)}
+    resolver = VariableResolver({}, records=records)
+    doc = Document()
+    doc.add_paragraph("{{record1.Tên | upper}} · {{record2.Tên | upper}}")
+    path = work / "multi-record.docx"
+    fill_document(doc, {}, path, resolver=resolver)
+    return Document(path).paragraphs[0].text == "AN · BÌNH"
+
+
 def write_diagnostics(path, window, app, created_templates):
     """Chỉ báo cáo số lượng, trạng thái và kết quả kiểm tra tổng hợp."""
     from src.config import APP_VERSION, BASE_DIR, FROZEN, TEMPLATE_DIR
@@ -120,7 +136,8 @@ def write_diagnostics(path, window, app, created_templates):
         work = Path(temporary)
         result.update(_storage(work))
         result.update(_documents(work))
+        result["multi_record"] = _multi_record(work)
     with path.open("x", encoding="utf-8") as stream:
         json.dump(result, stream, ensure_ascii=False, indent=2)
     return all(result[key] for key in ("catalog_loaded", "storage", "write_lock", "validation", "word", "xlsx",
-                                       "all_records_xlsx"))
+                                       "all_records_xlsx", "multi_record"))

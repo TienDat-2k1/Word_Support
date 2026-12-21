@@ -7,15 +7,16 @@ from pathlib import PurePosixPath
 from docx.oxml.ns import qn
 from lxml import etree
 
-from src.services.data_validation import REQUIRED, check_rule
+from src.services.data_validation import REQUIRED, RULES, check_rule
 from src.services.placeholder_service import (
     Expression, FieldValueError, PlaceholderError, VariableResolver, is_blank, parse_expression,
-    potential_declarations, scan_tags, source_text,
+    potential_declarations, scan_tags, source_text, split_record,
 )
 from src.services.word_service import (
     group_text, iter_document_containers, iter_located_paragraphs, open_document,
     text_groups,
 )
+from src.utils.text_utils import fold
 
 logger = logging.getLogger(__name__)
 
@@ -64,10 +65,24 @@ class TemplateReport:
     ambiguous: frozenset[str] = frozenset()
     declarations: frozenset[str] = frozenset()
     value_issues: tuple[TemplateIssue, ...] = ()
+    record_fields: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    source_issues: tuple[TemplateIssue, ...] = ()
 
     @property
     def errors(self):
         return tuple(issue for issue in self.issues if issue.error)
+
+    @property
+    def scoped_fields(self):
+        if not self.record_fields:
+            return self.fields
+        return (*self.fields, *(f"{record}.{field}" for record, fields in self.record_fields for field in fields))
+
+    @property
+    def profile_fields(self):
+        if not self.record_fields:
+            return self.fields
+        return tuple(dict.fromkeys((*self.fields, *(field for _, fields in self.record_fields for field in fields))))
 
 
 def unreadable_report(exc):
@@ -108,7 +123,20 @@ def bind_report(report, declared):
 
 def _bind(report, declared):
     fields, date_fields, expressions = {}, {}, []
+    record_fields = {}
+    ambiguous = set(report.ambiguous)
     issues = list(report.structural_issues)
+
+    def add_field(name, uses_date=False):
+        record, field = split_record(name)
+        if record:
+            record_fields.setdefault(record, {}).setdefault(field, None)
+            ambiguous.add(name)
+        else:
+            fields.setdefault(field, None)
+            if uses_date:
+                date_fields.setdefault(field, None)
+
     for use in report.uses:
         try:
             expression = parse_expression(use.body, declared)
@@ -118,14 +146,20 @@ def _bind(report, declared):
             continue
         expressions.append((use, expression))
         if not expression.system:
-            fields.setdefault(expression.source, None)
-            if expression.uses_date:
-                date_fields.setdefault(expression.source, None)
+            add_field(expression.source, expression.uses_date)
         for reference in expression.references:
-            fields.setdefault(reference, None)
-            date_fields.setdefault(reference, None)
+            add_field(reference, True)
+    if record_fields:
+        personal = {"ho va ten", "ho ten", "ngay sinh", "cccd", "cmnd", "so cccd", "ngay cap cccd",
+                    "noi cap cccd", "so dinh danh ca nhan", "thuong tru", "noi thuong tru", "nghe nghiep"}
+        for field in fields:
+            if fold(field) in personal:
+                issues.append(TemplateIssue(field, "Trường nhân thân dùng dữ liệu đang nhập trên màn hình chính.",
+                                            error=False, order=len(report.uses) + len(issues)))
     return replace(report, fields=tuple(fields), date_fields=tuple(date_fields), issues=tuple(sorted(issues, key=lambda issue: issue.order)),
-                   expressions=tuple(expressions), declarations=declared)
+                   expressions=tuple(expressions), declarations=declared, ambiguous=frozenset(ambiguous),
+                   record_fields=tuple((record, tuple(record_fields[record]))
+                                       for record in sorted(record_fields, key=lambda key: (len(key), key))))
 
 
 def _has_brace(node):
@@ -197,7 +231,7 @@ def inspect_document(doc, *, plans=None, declared=()):
         issues.append(TemplateIssue("Tệp Word", "Mẫu chưa có thẻ điền. Tệp xuất giữ nội dung mẫu.", error=False))
     ambiguous = frozenset(name for use in uses for name in potential_declarations(source_text(use.body)))
     report = TemplateReport(uses=tuple(uses), structural_issues=tuple(issues), ambiguous=ambiguous)
-    return _bind(report, ambiguous.intersection(declared))
+    return bind_report(_bind(report, ambiguous.intersection(declared)), declared)
 
 
 def expression_issue(use, expression, resolver):
@@ -212,6 +246,9 @@ def expression_issue(use, expression, resolver):
 def _invalid_values(report, resolver, fields=None):
     invalid = {}
     for use, expression in report.expressions:
+        if report.record_fields and any(record not in resolver.records for field in (expression.source, *expression.references)
+                                        if (record := split_record(field)[0])):
+            continue
         if fields is not None and not fields.intersection((expression.source, *expression.references)):
             continue
         if issue := expression_issue(use, expression, resolver):
@@ -231,16 +268,34 @@ def check_required_fields(report, values, required, *, invalid=None, resolver=No
     if not report.readable or not required:
         return ()
     if invalid is None:
-        resolver = resolver or VariableResolver(values, declared=report.declarations.union(required))
+        resolver = resolver or VariableResolver(values, declared=report.declarations.union(
+            field for field in required if not split_record(field)[0]))
         report = bind_report(report, resolver.declared)
         invalid = _invalid_values(report, resolver, frozenset(required))
     rules = required if isinstance(required, Mapping) else dict.fromkeys(required, REQUIRED)
-    return tuple(issue for field, rule in rules.items()
-                 if (issue := required_issue(field, rule, report.fields, values) or invalid.get(field)))
+    get = resolver.get if resolver is not None else values.get
+    fields = frozenset(report.scoped_fields)
+    issues = []
+    for field, rule in rules.items():
+        record, _ = split_record(field)
+        if record and record not in (resolver.records if resolver else {}) and field in fields:
+            continue
+        if field not in fields:
+            issue = required_issue(field, rule, fields, values)
+        elif message := check_rule(rule, get(field)):
+            if record:
+                message = f"{RULES[rule.kind].label} — {message}"
+            issue = TemplateIssue(field, message)
+        else:
+            issue = invalid.get(field)
+        if issue:
+            issues.append(issue)
+    return tuple(issues)
 
 
-def check_values(report, values, required=(), *, resolver=None):
-    resolver = resolver or VariableResolver(values, declared=report.declarations.union(required))
+def check_values(report, values, required=(), *, resolver=None, allow_shared=False, preview_sources=False):
+    resolver = resolver or VariableResolver(values, declared=report.declarations.union(
+        field for field in required if not split_record(field)[0]))
     report = bind_report(report, resolver.declared)
     needed = {expression.source for _, expression in report.expressions
               if not expression.system and not expression.has_fallback}
@@ -248,6 +303,35 @@ def check_values(report, values, required=(), *, resolver=None):
     # Một ngày tham chiếu chỉ cần nhập khi bộ định dạng thực sự dùng đến nó.
     needed.update(invalid)
     missing = tuple(field for field in report.fields if field in needed and is_blank(values.get(field)))
+    if report.record_fields:
+        missing += tuple(f"{record}.{field}" for record, fields in report.record_fields
+                         if (source := resolver.records.get(record)) is not None for field in fields
+                         if f"{record}.{field}" in needed and is_blank(source.values.get(field)))
     value_issues = tuple(invalid.values())
-    return replace(report, issues=report.issues + value_issues, missing=missing, value_issues=value_issues,
-                   required_issues=check_required_fields(report, values, required, invalid=invalid))
+    required_issues = check_required_fields(report, values, required, invalid=invalid, resolver=resolver)
+    source_issues = []
+    seen = {}
+    for record, _ in report.record_fields:
+        source = resolver.records.get(record)
+        if source is None:
+            source_issues.append(TemplateIssue(record, "Chưa chọn hồ sơ.", error=not preview_sources))
+        elif source.profile_id in seen:
+            source_issues.append(TemplateIssue(record, f"Cùng hồ sơ với {seen[source.profile_id]} — {source.label}.",
+                                               error=not allow_shared))
+        else:
+            seen[source.profile_id] = record
+
+    def identify(issue):
+        record, _ = split_record(issue.location)
+        source = resolver.records.get(record)
+        return replace(issue, message=f"{source.label} — {issue.message}") if source is not None else issue
+
+    if report.record_fields:
+        value_issues = tuple(map(identify, value_issues))
+        required_issues = tuple(map(identify, required_issues))
+    syntax = report.issues
+    if report.value_issues or report.source_issues:
+        previous = set((*report.value_issues, *report.source_issues))
+        syntax = tuple(issue for issue in syntax if issue not in previous)
+    return replace(report, issues=syntax + value_issues + tuple(source_issues), missing=missing,
+                   value_issues=value_issues, required_issues=required_issues, source_issues=tuple(source_issues))

@@ -49,6 +49,62 @@ def report_memory():
         print(f"Process peak working set={info.peak_working_set / 2**20:.1f} MiB", flush=True)
 
 
+def benchmark_word_merge():
+    """So sánh cùng tải Word trên mã nguồn cũ và nguồn hỗ trợ nhiều hồ sơ."""
+    from docx import Document
+
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        os.environ["WORD_SUPPORT_HOME"] = directory
+        from src.services.export_service import check_export, export_batch
+        from src.services.template_service import scan_template_reports
+
+        multi = "record_bindings" in signature(export_batch).parameters
+        cases = ("single", "flat", "multi") if multi else ("single", "flat")
+        texts = {
+            "single": "{{Họ và tên | upper}} · {{Ngày sinh | longday}}",
+            "flat": "{{Người A | upper}} · {{Sinh A | longday}} · {{Người B | upper}} · {{Sinh B | longday}}",
+            "multi": ("{{record1.Họ và tên | upper}} · {{record1.Ngày sinh | longday}} · "
+                      "{{record2.Họ và tên | upper}} · {{record2.Ngày sinh | longday}}"),
+        }
+        values = {"Họ và tên": "Nguyễn Minh An", "Ngày sinh": "05/03/2001", "Người A": "Nguyễn Minh An",
+                  "Sinh A": "05/03/2001", "Người B": "Trần Mai Bình", "Sinh B": "15/08/1998"}
+        templates = root / "Templates"
+        templates.mkdir()
+        for case in cases:
+            for index in range(12):
+                doc = Document()
+                for _ in range(32):
+                    doc.add_paragraph(texts[case])
+                doc.save(templates / f"{case}-{index}.docx")
+        _, cache, _ = scan_template_reports({})
+        for case in cases:
+            names = [f"{case}-{index}.docx" for index in range(12)]
+            options = {}
+            if case == "multi":
+                from src.services.multi_record_service import RecordSource
+
+                sources = {f"record{idx}": RecordSource.snapshot({
+                    "profile_id": str(idx).zfill(32), "name": values[f"Người {letter}"],
+                    "values": {"Họ và tên": values[f"Người {letter}"], "Ngày sinh": values[f"Sinh {letter}"]},
+                }) for idx, letter in enumerate("AB", 1)}
+                options["record_bindings"] = dict.fromkeys(names, sources)
+
+            def preflight(_):
+                reports = check_export(names, values, cache=cache, **options)
+                assert all(not report.errors and not report.missing for report in reports.values())
+
+            def write(index):
+                out = root / f"{case}-out-{index}"
+                out.mkdir()
+                rows = export_batch(names, values, "Hồ sơ kiểm thử", out, {}, **options)
+                assert len(rows) == len(names) and all(row.path for row in rows)
+
+            preflight(0)
+            measure(f"{case} preflight 12", 40, preflight)
+            measure(f"{case} export 12", 12, write)
+
+
 def main():
     print(platform.platform(), sys.version.split()[0], flush=True)
     print(os.environ.get("PROCESSOR_IDENTIFIER", platform.machine()), os.cpu_count(), "logical CPUs", flush=True)
@@ -170,4 +226,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["--word-merge"]:
+        benchmark_word_merge()
+    else:
+        main()
