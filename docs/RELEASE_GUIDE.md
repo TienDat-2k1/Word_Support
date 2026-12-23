@@ -16,6 +16,7 @@ EXE chưa ký số. SmartScreen có thể hiển thị cảnh báo. Kiểm tra n
 
 - Chọn **Biểu mẫu → Mở thư mục biểu mẫu** để mở kho `Templates`. Dán mẫu DOCX vào đây hoặc đặt trong các thư mục con nhiều cấp. Gói ban đầu cung cấp kho trống.
 - Đặt thẻ như `{{Họ và tên}}` trong một đoạn văn hoặc ô bảng. Chọn các mẫu cần dùng rồi điền trường hồ sơ. Có thể bấm đúp tên mẫu để mở bằng trình soạn thảo mặc định hoặc chọn **Mở để chỉnh sửa** để mở bằng Microsoft Word.
+- Với tài liệu chưa có thẻ, chọn **Biểu mẫu → Thêm biểu mẫu… → Chuẩn hóa bằng Template Studio**. Dán danh sách trường theo từng dòng, chọn **Cập nhật danh sách**, xác nhận các vị trí rồi bấm **Lưu biểu mẫu**. Dùng **Ctrl+F** để tìm trong văn bản Word. Studio tạo bản sao để dùng với **Xuất Word**. DOCX và DOTX xử lý offline mà không cần Word. DOC, RTF và DOCM cần Microsoft Word hoặc LibreOffice cài trên máy. Với DOCM, xác nhận trước khi tạo bản DOCX không macro.
 - Dùng danh sách **Thứ tự trường** trong vùng **Thông tin hồ sơ** để chuyển giữa bố cục nghiệp vụ và thứ tự biểu mẫu.
 - Khi danh sách gợi ý đang mở, nhấn **Tab** để điền mục đang chọn hoặc gợi ý đầu tiên. Khi danh sách đóng, **Tab** chuyển sang ô kế tiếp.
 - Khi thêm tệp .doc từ menu **Biểu mẫu**, ứng dụng hiện tiến trình chuyển sang DOCX. Với lô nhiều tệp, nút **Dừng sau tệp hiện tại** cho phép hoàn tất tệp đang xử lý rồi dừng.

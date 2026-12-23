@@ -20,7 +20,7 @@ Chuẩn bị trước các wheel trong `requirements.txt` tại `dist/.portable-
 ## 2. Thêm biểu mẫu Word
 
 1. Chuẩn bị tệp Word với các thẻ đặt ở vị trí muốn điền, ví dụ `{{Họ và tên}}`, `{{Địa chỉ}}` và `{{Ngày sinh}}`. Đặt trọn mỗi thẻ trong cùng một đoạn văn hoặc ô bảng.
-2. Chọn **Biểu mẫu → Thêm biểu mẫu…**, chọn tệp Word rồi chọn nhóm hoặc nhập đường dẫn như `Nghiệp vụ/Tiếp nhận`. Có thể để trống nhóm để lưu mẫu ở thư mục chính.
+2. Chọn **Biểu mẫu → Thêm biểu mẫu… → Thêm biểu mẫu trực tiếp**, chọn tệp Word rồi chọn nhóm hoặc nhập đường dẫn như `Nghiệp vụ/Tiếp nhận`. Có thể để trống nhóm để lưu mẫu ở thư mục chính.
 3. Tick các mẫu muốn dùng để hiện trường tương ứng trong **Thông tin hồ sơ**. Tick một thư mục để chọn toàn bộ mẫu bên trong. Dấu chọn một phần cho biết thư mục còn mẫu chưa được chọn.
 
 Bấm đúp vào **tên tệp** để mở mẫu. Có thể thêm, sửa, đổi tên, di chuyển hoặc xóa DOCX trực tiếp trong cây thư mục `Templates`, rồi nhấn **F5** để cập nhật. Trên bản Portable, thư mục này nằm cạnh EXE. Tên giống nhau ở các thư mục khác nhau được phân biệt theo đường dẫn tương đối. Khi xác nhận **Xóa mẫu…**, ứng dụng chuyển mẫu vào `Backups/Deleted Templates` để có thể lấy lại.
@@ -28,6 +28,10 @@ Bấm đúp vào **tên tệp** để mở mẫu. Có thể thêm, sửa, đổi
 Trong menu **Biểu mẫu**, chọn **Kiểm tra biểu mẫu đang chọn…** hoặc **Kiểm tra toàn bộ biểu mẫu…**. Lọc **Mẫu có lỗi cấu trúc** để tìm mẫu lỗi hoặc tệp không đọc được. Rê chuột lên chấm màu trong cột **Kiểm tra** để xem trạng thái và số lượng. Bấm đúp để xem thẻ, đoạn chứa lỗi, vị trí và đề xuất sửa. Từ hộp thoại, có thể sao chép báo cáo, mở thư mục chứa mẫu, mở tệp bằng Microsoft Word hoặc kiểm tra lại sau khi lưu.
 
 Thẻ có thể nằm trong thân tài liệu, bảng, đầu trang hoặc chân trang. Nếu thẻ nằm trong hộp chữ, chú thích hoặc vùng theo dõi thay đổi, hãy chuyển thẻ vào phần nội dung được hỗ trợ. Mở **Biểu mẫu → Cú pháp và định dạng placeholder…** để xem ví dụ hoặc đọc [cú pháp và bảng chuyển đổi](docs/PLACEHOLDERS.md).
+
+### Tạo biểu mẫu bằng Template Studio
+
+Chọn **Biểu mẫu → Thêm biểu mẫu… → Chuẩn hóa bằng Template Studio**. Mở tài liệu Word, dán danh sách trường, phân tích và xác nhận các vị trí cần điền. Studio lưu bản sao vào nhóm biểu mẫu đã chọn. DOCX và DOTX chạy offline bằng thư viện có sẵn. Để chuyển DOC, RTF hoặc DOCM, Studio dùng Microsoft Word hoặc LibreOffice đã cài trên máy. Xem [hướng dẫn, ảnh giao diện và tệp minh họa](docs/template-studio/README.md).
 
 ## 3. Tạo hồ sơ và xuất tài liệu
 

@@ -35,6 +35,15 @@ class WordExportTests(unittest.TestCase):
         doc.save(path)
         return path
 
+    def test_lowerfirst_changes_only_first_letter_in_word_output(self):
+        name = "Mẫu.docx"
+        self.make_doc(name, "{{Nội dung | lowerfirst}} / {{Ghi chú | lowerfirst}} / {{Mã | lowerfirst}}")
+        values = {"Nội dung": "  1. Đã gửi UBND.  ", "Ghi chú": "đã gửi UBND", "Mã": "2026-123"}
+        result, = export_batch([name], values, "A", self.out, {})
+        self.assertIsNone(result.error)
+        self.assertEqual(Document(result.path).paragraphs[0].text,
+                         "  1. đã gửi UBND.   / đã gửi UBND / 2026-123")
+
     def test_recursive_catalog_cache_and_persisted_paths(self):
         names = ["Mẫu.docx"]
         for depth in (1, 2, 3, 5, 10):

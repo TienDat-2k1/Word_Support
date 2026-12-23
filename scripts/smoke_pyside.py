@@ -287,9 +287,16 @@ def _check_xlsx_all(window, work):
 def _check_templates(window, work, templates, doc):
     from src.ui_pyside import templates as actions
 
+    execute = QMessageBox.exec
+
+    def select_direct(dialog):
+        QTimer.singleShot(0, dialog.defaultButton().click)
+        return execute(dialog)
+
     extra = work / "Bổ sung.docx"
     doc.save(str(extra))
     with (
+        patch.object(QMessageBox, "exec", select_direct),
         patch.object(QFileDialog, "getOpenFileNames", return_value=([str(extra)], "")),
         patch.object(QInputDialog, "getItem", return_value=("Nhóm thử", True)),
     ):
@@ -397,24 +404,27 @@ def _check_nested_template_validation(window, app, templates, doc, output):
     index = tree.indexFromItem(bad_item, 1)
     tree.scrollTo(index)
     app.processEvents()
-    with patch.object(actions, "show_report", return_value=False) as details:
+    opened_dialogs = []
+
+    def inspect_details(dialog):
+        opened_dialogs.append(dialog)
+        assert bad in dialog.message and "{{thời gian}" in dialog.message and "Mốc:" in dialog.message
+        assert "Nội dung, đoạn 1" in dialog.message and "{{thời gian}}" in dialog.message
+        buttons = {button.text(): button for button in dialog.findChildren(QPushButton)}
+        buttons["Sao chép"].click()
+        assert app.clipboard().text() == dialog.message
+        with patch.object(actions, "open_template") as opened, patch.object(actions, "open_template_folder") as folder:
+            buttons["Mở bằng Word"].click()
+            buttons["Mở thư mục chứa mẫu"].click()
+        opened.assert_called_once_with(window, bad, word=True)
+        folder.assert_called_once_with(window, bad)
+
+    with patch.object(actions.TemplateDetailsDialog, "exec", inspect_details):
         QTest.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=tree.visualRect(index).center())
-    details.assert_called_once()
-    assert bad_item.checkState(0) == states.Unchecked
-    with patch.object(actions, "show_report", return_value=False) as keyboard_details:
+        assert len(opened_dialogs) == 1
+        assert bad_item.checkState(0) == states.Unchecked
         QTest.keyClick(tree, Qt.Key.Key_Return)
-    keyboard_details.assert_called_once()
-    message = details.call_args.args[2]
-    assert bad in message and "{{thời gian}" in message and "Mốc:" in message
-    assert "Nội dung, đoạn 1" in message and "{{thời gian}}" in message
-    operations = dict(details.call_args.kwargs["actions"])
-    operations["Sao chép"]()
-    assert app.clipboard().text() == message
-    with patch.object(actions, "open_template") as opened, patch.object(actions, "open_template_folder") as folder:
-        operations["Mở bằng Word"]()
-        operations["Mở thư mục chứa mẫu"]()
-    opened.assert_called_once_with(window, bad, word=True)
-    folder.assert_called_once_with(window, bad)
+        assert len(opened_dialogs) == 2
 
     window.template_filter.setCurrentIndex(0)
     window.refresh_templates([bad, deep])
@@ -444,14 +454,19 @@ def _check_nested_template_validation(window, app, templates, doc, output):
     assert exported.name == deep and exported.path and len(list(output.glob("*.docx"))) == 1
 
     doc.save(templates / bad)
+
+    def recheck_details(dialog):
+        assert "Cú pháp hợp lệ · 2 trường" in dialog.message
+        dialog.recheck()
+        assert "Cú pháp hợp lệ · 2 trường" in dialog.message
+
     with (
-        patch.object(actions, "show_report", side_effect=[True, False]) as details,
+        patch.object(actions.TemplateDetailsDialog, "exec", recheck_details),
         patch("src.ui_pyside.window.validate_templates", wraps=validate_templates) as validate,
     ):
         window._inspect_template_status(bad)
-    assert details.call_count == 2
+    assert validate.call_count == 2
     assert all(call.args[0] == [bad] for call in validate.call_args_list)
-    assert "Cú pháp hợp lệ · 2 trường" in details.call_args_list[0].args[2]
     _check_template_status(window.template_items[bad], "Hợp lệ · 2 trường", "valid")
     (templates / deep).unlink()
     (templates / bad).unlink()
@@ -1082,6 +1097,7 @@ def main():
             window.refresh_templates()
             try:
                 assert window.selected_templates() == []
+                assert window.names.index(0, 0).data() == "Hồ sơ Bình"
                 window.record_sort.setCurrentIndex(window.record_sort.findData("descending"))
                 window.search.returnPressed.emit()
                 assert window.name.text() == "Hồ sơ Bình"
@@ -1142,6 +1158,19 @@ def main():
                 assert window.name.mapTo(window, window.name.rect().bottomRight()).x() < window.width()
                 _check_cancel(window, app)
                 median, p95 = _measure_filter(window, app)
+                window.record_sort.setCurrentIndex(0)
+                window.new_record()
+                window.name.setText("Hồ sơ mới nhất")
+                assert window.save_record()
+                assert window.names.index(0, 0).data() == "Hồ sơ mới nhất"
+                assert window.records.currentIndex().row() == 0
+                window.search.setText("ho so")
+                assert window.names.index(0, 0).data() == "Hồ sơ mới nhất"
+                window.record_sort.setCurrentIndex(window.record_sort.findData("stored"))
+                assert window.names.index(0, 0).data() == window.store.records[0]["name"]
+                assert window.names.index(window.names.rowCount() - 1, 0).data() == "Hồ sơ mới nhất"
+                assert window.records.currentIndex().data() == "Hồ sơ mới nhất"
+                window.search.clear()
                 assert window.close()
                 assert Store().ticked == ["Nhóm mới/Bổ sung.docx", "Mẫu.docx"]
                 assert Store().active_template_set == "Tiếp nhận hồ sơ"
@@ -1153,6 +1182,7 @@ def main():
                 reopened_window = MainWindow(settings=settings)
                 try:
                     reopened_window.refresh_templates()
+                    assert reopened_window.names.index(0, 0).data() == "Hồ sơ mới nhất"
                     assert reopened_window.selected_templates() == []
                     assert reopened_window.set_combo.currentIndex() == 0
                     assert reopened_window.set_combo.findData("Tiếp nhận hồ sơ") > 0

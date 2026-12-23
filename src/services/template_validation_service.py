@@ -38,6 +38,9 @@ class TemplateIssue:
     excerpt: str = ""
     suggestion: str = ""
     order: int = 0
+    start: int | None = None
+    end: int | None = None
+    category: str = "syntax"
 
 
 @dataclass(frozen=True)
@@ -47,6 +50,8 @@ class TagUse:
     location: str
     excerpt: str
     order: int
+    start: int | None = None
+    end: int | None = None
 
 
 @dataclass(frozen=True)
@@ -101,15 +106,22 @@ def inspect_template(path):
 
 def _inspect_group(text, location, excerpt, issues, uses=None):
     matches = []
+    offset = excerpt.find(text) if uses is not None else -1
+    if offset >= 0 and excerpt.find(text, offset + 1) >= 0:
+        offset = -1
     for start, end, raw, body, message, suggestion in scan_tags(text):
         order = len(issues) + (len(uses) if uses is not None else 0)
+        positioned = offset >= 0 and text[start:end] == raw
+        first, last = (offset + start, offset + end) if positioned else (None, None)
         if not message and uses is None:
             message = "Có thẻ trong vùng Word chưa hỗ trợ điền dữ liệu."
             suggestion = f"Chuyển {raw} sang đoạn văn, bảng hoặc đầu/chân trang."
         if message:
-            issues.append(TemplateIssue(location, message, raw=raw, excerpt=excerpt, suggestion=suggestion, order=order))
+            issues.append(TemplateIssue(location, message, raw=raw, excerpt=excerpt, suggestion=suggestion,
+                                        order=order, start=first, end=last,
+                                        category="unsupported" if uses is None else "syntax"))
         else:
-            uses.append(TagUse(raw, body, location, excerpt, order))
+            uses.append(TagUse(raw, body, location, excerpt, order, first, last))
             matches.append((start, end, body))
     return matches
 
@@ -142,7 +154,7 @@ def _bind(report, declared):
             expression = parse_expression(use.body, declared)
         except PlaceholderError as exc:
             issues.append(TemplateIssue(use.location, str(exc), raw=use.raw, excerpt=use.excerpt,
-                                        suggestion=exc.suggestion, order=use.order))
+                                        suggestion=exc.suggestion, order=use.order, start=use.start, end=use.end))
             continue
         expressions.append((use, expression))
         if not expression.system:
@@ -239,7 +251,7 @@ def expression_issue(use, expression, resolver):
         resolver.evaluate(expression)
     except ValueError as exc:
         field = exc.field if isinstance(exc, FieldValueError) else expression.source
-        return TemplateIssue(field, f"{use.location}: {exc}", raw=use.raw, excerpt=use.excerpt)
+        return TemplateIssue(field, f"{use.location}: {exc}", raw=use.raw, excerpt=use.excerpt, category="data")
     return None
 
 
@@ -258,9 +270,9 @@ def _invalid_values(report, resolver, fields=None):
 
 def required_issue(field, rule, fields, values):
     if field not in fields:
-        return TemplateIssue(field, "Thẻ không còn trong mẫu. Hãy sửa cấu hình trường bắt buộc.")
+        return TemplateIssue(field, "Thẻ không còn trong mẫu. Hãy sửa cấu hình trường bắt buộc.", category="required")
     if message := check_rule(rule, values.get(field)):
-        return TemplateIssue(field, message)
+        return TemplateIssue(field, message, category="required")
     return None
 
 
@@ -285,7 +297,7 @@ def check_required_fields(report, values, required, *, invalid=None, resolver=No
         elif message := check_rule(rule, get(field)):
             if record:
                 message = f"{RULES[rule.kind].label} — {message}"
-            issue = TemplateIssue(field, message)
+            issue = TemplateIssue(field, message, category="required")
         else:
             issue = invalid.get(field)
         if issue:
@@ -314,10 +326,10 @@ def check_values(report, values, required=(), *, resolver=None, allow_shared=Fal
     for record, _ in report.record_fields:
         source = resolver.records.get(record)
         if source is None:
-            source_issues.append(TemplateIssue(record, "Chưa chọn hồ sơ.", error=not preview_sources))
+            source_issues.append(TemplateIssue(record, "Chưa chọn hồ sơ.", error=not preview_sources, category="source"))
         elif source.profile_id in seen:
             source_issues.append(TemplateIssue(record, f"Cùng hồ sơ với {seen[source.profile_id]} — {source.label}.",
-                                               error=not allow_shared))
+                                               error=not allow_shared, category="source"))
         else:
             seen[source.profile_id] = record
 

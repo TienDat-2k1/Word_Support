@@ -3,9 +3,12 @@ import os
 from pathlib import Path
 from subprocess import list2cmdline
 
-from PySide6.QtCore import QUrl
+from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QMessageBox
+from PySide6.QtWidgets import (
+    QApplication, QDialog, QDialogButtonBox, QFileDialog, QInputDialog, QLabel, QListWidget, QListWidgetItem,
+    QMessageBox, QPlainTextEdit, QVBoxLayout,
+)
 
 from src.config import BACKUP_DIR
 from src.services.template_service import tpl_folder, tpl_group, tpl_path
@@ -32,6 +35,26 @@ def _name(group, filename):
 
 
 def add_templates(window):
+    choice = QMessageBox(window)
+    choice.setWindowTitle("Thêm biểu mẫu")
+    choice.setText("Chọn cách thêm biểu mẫu Word.")
+    direct = choice.addButton("Thêm biểu mẫu trực tiếp", QMessageBox.ButtonRole.AcceptRole)
+    studio = choice.addButton("Chuẩn hóa bằng Template Studio", QMessageBox.ButtonRole.ActionRole)
+    choice.addButton(QMessageBox.StandardButton.Cancel).setText("Hủy")
+    choice.setDefaultButton(direct)
+    choice.exec()
+    if choice.clickedButton() is studio:
+        from src.ui_pyside.template_studio import TemplateStudioDialog
+
+        dialog = TemplateStudioDialog(window)
+        dialog.template_saved.connect(window._studio_template_saved)
+        dialog.exec()
+        dialog.deleteLater()
+    elif choice.clickedButton() is direct:
+        _add_direct_templates(window)
+
+
+def _add_direct_templates(window):
     paths, _ = QFileDialog.getOpenFileNames(window, "Thêm biểu mẫu Word", "", "Word (*.docx *.doc)")
     if not paths:
         return
@@ -221,26 +244,121 @@ def _report_text(name, report, required=()):
     return "\n".join(lines)
 
 
-def show_template_details(window, name):
-    from src.services.template_validation_service import SCOPE, bind_report, check_values
+class TemplateDetailsDialog(QDialog):
+    def __init__(self, window, name):
+        super().__init__(window)
+        self.window, self.name = window, name
+        self.setWindowTitle("Chi tiết kiểm tra biểu mẫu")
+        self.resize(950, 540)
+        layout = QVBoxLayout(self)
+        self.summary = QLabel()
+        self.summary.setTextFormat(Qt.TextFormat.PlainText)
+        self.summary.setWordWrap(True)
+        self.summary.setProperty("sectionHeading", True)
+        layout.addWidget(self.summary)
+        self.issues = QListWidget()
+        self.issues.setAccessibleName("Lỗi và cảnh báo biểu mẫu")
+        layout.addWidget(self.issues, 2)
+        self.detail = QPlainTextEdit(readOnly=True)
+        self.detail.setAccessibleName("Nội dung chi tiết")
+        layout.addWidget(self.detail, 2)
+        box = QDialogButtonBox()
+        buttons = (
+            ("Kiểm tra lại", self.recheck),
+            ("Chỉnh sửa biểu mẫu", self.edit),
+            ("Mở bằng Word", lambda: open_template(window, name, word=True)),
+            ("Mở thư mục chứa mẫu", lambda: open_template_folder(window, name)),
+            ("Sao chép", lambda: QApplication.clipboard().setText(self.message)),
+            ("Đóng", self.reject),
+        )
+        for label, action in buttons:
+            button = box.addButton(label, QDialogButtonBox.ButtonRole.ActionRole)
+            button.setAutoDefault(False)
+            button.clicked.connect(action)
+            if action == self.edit:
+                button.setProperty("primaryAction", True)
+        layout.addWidget(box)
+        self.issues.currentItemChanged.connect(self.show_issue)
+        self.refresh()
 
-    while name in window.reports:
+    def refresh(self):
+        from src.services.template_validation_service import SCOPE, bind_report, check_values
+
+        window, name = self.window, self.name
         report = bind_report(window.reports[name], window.declared_fields())
         required = window.store.active_validation().get(name, {})
         if report.checked:
             report = check_values(report, window._snapshot()[1], required, preview_sources=True)
-        message = _report_text(name, report, required) + "\n\n" + SCOPE
-        recheck = show_report(
-            window, "Chi tiết kiểm tra biểu mẫu", message, confirm=True,
-            confirm_text="Kiểm tra lại", cancel_text="Đóng",
-            actions=(
-                ("Mở bằng Word", lambda: open_template(window, name, word=True)),
-                ("Mở thư mục chứa mẫu", lambda: open_template_folder(window, name)),
-                ("Sao chép", lambda: QApplication.clipboard().setText(message)),
-            ),
-        )
-        if not recheck or not window._validate_templates([name]):
+        metadata = window.store.template_metadata.get(name, {})
+        title = metadata.get("title") or name
+        attributes = "\n".join(f"{label} · {metadata[key]}" for key, label in (
+            ("code", "Mã"), ("category", "Danh mục"), ("description", "Mô tả")
+        ) if metadata.get(key))
+        self.message = "\n\n".join(filter(None, (_report_text(title, report, required), attributes, SCOPE)))
+        warnings = len(report.issues) - len(report.errors)
+        empty = tuple(field for field in report.missing if field not in required)
+        self.summary.setText(f"{title}\n{len(report.scoped_fields)} trường · {len(report.errors)} lỗi · "
+                             f"{warnings} cảnh báo · {len(required)} trường bắt buộc · "
+                             f"{len(empty)} trường tùy chọn đang trống")
+        self.issues.clear()
+        for issue in (*report.issues, *report.required_issues):
+            label = {"unsupported": "Vùng Word đặc biệt", "data": "Dữ liệu hồ sơ", "required": "Trường bắt buộc",
+                     "source": "Nguồn hồ sơ"}.get(issue.category, "Lỗi" if issue.error else "Cảnh báo")
+            item = QListWidgetItem(f"{label} · {issue.location} · {issue.message}")
+            item.setData(Qt.ItemDataRole.UserRole, issue)
+            self.issues.addItem(item)
+        self.detail.setPlainText(self.message)
+
+    def show_issue(self, item, _previous):
+        if item is None:
+            self.detail.setPlainText(self.message)
             return
+        issue = item.data(Qt.ItemDataRole.UserRole)
+        self.detail.setPlainText("\n\n".join(filter(None, (
+            issue.location, issue.message, issue.raw, issue.excerpt,
+            f"Đề xuất: {issue.suggestion}" if issue.suggestion else "",
+        ))))
+
+    def recheck(self):
+        if self.window._validate_templates([self.name]):
+            self.refresh()
+
+    def edit(self):
+        from src.ui_pyside.template_studio import TemplateStudioDialog
+
+        window, name = self.window, self.name
+        studios = window.__dict__.setdefault("_edit_studios", {})
+        if name in studios:
+            studios[name].raise_()
+            studios[name].activateWindow()
+            return
+        try:
+            path = tpl_path(name)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Không mở được biểu mẫu", file_error_message(exc))
+            return
+        dialog = studios[name] = TemplateStudioDialog(window, name)
+        dialog.template_saved.connect(self._template_saved)
+        try:
+            item = self.issues.currentItem()
+            if dialog.load_source(path):
+                dialog.focus_issue(item.data(Qt.ItemDataRole.UserRole) if item else None)
+                dialog.exec()
+        finally:
+            studios.pop(name, None)
+            dialog.deleteLater()
+
+    def _template_saved(self, name):
+        self.window._studio_template_saved(name)
+        if name == self.name:
+            self.refresh()
+
+
+def show_template_details(window, name):
+    if name in window.reports:
+        dialog = TemplateDetailsDialog(window, name)
+        dialog.exec()
+        dialog.deleteLater()
 
 
 def check_templates(window, *, all_templates=False):

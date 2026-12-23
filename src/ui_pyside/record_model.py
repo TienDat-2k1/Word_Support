@@ -42,7 +42,9 @@ class RecordNames(QAbstractListModel):
 
     def _update_order(self):
         self._ordered = range(len(self._records))
-        if self._order != "stored":
+        if self._order == "newest":
+            self._ordered = self._ordered[::-1]
+        elif self._order != "stored":
             self._ordered = sorted(self._ordered, key=lambda row: self._records[row][1],
                                    reverse=self._order == "descending")
 
@@ -50,10 +52,10 @@ class RecordNames(QAbstractListModel):
         query, linked = self._query, self._linked
         if not query and linked is None:
             return self._ordered
-        if linked is None and self._order == "stored":
-            return [row for row, (_, name, _) in enumerate(self._records) if query in name]
+        if linked is None:
+            return [row for row in self._ordered if query in self._records[row][1]]
         return [row for row in self._ordered if query in self._records[row][1]
-                and (linked is None or self._records[row][2] == linked)]
+                and self._records[row][2] == linked]
 
     def _update_visible(self):
         visible = self._matching_rows()

@@ -14,6 +14,7 @@ from src.utils.text_utils import fold
 
 _SYSTEM = {"today": "date", "longday": "longday", "day": "day", "month": "month", "year": "year",
            "longtime": "longtime"}
+SYSTEM_FIELDS = frozenset(_SYSTEM)
 _QUOTED = r'"(?:[^"\\]|\\.)*"'
 _BRACES = re.compile(r'\(\s*@?\s*' + _QUOTED + r'|\{+|\}+')
 _BRACE_RUN = re.compile(r"\{+|\}+")
@@ -106,6 +107,16 @@ def _split_formatters(body):
             yield body[start:match.start()].strip()
             start = match.end()
     yield body[start:].strip()
+
+
+def canonical_formatters(body):
+    """Giữ nguyên tham số gốc khi chuẩn hóa tên formatter."""
+    for text in tuple(_split_formatters(body))[1:]:
+        match = _CALL.fullmatch(text)
+        if match:
+            yield formatter_name(match[1]) + text[match.end(1):]
+        else:
+            yield formatter_name(text)
 
 
 def _read_argument(formatter, argument):

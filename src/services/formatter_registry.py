@@ -13,11 +13,15 @@ _SPACE = re.compile(r"[^\S\r\n]+")
 _WEEKDAYS = ("Thứ hai", "Thứ ba", "Thứ tư", "Thứ năm", "Thứ sáu", "Thứ bảy", "Chủ nhật")
 
 
-def capitalize(text):
+def _change_first_letter(text, change_case):
     for index, char in enumerate(text):
         if char.isalpha():
-            return text[:index] + char.upper() + text[index + 1:]
+            return text[:index] + change_case(char) + text[index + 1:]
     return text
+
+
+def capitalize(text):
+    return _change_first_letter(text, str.upper)
 
 
 def title(text):
@@ -58,6 +62,7 @@ FORMATTERS = {
     "lower": Formatter(str.lower, "nguyễn văn an"),
     "title": Formatter(title, "Nguyễn Văn An"),
     "capitalize": Formatter(capitalize, "Tôi đã gặp anh Nguyễn."),
+    "lowerfirst": Formatter(lambda text: _change_first_letter(text, str.lower), "tôi đã gửi UBND."),
     "trim": Formatter(str.strip, "Bỏ khoảng trắng ở hai đầu"),
     "normalize_space": Formatter(lambda text: _SPACE.sub(" ", text), "Gộp khoảng trắng, giữ xuống dòng"),
     "number": Formatter(number, "1.250,50", value_type="number", argument="precision", syntax="number(2)"),

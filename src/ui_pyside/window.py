@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QPushButton, QScrollArea, QSizePolicy, QSplitter, QToolButton, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
-from src.config import APP_VERSION, FROZEN, LOGS_DIR, OUTPUT_DIR, TEMPLATE_DIR, WORK_DIR, prepare_workspace
+from src.config import APP_VERSION, BACKUP_DIR, DATA_FILE, FROZEN, LOGS_DIR, OUTPUT_DIR, TEMPLATE_DIR, WORK_DIR, prepare_workspace
 from src.services.placeholder_service import is_blank, split_record
 from src.services.storage_service import Store
 from src.services.task_service import TaskCancelled
@@ -146,8 +146,10 @@ class MainWindow(QMainWindow):
             ("Tất cả hồ sơ", None), ("Có liên kết Excel", True), ("Không liên kết Excel", False),
         ])
         self.record_sort = self._choices("Sắp xếp hồ sơ", [
-            ("Thứ tự đã lưu", "stored"), ("Tên A–Z", "ascending"), ("Tên Z–A", "descending"),
+            ("Hồ sơ mới trước", "newest"), ("Thứ tự đã lưu", "stored"),
+            ("Tên A–Z", "ascending"), ("Tên Z–A", "descending"),
         ])
+        self.names.sort_by(self.record_sort.currentData())
         self.record_count = QLabel()
         self.record_count.setProperty("muted", True)
         self.record_filter.currentIndexChanged.connect(self._filter_records)
@@ -712,6 +714,8 @@ class MainWindow(QMainWindow):
         self.draft_values = values
         self.saved = (name, dict(values))
         self._update_record_list()
+        if index is None and self.record_sort.currentData() == "newest" and self.records.currentIndex().isValid():
+            self.records.scrollToTop()
         self._render_fields()
         self.statusBar().showMessage(f"Đã lưu hồ sơ “{name}”")
         return True
@@ -1059,6 +1063,8 @@ class MainWindow(QMainWindow):
         view = self.selected_template_list
         role = Qt.ItemDataRole.UserRole
         current = {view.item(row).data(role): view.item(row) for row in range(view.count())}
+        for path, item in current.items():
+            item.setText(self._template_title(path))
         if paths == list(current):
             return
         selected = view.currentItem()
@@ -1070,7 +1076,7 @@ class MainWindow(QMainWindow):
         for row, path in enumerate(paths):
             item = current.get(path)
             if item is None:
-                item = QListWidgetItem(path.rsplit("/", 1)[-1])
+                item = QListWidgetItem(self._template_title(path))
                 item.setData(role, path)
                 item.setToolTip(f"{path}\nNhấn × hoặc Delete để bỏ chọn.")
                 item.setIcon(icon("word"))
@@ -1387,18 +1393,25 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"Có {len(legacy)} mẫu DOC cần chuyển sang DOCX")
 
     def _add_template_item(self, parent, name, selected):
-        item = QTreeWidgetItem(parent, [name.rsplit("/", 1)[-1]])
+        item = QTreeWidgetItem(parent, [self._template_title(name)])
         item.setIcon(0, icon("word"))
         item.setCheckState(0, Qt.CheckState.Checked if name in selected else Qt.CheckState.Unchecked)
         item.setToolTip(0, name)
         item.setData(0, Qt.ItemDataRole.UserRole, name)
         self.template_items[name] = item
-        self.template_keys[name] = fold(name)
+        self.template_keys[name] = self._template_search_key(name)
 
-    def _validate_templates(self, names):
+    def _template_title(self, name):
+        return self.store.template_metadata.get(name, {}).get("title") or name.rsplit("/", 1)[-1]
+
+    def _template_search_key(self, name):
+        metadata = self.store.template_metadata.get(name, {})
+        return fold(" ".join((name, self._template_title(name), metadata.get("code", ""), metadata.get("category", ""))))
+
+    def _validate_templates(self, names, *, cancellable=True):
         try:
             reports, cache = self._run_task("Đang kiểm tra biểu mẫu…", validate_templates,
-                                            names, self.report_cache)
+                                            names, self.report_cache, cancellable=cancellable)
         except TaskCancelled:
             self.statusBar().showMessage("Đã hủy kiểm tra biểu mẫu")
             return False
@@ -1412,6 +1425,35 @@ class MainWindow(QMainWindow):
         self._update_template_selection()
         self._update_template_statuses(self.template_completion, names)
         return True
+
+    def _studio_template_saved(self, name):
+        from src.services.template_validation_service import TemplateReport
+
+        scroll = self.templates.verticalScrollBar()
+        offset = scroll.value()
+        if name not in self.template_items:
+            parent = self.templates
+            group = ""
+            for part in tpl_group(name).split("/") if tpl_group(name) else ():
+                group = f"{group}/{part}" if group else part
+                if group not in self.template_groups:
+                    folder = QTreeWidgetItem(parent, [part])
+                    folder.setIcon(0, icon("folder", "#A96609"))
+                    folder.setToolTip(0, group)
+                    folder.setExpanded(True)
+                    self.template_groups[group] = folder
+                parent = self.template_groups[group]
+            self.reports[name] = TemplateReport(checked=False)
+            select = [name] if not self.store.active_template_set else []
+            with QSignalBlocker(self.templates):
+                self._add_template_item(parent, name, select)
+        self.report_cache.pop(name, None)
+        with QSignalBlocker(self.templates):
+            self.template_items[name].setText(0, self._template_title(name))
+        self.template_keys[name] = self._template_search_key(name)
+        self._validate_templates([name], cancellable=False)
+        scroll.setValue(offset)
+        self.statusBar().showMessage(f"Đã lưu biểu mẫu {name}")
 
     def add_template(self):
         template_actions.add_templates(self)
@@ -1602,6 +1644,18 @@ def run_gui(verbose=False, diagnostics=None):
                              f"{exc.filename or WORK_DIR}\n{file_error_message(exc)}\n"
                              "Hãy chuyển ứng dụng đến thư mục có quyền đọc và ghi.")
         return 1
+    if (DATA_FILE.parent / ".template-studio-pending.json").exists():
+        from zipfile import BadZipFile
+        from src.services.template_studio_transaction import recover_pending_template
+
+        try:
+            recover_pending_template(DATA_FILE, BACKUP_DIR / "Template Studio")
+        except (OSError, ValueError, KeyError, TypeError, BadZipFile) as exc:
+            if diagnostics is None:
+                QMessageBox.critical(None, "Chưa thể khôi phục biểu mẫu",
+                                     f"{file_error_message(exc)}\n"
+                                     "Giữ lại nhật ký lưu và các bản sao lưu, rồi mở lại chương trình.")
+            return 1
     window = MainWindow()
     window.show()
     if window.store.load_error and diagnostics is None:

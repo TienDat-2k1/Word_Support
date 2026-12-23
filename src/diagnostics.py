@@ -109,6 +109,56 @@ def _multi_record(work):
     return Document(path).paragraphs[0].text == "AN · BÌNH"
 
 
+def _template_studio(work, window):
+    from src.services.template_studio_service import export_trial, prepare_template, publish_template
+    from src.services.template_studio_transaction import TemplateSave
+    from src.ui_pyside.template_studio import TemplateStudioDialog
+
+    folder = work / "Mẫu tiếng Việt" / "Templates"
+    folder.mkdir(parents=True)
+    source, target = work / "Nguồn.docx", folder / "Biểu mẫu.docx"
+    doc = Document()
+    doc.add_paragraph("Họ tên: ....").runs[0].bold = True
+    doc.save(source)
+    original = source.read_bytes()
+    create = TemplateStudioDialog(window)
+    edit = None
+    try:
+        if not create.load_source(source):
+            return False
+        create.field_input.setPlainText("- Họ và tên")
+        create.analyze_fields()
+        create.confirm()
+        if not create.edits():
+            return False
+        publish_template(create.snapshot, create.edits(), create.declared, target)
+        edit = TemplateStudioDialog(window, target.name)
+        if not edit.load_source(target):
+            return False
+        edit.formatter.setCurrentText("upper")
+        edit.confirm()
+        if not edit.edits():
+            return False
+        store = Store(folder.parent / "data.json")
+        before = store.template_settings(target.name)
+        after = {**before, "metadata": {"title": "Biểu mẫu đã sửa"}}
+        backup = folder.parent / "Backups" / "Template Studio" / target.name
+        prepared = prepare_template(edit.snapshot, edit.edits(), edit.declared)
+        publish_template(edit.snapshot, edit.edits(), edit.declared, target, backup, backup_settings=before,
+                         transaction=TemplateSave(store, target.name, before, after), prepared=prepared)
+        output = work / "Xuất thử.docx"
+        export_trial(prepared, {"Họ và tên": "Nguyễn An"}, output, ((), {}, False))
+        paragraph = Document(output).paragraphs[0]
+        return (source.read_bytes() == original and paragraph.text == "Họ tên: NGUYỄN AN"
+                and paragraph.runs[0].bold and Store(store.path).template_settings(target.name) == after
+                and "{{Họ và tên | upper}}" in Document(target).paragraphs[0].text
+                and len(list(backup.glob("*.zip"))) == 1)
+    finally:
+        create.deleteLater()
+        if edit is not None:
+            edit.deleteLater()
+
+
 def write_diagnostics(path, window, app, created_templates):
     """Chỉ báo cáo số lượng, trạng thái và kết quả kiểm tra tổng hợp."""
     from src.config import APP_VERSION, BASE_DIR, FROZEN, TEMPLATE_DIR
@@ -137,7 +187,8 @@ def write_diagnostics(path, window, app, created_templates):
         result.update(_storage(work))
         result.update(_documents(work))
         result["multi_record"] = _multi_record(work)
+        result["template_studio"] = _template_studio(work, window)
     with path.open("x", encoding="utf-8") as stream:
         json.dump(result, stream, ensure_ascii=False, indent=2)
     return all(result[key] for key in ("catalog_loaded", "storage", "write_lock", "validation", "word", "xlsx",
-                                       "all_records_xlsx", "multi_record"))
+                                       "all_records_xlsx", "multi_record", "template_studio"))

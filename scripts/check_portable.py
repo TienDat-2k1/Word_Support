@@ -8,10 +8,12 @@ import subprocess
 import sys
 from contextlib import contextmanager
 from ctypes import wintypes
+from hashlib import sha256
 from pathlib import Path
 from statistics import median
 from tempfile import TemporaryDirectory
 from time import perf_counter, sleep
+from zipfile import ZipFile
 
 from docx import Document
 from pefile import PE, RESOURCE_TYPE
@@ -143,7 +145,7 @@ def _verify_diagnostics(report, **expected):
     result = json.loads(report.read_text(encoding="utf-8"))
     for key, value in {"frozen": True, "platform": "windows", "catalog_loaded": True, "templates_adjacent": True,
                        "storage": True, "write_lock": True, "validation": True, "word": True, "xlsx": True,
-                       "all_records_xlsx": True, "multi_record": True, **expected}.items():
+                       "all_records_xlsx": True, "multi_record": True, "template_studio": True, **expected}.items():
         require(result[key] == value, f"{report.stem}: {key} = {result[key]!r}, cần {value!r}.")
     return result
 
@@ -285,6 +287,27 @@ def check_portable(archive, startup_runs=3):
                  templates=1, template_depth=1, template_fields=3, active_validation_fields=1, records=1)
         require((workspace / "data.json").read_bytes() == raw, "Chẩn đoán đã sửa dữ liệu nhập.")
         require(selected_template.read_bytes() == original_template, "Chẩn đoán đã sửa biểu mẫu nhập.")
+        before = {"required": ["CCCD"], "validation": {"version": 1, "fields": rules}, "metadata": None}
+        backup = workspace / "Backups" / "Template Studio" / name / "test.zip"
+        backup.parent.mkdir(parents=True)
+        with ZipFile(backup, "w") as archive:
+            archive.writestr("template.docx", original_template)
+            archive.writestr("settings.json", json.dumps(before, ensure_ascii=False))
+        save_template(selected_template, ["Thử gián đoạn"])
+        staging = selected_template.with_name(".word-support-fixture.tmp")
+        staging.write_bytes(b"staging")
+        journal = workspace / ".template-studio-pending.json"
+        journal.write_text(json.dumps({
+            "name": name, "old_digest": sha256(original_template).hexdigest(),
+            "new_digest": sha256(selected_template.read_bytes()).hexdigest(),
+            "before": before, "after": {"required": ["Thử gián đoạn"], "validation": None, "metadata": None},
+            "backup": backup.name, "staging": staging.name,
+        }, ensure_ascii=False), encoding="utf-8")
+        diagnose(exe, cwd, "studio-recovery", workspace=workspace, templates_adjacent=False, templates=1, template_fields=3,
+                 active_validation_fields=1, data_error=False)
+        require(selected_template.read_bytes() == original_template and (workspace / "data.json").read_bytes() == raw,
+                "EXE không khôi phục đúng tài liệu và cấu hình.")
+        require(not journal.exists() and not staging.exists(), "EXE để lại tệp tạm sau khi khôi phục.")
     return {"version": version, "native_window_seconds": median(seconds for seconds, _ in samples),
             "working_set_bytes": int(median(working_sets)),
             "startup_samples": [{"seconds": seconds, "working_set_bytes": ram} for seconds, ram in samples],

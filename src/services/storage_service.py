@@ -4,6 +4,7 @@ import json
 import logging
 import os
 from dataclasses import dataclass
+from copy import deepcopy
 from itertools import chain
 from pathlib import Path
 from uuid import uuid4
@@ -17,7 +18,7 @@ logger = logging.getLogger(__name__)
 
 _STORED_FIELDS = (
     "records", "history", "ticked", "out_dir", "template_sets", "active_template_set",
-    "template_required_fields", "template_validation", "aliases", "ignored_cols", "xlsx_writebacks",
+    "template_required_fields", "template_validation", "template_metadata", "aliases", "ignored_cols", "xlsx_writebacks",
 )
 
 
@@ -194,8 +195,37 @@ def _valid_data(data):
         and _valid_template_sets(data.get("template_sets", {}), data.get("active_template_set", ""))
         and _valid_required_fields(data.get("template_required_fields", {}))
         and _valid_validation(data.get("template_validation", {}))
+        and _valid_template_metadata(data.get("template_metadata", {}))
         and _valid_xlsx_writebacks(data.get("xlsx_writebacks", {}))
     )
+
+
+def _valid_template_metadata(metadata):
+    return isinstance(metadata, dict) and all(
+        valid_template_path(path) and isinstance(entry, dict)
+        and all(isinstance(entry.get(key, ""), str) for key in ("title", "code", "category", "description"))
+        and isinstance(entry.get("labels", {}), dict)
+        and all(isinstance(label, str) for label in entry.get("labels", {}).values())
+        for path, entry in metadata.items()
+    )
+
+
+def with_template_validation(settings, required, fields, allow_shared_records):
+    if not isinstance(fields, dict) or any(not isinstance(rule, dict) for rule in fields.values()):
+        raise ValueError("Cấu hình kiểm tra dữ liệu không hợp lệ.")
+    updated = deepcopy(settings)
+    validation = updated["validation"] or {}
+    previous_fields = validation.get("fields", {})
+    validation.update(version=1, fields={
+        field: {**previous_fields.get(field, {}), **deepcopy(rule)} for field, rule in fields.items()
+    })
+    if allow_shared_records:
+        validation["allow_shared_records"] = True
+    else:
+        validation.pop("allow_shared_records", None)
+    updated.update(required=list(required) if required else None,
+                   validation=validation if fields or allow_shared_records else None)
+    return updated
 
 
 def decode_data(raw):
@@ -222,6 +252,7 @@ class Store:
         self.active_template_set = ""
         self.template_required_fields = {}
         self.template_validation = {}
+        self.template_metadata = {}
         self.out_dir = ""
         self.aliases = {}      # {tên cột chuẩn hóa: trường} - cách ghép cột đã nhớ khi nhập Excel/CSV
         self.ignored_cols = [] # tên cột chuẩn hóa mà người dùng đã chủ động bỏ qua
@@ -258,6 +289,7 @@ class Store:
         self.active_template_set = data.get("active_template_set", "")
         self.template_required_fields = data.get("template_required_fields", {})
         self.template_validation = data.get("template_validation", {})
+        self.template_metadata = data.get("template_metadata", {})
         self.out_dir = data.get("out_dir", "")
         self.aliases = data.get("aliases", {})
         self.ignored_cols = data.get("ignored_cols", [])
@@ -367,34 +399,51 @@ class Store:
         }
 
     def save_template_validation(self, path, required, fields, allow_shared_records=False):
-        from copy import deepcopy
+        settings = with_template_validation(self.template_settings(path), required, fields, allow_shared_records)
+        self.save_template_settings(path, settings)
 
-        rules = self.template_required_fields.copy()
-        config = self.template_validation.copy()
-        if required:
-            rules[path] = list(required)
-        else:
-            rules.pop(path, None)
-        if fields or allow_shared_records:
-            config[path] = {"version": 1, "fields": deepcopy(fields)}
-            if allow_shared_records:
-                config[path]["allow_shared_records"] = True
-        else:
-            config.pop(path, None)
-        if not valid_template_path(path) or not _valid_required_fields(rules) or not _valid_validation(config):
-            raise ValueError("Cấu hình kiểm tra dữ liệu không hợp lệ.")
-        previous = self.template_required_fields, self.template_validation
-        self.template_required_fields, self.template_validation = rules, config
+    def template_settings(self, path):
+        return deepcopy({
+            "required": self.template_required_fields.get(path),
+            "validation": self.template_validation.get(path),
+            "metadata": self.template_metadata.get(path),
+        })
+
+    def save_template_settings(self, path, settings, *, expected=None):
+        if expected is not None and self.template_settings(path) != expected:
+            raise ValueError("Cấu hình biểu mẫu đã thay đổi. Hãy mở lại biểu mẫu.")
+        if expected is not None:
+            self.verify_records_current()
+        attributes = ("template_required_fields", "template_validation", "template_metadata")
+        previous = tuple(getattr(self, attribute) for attribute in attributes)
+        updated = []
+        for current, key in zip(previous, ("required", "validation", "metadata")):
+            entries = current.copy()
+            if settings[key] is None:
+                entries.pop(path, None)
+            else:
+                entries[path] = deepcopy(settings[key])
+            updated.append(entries)
+        if not valid_template_path(path) or not all(
+            validate(entries) for validate, entries in zip(
+                (_valid_required_fields, _valid_validation, _valid_template_metadata), updated
+            )
+        ):
+            raise ValueError("Cấu hình biểu mẫu không hợp lệ.")
+        for attribute, entries in zip(attributes, updated):
+            setattr(self, attribute, entries)
         try:
             self.save()
-        except OSError:
-            self.template_required_fields, self.template_validation = previous
+        except Exception:
+            for attribute, entries in zip(attributes, previous):
+                setattr(self, attribute, entries)
             raise
 
     def rename_template_references(self, old, new):
         """Đổi các tham chiếu đến mẫu trong một lần ghi hồ sơ."""
-        previous = self.ticked, self.template_sets, self.template_required_fields, self.template_validation
-        configured = self.template_required_fields.keys() | self.template_validation.keys()
+        previous = (self.ticked, self.template_sets, self.template_required_fields, self.template_validation,
+                    self.template_metadata)
+        configured = self.template_required_fields.keys() | self.template_validation.keys() | self.template_metadata.keys()
         if any(old in paths and new in paths for paths in self.template_sets.values()) or (
             old in configured and new in configured
         ):
@@ -406,12 +455,15 @@ class Store:
                                          for path, fields in self.template_required_fields.items()}
         self.template_validation = {new if path == old else path: entry
                                     for path, entry in self.template_validation.items()}
-        if previous == (self.ticked, self.template_sets, self.template_required_fields, self.template_validation):
+        self.template_metadata = {new if path == old else path: entry for path, entry in self.template_metadata.items()}
+        if previous == (self.ticked, self.template_sets, self.template_required_fields, self.template_validation,
+                        self.template_metadata):
             return
         try:
             self.save()
         except OSError:
-            self.ticked, self.template_sets, self.template_required_fields, self.template_validation = previous
+            (self.ticked, self.template_sets, self.template_required_fields, self.template_validation,
+             self.template_metadata) = previous
             raise
 
     def _replace_file(self, raw):

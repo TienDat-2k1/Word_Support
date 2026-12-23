@@ -43,6 +43,7 @@ Phép tính dùng lịch thông thường. Khi tháng đích không có ngày t�
 | `lower` | `Nguyễn Văn An` → `nguyễn văn an` |
 | `title` | `nGUYỄN vĂN aN` → `Nguyễn Văn An` |
 | `capitalize` | `tôi đã gửi UBND.` → `Tôi đã gửi UBND.` |
+| `lowerfirst` | `Tôi đã gửi UBND.` → `tôi đã gửi UBND.` Viết thường chữ cái đầu tiên, giữ nguyên phần còn lại. |
 | `trim` | Bỏ khoảng trắng ở hai đầu văn bản. |
 | `normalize_space` | Gộp khoảng trắng liên tiếp trên mỗi dòng và giữ các dấu xuống dòng. |
 
