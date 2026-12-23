@@ -32,11 +32,12 @@ from src.services.template_studio_transaction import TemplateSave
 from src.services.template_studio_document import Span, overlaps
 from src.services.template_studio_service import (
     DEFAULT_ALIASES, Candidate, Edit, Field, analyze, create_edits, existing_fields,
-    existing_occurrences, field_list_groups, find_candidates, key, occurrence_placeholder, parse_fields, prepare_template,
+    existing_occurrences, field_list_groups, find_candidates, key, mapping_value_warning, occurrence_placeholder,
+    parse_fields, prepare_template,
     export_trial, list_template_versions, publish_template, recovery_snapshot, restore_template,
     WordSearchIndex, partition_word_hits, prepare_word_mapping, record_name, source_unchanged, word_hit_conflicts,
 )
-from src.services.word_input_service import inspect_input
+from src.services.word_input_service import inspect_input, source_revision
 from src.ui_pyside.messages import show_report
 from src.ui_pyside.required_fields import RequiredFieldsDialog
 from src.ui_pyside.templates import _group, _name
@@ -302,6 +303,7 @@ class TemplateStudioDialog(QDialog):
         self.hit_selection = set()
         self.hit_excluded = set()
         self.hit_explicit_scope = False
+        self.hit_scope_all = False
         self.hit_conflicts = {}
         self.hit_available = ()
         self.hit_all_excluded = {}
@@ -993,8 +995,9 @@ class TemplateStudioDialog(QDialog):
             if not path:
                 return
             destination = Path(path).resolve()
+            source_paths = {snapshot.source for snapshot in (self.snapshot, self.original) if snapshot is not None}
             if (destination.suffix.lower() != ".docx" or destination.is_relative_to(tpl_folder())
-                    or destination in (self.snapshot.source, self.original.source)):
+                    or destination in source_paths):
                 self.status.setText("Hãy chọn một tệp DOCX khác ở ngoài thư mục biểu mẫu.")
                 return
             values = {field: entry.text() for field, entry in entries.items()}
@@ -1077,9 +1080,8 @@ class TemplateStudioDialog(QDialog):
         self.analyzed_text = text
         if not issues:
             self.confirmed = [mapping for mapping in self.confirmed if self._active(mapping.owner)]
-            self.history = [action for action in self.history if self._active(action[0].owner)]
+            self._prune_history(self._active)
             self.skipped.intersection_update(self.field_by_id)
-        self.redo_history = [action for action in self.redo_history if self._active(action[0].owner)]
         self.issue_button.setVisible(bool(issues))
         self.issue_hint.setVisible(bool(issues))
         if issues:
@@ -1120,6 +1122,11 @@ class TemplateStudioDialog(QDialog):
 
     def _active(self, owner):
         return owner in self.field_by_id or owner in self.occurrences
+
+    def _prune_history(self, active):
+        for actions in (self.history, self.redo_history):
+            actions[:] = [(current, previous if previous and active(previous.owner) else None, skipped)
+                          for current, previous, skipped in actions if active(current.owner)]
 
     def filter_fields(self, _=None):
         self._apply_filter(self._selection())
@@ -1385,6 +1392,7 @@ class TemplateStudioDialog(QDialog):
         self.hit_selection.clear()
         self.hit_excluded.clear()
         self.hit_explicit_scope = False
+        self.hit_scope_all = False
         self.hit_conflicts.clear()
         self.hit_available = ()
         self.hit_all_excluded = {}
@@ -1522,6 +1530,7 @@ class TemplateStudioDialog(QDialog):
         self._discard_word_candidate()
         previous = self.hit_selection
         self.hit_explicit_scope = True
+        self.hit_scope_all = scope == "all"
         self.hit_excluded.clear()
         if scope == "all":
             self.hit_selection = set(self.hit_available)
@@ -1545,6 +1554,7 @@ class TemplateStudioDialog(QDialog):
     def _hit_checked(self, item):
         self._discard_word_candidate()
         self.hit_explicit_scope = True
+        self.hit_scope_all = False
         span = self.word_hits[self.hit_list.row(item)]
         self.hit_excluded.clear()
         if item.checkState() == Qt.CheckState.Checked:
@@ -1679,8 +1689,10 @@ class TemplateStudioDialog(QDialog):
         self.update_tag()
 
     def current_field(self):
-        field = Field(self.field_name.currentText().strip(), record_name(self.source.currentText()),
-                      self.formatter.currentText().strip())
+        name = self.field_name.currentText().strip()
+        if not name:
+            raise ValueError("Thiếu tên trường dữ liệu.")
+        field = Field(name, record_name(self.source.currentText()), self.formatter.currentText().strip())
         if self._selection() not in self.occurrences:
             field.placeholder(self.declared)
         return field
@@ -1707,10 +1719,8 @@ class TemplateStudioDialog(QDialog):
             self.tag.setText(text)
             self.feedback.clear()
             if candidate and candidate.mode == "search":
-                valid, excluded = partition_word_hits(
-                    candidate.spans, self.hit_conflicts if candidate is self.word_candidate else {},
-                    self.ranges.get(field.record),
-                )
+                conflicts = self.hit_conflicts if candidate is self.word_candidate else {}
+                valid, excluded = self._word_plan(candidate, field, conflicts)
                 self.confirm_button.setText(f"Ánh xạ {len(valid)} vị trí")
                 self.positions.setItemText(self.positions.currentIndex(), f"Tìm kiếm · {len(valid)} vị trí")
                 if excluded:
@@ -1724,9 +1734,18 @@ class TemplateStudioDialog(QDialog):
         return tuple(edit for mapping in self.confirmed if self._active(mapping.owner)
                      for edit in mapping.edits)
 
+    def _check_mapping_revision(self):
+        try:
+            if source_revision(self.snapshot.source) == self.snapshot.revision:
+                return
+        except OSError:
+            pass
+        raise ValueError("Vùng chọn đã hết hiệu lực vì tệp Word đã thay đổi hoặc không còn truy cập được. Hãy mở lại tệp.")
+
     def confirm(self):
         if occurrence := self.occurrences.get(self._selection()):
             try:
+                self._check_mapping_revision()
                 field = self.current_field()
                 value = occurrence_placeholder(field, self.declared)
                 self._change_occurrence(occurrence, field, value)
@@ -1742,6 +1761,8 @@ class TemplateStudioDialog(QDialog):
                 and self.preview.textCursor().hasSelection()):
             self.choose_manual()
             candidate = self.positions.currentData()
+            if candidate is None:
+                return
         if listed is None or candidate is None:
             self.feedback.setText("Chọn trường và vị trí trước khi xác nhận.")
             return
@@ -1749,6 +1770,7 @@ class TemplateStudioDialog(QDialog):
             self._confirm_word_selection(listed, candidate)
             return
         try:
+            self._check_mapping_revision()
             field = self.current_field()
             edits = create_edits(field, candidate, self.declared, split_date=self.date_mode.currentIndex() == 1)
             interval = candidate.spans[0]
@@ -1769,16 +1791,18 @@ class TemplateStudioDialog(QDialog):
         if update is None and candidate.mode in ("manual", "filled"):
             span = candidate.spans[0]
             value = self.snapshot.locations[span.paragraph].text[span.start:span.end]
-            if value.strip(" \t._…·") and not self._ask(
-                f"Thay “{value.strip()[:120]}” bằng placeholder của {field.source}?"
-            ):
-                return
+            if value.strip(" \t._…·"):
+                message = f"Thay “{value.strip()[:120]}” bằng placeholder của {field.source}?"
+                if warning := mapping_value_warning(self.snapshot, (span,), field):
+                    message += f"\n{warning}"
+                if not self._ask(message):
+                    return
         interval = self.ranges.get(field.record)
         position = candidate.spans[0].paragraph
         if interval and not interval[0] <= position <= interval[1]:
             self.feedback.setText("Vị trí nằm ngoài phạm vi đã chọn cho nguồn dữ liệu.")
             return
-        heading = self.snapshot.locations[position].heading
+        heading = self.snapshot.locations[position].heading_at(candidate.spans[0].start)
         if field.record and heading and heading != field.record and not interval:
             if not self._ask(f"Vị trí nằm trong phần {heading}. Gán cho {field.record}?"):
                 return
@@ -1791,27 +1815,41 @@ class TemplateStudioDialog(QDialog):
             self.aliases = tuple((label, name, active) for label, name, active in self.aliases
                                  if (key(label), key(name)) != identity)
             self.aliases += (candidate.label, field.name, True),
-        entry = _Mapping(listed.identity, field, candidate, edits, listed.formatter, self.date_mode.currentIndex() == 1)
-        self._commit_mapping(entry, update)
+        owner = self.field_by_id.get(field.identity, listed)
+        entry = _Mapping(owner.identity, field, candidate, edits, owner.formatter, self.date_mode.currentIndex() == 1)
+        self._commit_mapping(entry, update, listed.identity)
         self.status.setText(f"Đã xác nhận {field.source}.")
 
-    def _commit_mapping(self, entry, update, *, show_mapped=False):
+    def _commit_mapping(self, entry, update, listed, *, show_mapped=False):
         owner = entry.owner
+        skipped = owner in self.skipped
         if update is None:
-            self.history.append((entry, None, owner in self.skipped))
+            self.history.append((entry, None, skipped))
             self.confirmed.append(entry)
         else:
-            self.history.append((entry, self.confirmed[update], False))
+            self.history.append((entry, self.confirmed[update], skipped))
             self.confirmed[update] = entry
         self.skipped.discard(owner)
-        self.control_drafts.pop(owner, None)
+        self.control_drafts.pop(listed, None)
         self.redo_history.clear()
-        self.refresh_fields()
+        self.refresh_fields(owner)
         if show_mapped and self.view_mode.currentIndex() == 0:
             self.view_mode.setCurrentIndex(1)
             self._refresh_hit_conflicts()
         else:
             self.update_preview({edit.span.paragraph for edit in entry.edits})
+
+    def _word_plan(self, candidate, field, conflicts):
+        interval = self.ranges.get(field.record)
+        if self.hit_scope_all and candidate is self.word_candidate and field.record and not interval:
+            conflicts = dict(conflicts)
+            for span in candidate.spans:
+                if span not in conflicts:
+                    heading = self.snapshot.locations[span.paragraph].heading_at(span.start)
+                    if heading and heading != field.record:
+                        source = "Thông tin chung" if heading == "shared" else heading
+                        conflicts[span] = f"Vị trí thuộc nhóm {source}."
+        return partition_word_hits(candidate.spans, conflicts, interval)
 
     def _confirm_word_selection(self, listed, candidate):
         # Chỉ sửa lại một nhóm khi người dùng chọn mục ánh xạ đã xác nhận.
@@ -1822,7 +1860,7 @@ class TemplateStudioDialog(QDialog):
         try:
             field = self.current_field()
             conflicts = word_hit_conflicts(self.snapshot, candidate.spans, occupied)
-            valid, excluded = partition_word_hits(candidate.spans, conflicts, self.ranges.get(field.record))
+            valid, excluded = self._word_plan(candidate, field, conflicts)
             if update is not None and excluded:
                 raise ValueError("Cấu hình mới loại vị trí của nhóm đã xác nhận. Kiểm tra lại nguồn dữ liệu.")
             if not valid:
@@ -1837,22 +1875,26 @@ class TemplateStudioDialog(QDialog):
         except ValueError as exc:
             self.feedback.setText(str(exc))
             return
-        headings = sorted({self.snapshot.locations[span.paragraph].heading for span in valid}
+        headings = sorted({self.snapshot.locations[span.paragraph].heading_at(span.start) for span in valid}
                           - {"", field.record}) if field.record and field.record not in self.ranges else []
         message = f"Ánh xạ {len(valid)} vị trí cho {field.source} bằng {edits[0].value}?"
         if field.source != listed.source:
             message += f"\nTrường đang chọn: {listed.source}."
         if headings:
             message += f"\nCó vị trí thuộc nguồn {' / '.join(headings)}."
+        warning = mapping_value_warning(self.snapshot, valid, field)
+        if warning:
+            message += f"\n{warning}"
         if excluded:
             details = "\n".join(f"{self._hit_description(span)} · {reason}" for span, reason in excluded.items())
             if not show_report(self, "Xác nhận phạm vi ánh xạ",
                                f"{message}\n\n{len(excluded)} vị trí bị loại\n{details}",
                                confirm=True, confirm_text=f"Ánh xạ {len(valid)} vị trí"):
                 return
-        elif (field.source != listed.source or headings) and not self._ask(message):
+        elif (field.source != listed.source or headings or warning) and not self._ask(message):
             return
-        entry = _Mapping(listed.identity, field, accepted, edits, listed.formatter, False)
+        owner = self.field_by_id.get(field.identity, listed)
+        entry = _Mapping(owner.identity, field, accepted, edits, owner.formatter, False)
         mappings = list(self.confirmed)
         if update is None:
             mappings.append(entry)
@@ -1873,7 +1915,8 @@ class TemplateStudioDialog(QDialog):
         self.hit_selection.clear()
         self.hit_excluded.clear()
         self.hit_explicit_scope = True
-        self._commit_mapping(entry, update, show_mapped=True)
+        self.hit_scope_all = False
+        self._commit_mapping(entry, update, listed.identity, show_mapped=True)
         self.status.setText(f"Đã ánh xạ {len(valid)} vị trí cho {field.source}.")
 
     def remove_occurrence(self):
@@ -1915,11 +1958,11 @@ class TemplateStudioDialog(QDialog):
         self.redo_history.append(action)
         if previous is None:
             self.confirmed.remove(current)
-            if skipped:
-                self.skipped.add(current.owner)
         else:
             self.confirmed[self.confirmed.index(current)] = previous
-        self.refresh_fields(current.owner)
+        if skipped:
+            self.skipped.add(current.owner)
+        self.refresh_fields(previous.owner if previous else current.owner)
         self.update_preview({edit.span.paragraph for edit in current.edits})
         self.status.setText("Đã hoàn tác ánh xạ.")
 
@@ -1949,8 +1992,8 @@ class TemplateStudioDialog(QDialog):
             if removed and not self._ask("Bỏ qua trường này sẽ loại các ánh xạ của trường. Tiếp tục?"):
                 return
             self.confirmed = [entry for entry in self.confirmed if entry.owner != identity]
-            self.history = [action for action in self.history if action[0].owner != identity]
             self.redo_history.clear()
+            self._prune_history(lambda owner: owner != identity)
             self.skipped.add(identity)
             self.update_preview({edit.span.paragraph for edit in removed})
         self.refresh_fields()
@@ -1991,14 +2034,26 @@ class TemplateStudioDialog(QDialog):
             self.feedback.setText("Đã tiếp nhận vùng tìm kiếm. Chọn trường dữ liệu để tiếp tục.")
 
     def choose_manual(self):
-        if self.snapshot is None or self.selected_field() is None:
-            self.feedback.setText("Mở tệp và chọn một trường trước khi chọn vị trí.")
+        if self.snapshot is None:
+            self.feedback.setText("Mở tệp Word trước khi chọn vị trí.")
+            return
+        if self.selected_field() is None:
+            self.feedback.setText("Chọn một trường dữ liệu trước khi dùng vùng chọn.")
             return
         cursor = self.preview.textCursor()
+        self._discard_word_candidate()
+        self.positions.setCurrentIndex(0)
+        # Mất vùng chọn sau khi điều hướng hoặc kết xuất lại bản xem trước.
+        if not cursor.hasSelection() and self.preview_navigation:
+            self.feedback.setText("Chưa có vùng chọn. Hãy bôi đen nội dung hoặc đặt con trỏ tại vị trí chèn.")
+            return
         document = self.preview.document()
         block = document.findBlock(cursor.selectionStart())
-        if not block.isValid() or cursor.selectionEnd() > block.position() + _utf16(block.text()):
-            self.feedback.setText("Chọn vị trí trong một đoạn văn.")
+        if not block.isValid() or not 0 <= block.blockNumber() < len(self.snapshot.locations):
+            self.feedback.setText("Không xác định được vị trí trong DOCX. Hãy chọn lại trong bản xem trước.")
+            return
+        if cursor.selectionEnd() > block.position() + _utf16(block.text()):
+            self.feedback.setText("Vùng chọn đi qua nhiều đoạn hoặc ô bảng. Hãy chọn từng vị trí.")
             return
         original = self.snapshot.locations[block.blockNumber()]
         display = block.text().encode("utf-16-le")
@@ -2018,7 +2073,6 @@ class TemplateStudioDialog(QDialog):
             self.feedback.setText(str(exc))
             return
         span = Span(paragraph, start, end)
-        self._discard_word_candidate()
         if self.manual is not None:
             for index in range(1, self.positions.count()):
                 if self.positions.itemData(index) is self.manual:

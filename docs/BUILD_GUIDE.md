@@ -7,7 +7,7 @@ Dùng Windows x64 với desktop truy cập được và CPython 3.15 x64. Công 
 # Hoặc chạy scripts\build.bat
 ```
 
-Có thể truyền `-Python 'C:\Python315\python.exe'`, `-Wheelhouse` và `-SourceCache` cho PowerShell. Với BAT, dùng `--wheelhouse` và `--source-cache`. Wheelhouse cần đủ wheel trong `requirements-build.txt`. SourceCache cần các tệp được khai báo trong `scripts/package_release.py`. Chạy cả hai tùy chọn để build ngoại tuyến sau khi đã tải tài nguyên. Thư mục đầu ra riêng dưới `dist` gồm bản Portable, ZIP/SHA-256, ZIP mã nguồn Qt/SHA-256, nhật ký build và kết quả kiểm thử.
+Có thể truyền `-Python 'C:\Python315\python.exe'`, `-Wheelhouse` và `-SourceCache` cho PowerShell. Với BAT, dùng `--wheelhouse` và `--source-cache`. Wheelhouse cần đủ wheel trong `requirements-build.txt`. SourceCache cần các tệp được khai báo trong `scripts/package_release.py`. Chạy cả hai tùy chọn để build ngoại tuyến sau khi đã tải tài nguyên. Thư mục đầu ra riêng dưới `dist` gồm thư mục Portable, ZIP cài mới, ZIP cập nhật ứng dụng, ZIP mã nguồn Qt, tệp SHA-256 của từng ZIP, nhật ký build và kết quả kiểm thử.
 
 Lệnh đã dùng để tạo gói bàn giao từ hai cache cục bộ.
 
@@ -15,7 +15,7 @@ Lệnh đã dùng để tạo gói bàn giao từ hai cache cục bộ.
 .\scripts\build.bat --wheelhouse dist/.portable-wheelhouse --source-cache dist/.portable-sources
 ```
 
-Build kiểm tra môi trường, phụ thuộc, toàn bộ unittest, giao diện PySide6 ở 100%, 125% và 150% DPI, rồi chạy PyInstaller onedir. Nó tạo dữ liệu rỗng, kho mẫu ngoài EXE và tài liệu. Gói được kiểm tra cấu trúc, SHA-256 và CRC trước khi giải nén chạy EXE. Chỉ khi các bước thành công, thư mục staging mới được đưa ra `dist`.
+Build kiểm tra môi trường, phụ thuộc, toàn bộ unittest, giao diện PySide6 ở 100%, 125%, 150% và 200% DPI, rồi chạy PyInstaller onedir. ZIP cài mới chứa dữ liệu rỗng và kho mẫu ngoài EXE. Gói cập nhật chỉ chứa thành phần ứng dụng và tài liệu. Bộ kiểm thử kiểm tra cấu trúc, SHA-256 và CRC, sau đó chạy EXE giải nén từ cả hai gói. Chỉ khi các bước thành công, thư mục staging mới được đưa ra `dist`.
 
 Để tạo ZIP nghiệm thu nội bộ bằng cache cục bộ, dùng tùy chọn `--qa`. Kết quả nằm trong `dist/QA-Portable-*`, với `qa_only` trong báo cáo runtime. Bộ kiểm tra chạy EXE với kho giả lập, gồm mở và lưu kho JSON cũ, Validation, mẫu nhiều cấp và thư mục dữ liệu độc lập qua `--workspace`.
 

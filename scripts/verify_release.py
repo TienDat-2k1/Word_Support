@@ -13,12 +13,14 @@ EXE = APP + ".exe"
 DOCX_RUNTIME_RESOURCE = "_internal/docx/templates/default.docx"
 FOLDERS = {"_internal", "Templates", "Output", "Backups", "Logs", "Licenses"}
 FILES = {EXE, "data.json", "VERSION", "README.txt", "CHANGELOG.md", "THIRD_PARTY_NOTICES.txt"}
+WORKSPACE_ENTRIES = {"data.json", "Templates", "Output", "Backups", "Logs"}
 REQUIRED = {
     EXE, "VERSION", "data.json", "README.txt", "CHANGELOG.md", "THIRD_PARTY_NOTICES.txt",
     "Templates/README.txt", "Output/", "Backups/", "Logs/",
     "_internal/python315.dll", "_internal/PySide6/plugins/platforms/qwindows.dll", DOCX_RUNTIME_RESOURCE,
     "Licenses/CPython/LICENSE.txt", "Licenses/Qt/LGPL-3.0-only.txt", "Licenses/Qt/GPL-3.0-only.txt",
 }
+UPDATE_REQUIRED = {name for name in REQUIRED if name.split("/", 1)[0] not in WORKSPACE_ENTRIES}
 
 
 def version_from(raw):
@@ -32,6 +34,10 @@ def version_from(raw):
 
 def package_name(version):
     return f"{APP}_v{version}_Windows_x64_Portable.zip"
+
+
+def update_name(version):
+    return f"{APP}_v{version}_Windows_x64_Application_Update.zip"
 
 
 def sha256_line(path):
@@ -88,12 +94,17 @@ def verify_release(path, destination=None):
         with ZipFile(stream) as archive:
             members = archive.infolist()
             names = {info.filename for info in members}
-            if (not REQUIRED <= names or len({name.lower().rstrip("/") for name in names}) != len(members)
+            update = path.name.endswith("_Application_Update.zip")
+            workspace = {name for name in names if name.split("/", 1)[0] in WORKSPACE_ENTRIES}
+            required = UPDATE_REQUIRED if update else REQUIRED
+            if (not required <= names or (update and workspace)
+                    or len({name.lower().rstrip("/") for name in names}) != len(members)
                     or sum(info.file_size for info in members) > 512 * 1024 * 1024
                     or not all(_valid_member(info) for info in members)):
                 raise ValueError("Danh mục hoặc cấu trúc gói Portable không hợp lệ.")
             version = version_from(archive.read("VERSION"))
-            if package_name(version) != path.name or archive.read("data.json") != b"{}\n":
+            expected_name = update_name(version) if update else package_name(version)
+            if expected_name != path.name or (not update and archive.read("data.json") != b"{}\n"):
                 raise ValueError("Tên phiên bản hoặc dữ liệu khởi tạo không hợp lệ.")
             with archive.open(EXE) as binary:
                 verify_exe(binary)

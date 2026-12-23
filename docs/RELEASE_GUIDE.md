@@ -23,6 +23,7 @@ EXE chưa ký số. SmartScreen có thể hiển thị cảnh báo. Kiểm tra n
 - Rê chuột lên chấm màu để xem trạng thái. Nhấp chấm hoặc nhấn **Enter** khi đang trỏ tới mẫu để xem vị trí lỗi và đề xuất sửa. Lưu tệp trong Word rồi bấm **Kiểm tra lại**. Khi xuất lô có mẫu lỗi, dùng **Bỏ qua mẫu lỗi** để xuất các mẫu còn lại.
 - Lưu thay đổi trong Word rồi nhấn **F5** để đọc lại danh sách. Dùng **Thêm biểu mẫu…**, **Đổi tên mẫu…**, **Chuyển nhóm…** hoặc **Xóa mẫu…** trong menu **Biểu mẫu**. Để phục hồi mẫu đã xóa, chép tệp từ `Backups/Deleted Templates` về `Templates` rồi nhấn F5. Khi đổi tên hoặc di chuyển bằng Explorer, sửa các bộ mẫu và cấu hình trường bắt buộc có tham chiếu cũ.
 - Bấm **Lưu hồ sơ** hoặc `Ctrl+S`. Tick các mẫu rồi bấm **Xuất Word…**. Thư mục ban đầu là `Output`. Kết quả của mỗi mẫu xuất hiện trong cửa sổ kết quả lô.
+- Với mẫu nhiều hồ sơ, dùng thẻ như `{{record1.Họ và tên}}` và `{{record2.Ngày sinh | longday}}`. Chọn hồ sơ cho từng vai trò trước khi xuất. Trong Studio, thao tác chọn tất cả kết quả cho một record dùng các tiêu đề nhóm đã nhận diện như **Người thứ nhất** và **Người thứ hai**.
 - Bấm **Nhập Excel/CSV…** để xem trước và xác nhận nhập. Dùng **Hồ sơ → Xuất cập nhật Excel…** để tự ghép cột, tìm dòng hoặc thêm dòng trong tệp XLSX cho hồ sơ đang mở. Sau khi xem trước, bấm **Cập nhật tệp gốc** để ghi ngay hoặc **Xuất bản sao…** để lưu thành tệp riêng.
 - Dùng **Hồ sơ → Xuất toàn bộ hồ sơ ra Excel…** để lưu toàn bộ kho đã ghi, kể cả hồ sơ đang ẩn bởi tìm kiếm. Mở **Biểu mẫu → Cú pháp và định dạng placeholder…** để xem tên formatter và ví dụ ngay trong ứng dụng.
 
@@ -40,6 +41,8 @@ Có thể khôi phục `.wsbackup` vào thư mục mới bằng **Dữ liệu �
 ```
 
 Đặt thiết lập Portable `settings.ini` trong cùng kho làm việc. Bản chạy từ mã nguồn cũ lưu thiết lập giao diện trong tài khoản Windows.
+
+Gói `Application_Update.zip` chứa thành phần ứng dụng và tài liệu. Giải nén vào thư mục riêng rồi chạy EXE mới với `--workspace` trỏ vào thư mục chứa kho hiện tại, kể cả khi kho nằm cạnh EXE cũ. Sao lưu kho trước khi chuyển phiên bản. Đóng bản cũ trước khi mở bản mới trên cùng kho.
 
 ## Xử lý lỗi
 

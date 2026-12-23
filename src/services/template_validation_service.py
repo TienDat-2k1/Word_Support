@@ -257,7 +257,11 @@ def expression_issue(use, expression, resolver):
 
 def _invalid_values(report, resolver, fields=None):
     invalid = {}
+    seen = set()
     for use, expression in report.expressions:
+        if expression in seen:
+            continue
+        seen.add(expression)
         if report.record_fields and any(record not in resolver.records for field in (expression.source, *expression.references)
                                         if (record := split_record(field)[0])):
             continue

@@ -9,7 +9,7 @@ from tarfile import open as open_tar
 from urllib.request import urlopen
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
-from verify_release import package_name, sha256_line
+from verify_release import WORKSPACE_ENTRIES, package_name, sha256_line, update_name
 
 QT = "https://download.qt.io/archive/qt/6.12/6.12.0/submodules/"
 PYSIDE = "https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.12.0-src/"
@@ -120,10 +120,13 @@ def package_release(root, app, destination, scratch, source_cache, version):
         encoding="utf-8-sig",
     )
     path = destination / package_name(version)
-    with ZipFile(path, "x", compression=ZIP_DEFLATED, compresslevel=6) as package:
-        for item in sorted(app.rglob("*")):
-            package.write(item, item.relative_to(app).as_posix())
-    _write_checksum(path)
+    entries = [(item, item.relative_to(app)) for item in sorted(app.rglob("*"))]
+    for archive, update in ((path, False), (destination / update_name(version), True)):
+        with ZipFile(archive, "x", compression=ZIP_DEFLATED, compresslevel=6) as package:
+            for item, relative in entries:
+                if not update or relative.parts[0] not in WORKSPACE_ENTRIES:
+                    package.write(item, relative.as_posix())
+        _write_checksum(archive)
     return path
 
 

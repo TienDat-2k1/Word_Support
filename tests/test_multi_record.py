@@ -72,15 +72,19 @@ class MultiRecordTests(unittest.TestCase):
     def test_all_formatters_follow_existing_resolver(self):
         values = {**FIRST["values"], "Văn bản": "  nhiều   khoảng TRỐNG ", "Ngày tham chiếu": "06/03/2019"}
         record = RecordSource.snapshot({**self.store.records[0], "values": values})
-        resolver = VariableResolver(values, TODAY, records={"record1": record, **{"record2": self.sources["record2"]}})
+        second_values = {**SECOND["values"], "Văn bản": "  MẪU thử   thứ hai ", "Ngày tham chiếu": values["Ngày tham chiếu"]}
+        second = RecordSource.snapshot({**self.store.records[2], "values": second_values})
+        resolver = VariableResolver(values, TODAY, records={"record1": record, "record2": second})
+        expected = {"record1": VariableResolver(values, TODAY), "record2": VariableResolver(second_values, TODAY)}
         for formatter, spec in FORMATTERS.items():
             source = DOB if spec.date_parts else "Số tiền" if spec.value_type == "number" else (
                 "Giờ" if spec.value_type == "time" else "Văn bản")
             call = {"default": 'default("Chưa xác định")', "age": 'age(@"Ngày tham chiếu")',
                     "money": 'money("VNĐ")', "number": "number(2)"}.get(formatter, formatter)
-            with self.subTest(formatter=formatter):
-                self.assertEqual(resolver.evaluate(parse_expression(f"record1.{source} | {call}")),
-                                 resolver.evaluate(parse_expression(f"{source} | {call}")))
+            for slot, unscoped in expected.items():
+                with self.subTest(formatter=formatter, slot=slot):
+                    self.assertEqual(resolver.evaluate(parse_expression(f"{slot}.{source} | {call}")),
+                                     unscoped.evaluate(parse_expression(f"{source} | {call}")))
         self.assertEqual(resolver.evaluate(parse_expression("record1.Ngày sinh +18y | longday | capitalize")),
                          "Ngày 05 tháng 03 năm 2019")
         self.assertEqual(resolver.evaluate(parse_expression('record2.Ngày sinh | age(@"record1.Ngày sinh")')), "2")
@@ -114,6 +118,19 @@ class MultiRecordTests(unittest.TestCase):
         self.assertTrue(preview({**self.sources, "record2": empty}).required_issues)
         self.assertFalse(export_batch([name], {}, "Mẫu", self.output, None, required,
                                       record_bindings={name: self.sources})[0].path)
+
+    def test_validation_checks_each_expression_once_and_keeps_its_first_location(self):
+        from src.services import template_validation_service as validation
+
+        body = "{{record2.Ngày sinh | iso}}"
+        report = inspect_document(self.template(body, body, "{{record1.Ngày sinh | iso}}"))
+        invalid = RecordSource.snapshot({"profile_id": "invalid", "name": "Mẫu", "values": {DOB: "31/02/2001"}})
+        resolver = VariableResolver({}, TODAY, records={**self.sources, "record2": invalid})
+        with patch.object(validation, "expression_issue", wraps=validation.expression_issue) as check:
+            checked = validation.check_values(report, {}, resolver=resolver)
+        self.assertEqual(check.call_count, 2)
+        self.assertEqual([issue.location for issue in checked.value_issues], ["record2.Ngày sinh"])
+        self.assertIn("đoạn 1", checked.value_issues[0].message)
 
     def test_mixed_batch_runs_tables_header_footer_and_no_data_mutation(self):
         name, legacy = "Hai người.docx", "Mẫu cũ.docx"
@@ -154,6 +171,71 @@ class MultiRecordTests(unittest.TestCase):
             self.assertFalse(any(str(field).startswith("record") for field in headers))
         finally:
             workbook.close()
+
+    def test_repeated_large_merge_reads_each_scoped_value_once_per_export(self):
+        name = "Nhiều nguồn.docx"
+        fields = (NAME, "CCCD", DOB, "Nơi thường trú", "Giới tính")
+        values = {field: "Chỉ dùng cho thông tin chung" for field in fields}
+        values[DOB] = "10/10/2010"
+        slots = tuple(f"record{i}" for i in range(1, 13))
+        sources = {}
+        for i, slot in enumerate(slots, 1):
+            record = dict(zip(fields, (f"Người thử {i}", f"{i:012d}", f"01/02/{2000 + i}",
+                                       f"Địa chỉ {i}", "Giống nhau"), strict=True))
+            if i == 2:
+                record.pop("Nơi thường trú")
+            sources[slot] = RecordSource.snapshot({"profile_id": slot, "name": record[NAME], "values": record})
+
+        doc = self.template("{{Họ và tên}} · {{Ngày sinh | longday}}")
+        for slot in slots:
+            line = " · ".join("{{" + f"{slot}.{field}" + (" | year" if field == DOB else "") + "}}" for field in fields)
+            for _ in range(30):
+                doc.add_paragraph(line)
+        source = self.root / name
+        doc.save(source)
+        before = source.read_bytes()
+        missing = "record2.Nơi thường trú"
+        refused, = export_batch([name], values, "Kiểm tra", self.output, {}, record_bindings={name: sources})
+        self.assertIsNone(refused.path)
+        self.assertEqual(refused.missing, (missing,))
+        self.assertFalse(list(self.output.iterdir()))
+
+        with patch.object(VariableResolver, "_render", autospec=True, side_effect=VariableResolver._render) as renders:
+            first, = export_batch([name], values, "Kiểm tra", self.output, {name: (missing,)},
+                                  record_bindings={name: sources})
+        self.assertTrue(first.path, first.error)
+        self.assertEqual(renders.call_count, len(fields) * len(slots) + 2)
+        paragraphs = [paragraph.text for paragraph in Document(first.path).paragraphs]
+        self.assertEqual(paragraphs[0], "Chỉ dùng cho thông tin chung · ngày 10 tháng 10 năm 2010")
+        for i, slot in enumerate(slots, 1):
+            stored = sources[slot].values
+            expected = " · ".join((stored[NAME], stored["CCCD"], str(2000 + i),
+                                   stored.get("Nơi thường trú", ""), stored["Giới tính"]))
+            start = (i - 1) * 30 + 1
+            self.assertEqual(paragraphs[start:start + 30], [expected] * 30)
+
+        updated = RecordSource.snapshot({"profile_id": "record2", "name": "Tên cập nhật", "values": {
+            **sources["record2"].values, NAME: "Tên cập nhật", "Nơi thường trú": "Địa chỉ mới",
+        }})
+        second, = export_batch([name], values, "Kiểm tra", self.output, {},
+                               record_bindings={name: {**sources, "record2": updated}})
+        self.assertTrue(second.path, second.error)
+        self.assertNotEqual(second.path, first.path)
+        result = [paragraph.text for paragraph in Document(second.path).paragraphs]
+        self.assertEqual(result[:31], paragraphs[:31])
+        self.assertEqual(result[31:61], ["Tên cập nhật · 000000000002 · 2002 · Địa chỉ mới · Giống nhau"] * 30)
+        self.assertEqual(result[61:], paragraphs[61:])
+        bad_date = RecordSource.snapshot({"profile_id": updated.profile_id, "name": "Ngày lỗi", "values": {
+            **updated.values, DOB: "31/02/2002",
+        }})
+        bound = {name: {**sources, "record2": bad_date}}
+        report = check_export([name], values, record_bindings=bound)[name]
+        self.assertEqual([issue.location for issue in report.value_issues], ["record2.Ngày sinh"])
+        self.assertIn(bad_date.label, report.value_issues[0].message)
+        rejected, = export_batch([name], values, "Kiểm tra", self.output, {}, record_bindings=bound)
+        self.assertIsNone(rejected.path)
+        self.assertEqual(len(list(self.output.iterdir())), 2)
+        self.assertEqual(source.read_bytes(), before)
 
     def test_saved_identity_survives_rename_update_and_delete_of_another_record(self):
         self.store.save()
@@ -247,5 +329,24 @@ class MultiRecordTests(unittest.TestCase):
         self.assertIn("bị xóa", dialog.rows["record2"][3].text())
         with patch("src.ui_pyside.multi_record.show_report"):
             self.assertFalse(dialog._check(continuing=True))
+        dialog.deleteLater()
+        app.processEvents()
+
+    def test_qt_slot_counts_follow_optional_and_required_rules(self):
+        from PySide6.QtWidgets import QApplication
+        from src.services.data_validation import REQUIRED
+        from src.ui_pyside.multi_record import MultiRecordDialog
+
+        app = QApplication.instance() or QApplication([])
+        name = "Mẫu hai nguồn.docx"
+        report = inspect_document(self.template(
+            '{{record1.Địa chỉ | default("Chưa rõ")}} · {{record2.Địa chỉ | default("Chưa rõ")}}'
+        ))
+        dialog = MultiRecordDialog(None, {name: report}, {name: {"record2.Địa chỉ": REQUIRED}},
+                                   {}, (), TODAY, self.store, None, None, frozenset())
+        for slot, source in self.sources.items():
+            dialog._assign(slot, source.profile_id)
+        self.assertIn("0 trường còn thiếu · 0 trường cần sửa", dialog.rows["record1"][3].text())
+        self.assertIn("0 trường còn thiếu · 1 trường cần sửa", dialog.rows["record2"][3].text())
         dialog.deleteLater()
         app.processEvents()

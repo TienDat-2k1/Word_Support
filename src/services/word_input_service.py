@@ -1,4 +1,5 @@
 """Kiểm tra đầu vào Word và tạo DOCX làm việc cho Template Studio."""
+import logging
 from dataclasses import dataclass
 from hashlib import sha256
 from io import BytesIO
@@ -34,6 +35,7 @@ _CONTENT_TYPES = {
 _DOCX_TYPE = next(value for value, kind in _CONTENT_TYPES.items() if kind == "docx")
 _DOTX_TYPE = next(value for value, kind in _CONTENT_TYPES.items() if kind == "dotx")
 _SUPPORTED = {"doc", "docx", "docm", "dotx", "rtf"}
+_LOG = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -179,8 +181,12 @@ def prepare_document(original, *, allow_macros=False, task=None):
         source.write_bytes(original.payload)
         output = work / "result"
         output.mkdir()
-        (payload, document), engine = convert_to_docx(source, output / "input.docx", task=task,
-                                                      prefer_word=True, validate=_read_converted)
+        try:
+            (payload, document), engine = convert_to_docx(source, output / "input.docx", task=task,
+                                                          prefer_word=True, validate=_read_converted)
+        except RuntimeError as exc:
+            _LOG.warning("Studio Word conversion failed: format=%s", original.kind)
+            raise RuntimeError(f"Lỗi chuyển đổi {original.kind.upper()} sang DOCX. {exc}") from exc
     message = (f"Đã chuyển {original.kind.upper()} sang DOCX bằng {engine}. "
                "Hãy đối chiếu bố cục sau chuyển đổi.")
     return payload, document, message

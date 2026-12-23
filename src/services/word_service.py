@@ -85,8 +85,12 @@ def text_groups(paragraph):
 def _groups_in(element):
     nodes = []
     for item in element:
+        if not isinstance(item.tag, str):
+            continue
         if item.tag == _RUN:
             for child in item:
+                if not isinstance(child.tag, str):
+                    continue
                 if child.tag == _TEXT:
                     if child.text:
                         nodes.append(child)

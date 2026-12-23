@@ -159,6 +159,107 @@ def _template_studio(work, window):
             edit.deleteLater()
 
 
+def _studio_record_export(work, window):
+    from src.services import template_service
+    from src.services.export_service import export_batch
+    from src.services.storage_service import with_template_validation
+    from src.services.template_studio_service import publish_template
+    from src.services.template_studio_transaction import TemplateSave
+    from src.ui_pyside.multi_record import MultiRecordDialog
+    from src.ui_pyside.template_studio import TemplateStudioDialog
+
+    root = work / "Kiểm tra hồ sơ nhiều người"
+    library = root / "Templates"
+    library.mkdir(parents=True)
+    source = root / "Tài liệu nguồn.docx"
+    target = library / "Biểu mẫu nhiều người.docx"
+    template = Document()
+    template.add_paragraph("Cán bộ: ....")
+    template.add_paragraph("Người thứ nhất\nHọ và tên: ....\nMẫu A · Mẫu A")
+    template.add_paragraph("Người thứ hai\nHọ và tên: ....")
+    template.add_table(rows=1, cols=1).cell(0, 0).text = "000000000002 · 000000000002"
+    template.save(source)
+    original = source.read_bytes()
+    create = TemplateStudioDialog(window)
+    edit = selector = None
+    try:
+        if not create.load_source(source):
+            return False
+        create.field_input.setPlainText("Cán bộ\n[record1]\nHọ và tên | upper\n[record2]\nHọ và tên")
+        create.analyze_fields()
+        for field in create.fields:
+            create.refresh_fields(field.identity)
+            create.confirm()
+        create.refresh_fields(("record1", "họ và tên"))
+        create.word_search.setText("Mẫu A")
+        create.find_text()
+        create._choose_hits("all")
+        create.use_selection()
+        create.confirm()
+        if len(create.edits()) != 5:
+            return False
+        create.undo()
+        if len(create.edits()) != 3:
+            return False
+        create.redo()
+        publish_template(create.snapshot, create.edits(), create.declared, target)
+
+        edit = TemplateStudioDialog(window, target.name)
+        if not edit.load_source(target):
+            return False
+        edit.field_input.setPlainText("[record2]\nCCCD")
+        edit.analyze_fields()
+        edit.refresh_fields(("record2", "cccd"))
+        edit.word_search.setText("000000000002")
+        edit.find_text()
+        edit._choose_hits("all")
+        edit.use_selection()
+        edit.confirm()
+        if len(edit.edits()) != 2:
+            return False
+        store = Store(root / "data.json")
+        store.save_record({"name": "Mẫu A", "values": {"Họ và tên": "Nguyễn An"}})
+        store.save_record({"name": "Mẫu B", "values": {"Họ và tên": "Trần Bình", "CCCD": "000000000022"}})
+        prior = store.template_settings(target.name)
+        settings = with_template_validation({**prior, "metadata": {"title": "Biểu mẫu kiểm tra"}},
+                                            ["record2.CCCD"],
+                                            {"record2.CCCD": {"kind": "digits", "parameters": ["12"]}}, False)
+        backup = root / "Backups"
+        report = publish_template(edit.snapshot, edit.edits(), edit.declared, target, backup,
+                                  backup_settings=prior, transaction=TemplateSave(store, target.name, prior, settings))
+        reopened = Store(store.path)
+        if reopened.template_settings(target.name) != settings:
+            return False
+        name = target.name
+        required = reopened.active_validation()
+        values = {"Cán bộ": "Lê Thử"}
+        selector = MultiRecordDialog(window, {name: report}, required, values, (), None, reopened,
+                                     None, None, frozenset())
+        for index, profile in enumerate(reopened.record_sources(), 1):
+            selector._assign(f"record{index}", profile["profile_id"])
+        if not selector._check(continuing=True):
+            return False
+        previous_library = template_service.TEMPLATE_DIR
+        try:
+            template_service.TEMPLATE_DIR = library
+            result, = export_batch([name], values, "Kiểm tra", root, {}, required,
+                                   record_bindings=selector.result_bindings)
+        finally:
+            template_service.TEMPLATE_DIR = previous_library
+        if not result.path:
+            return False
+        output = Document(result.path)
+        return (source.read_bytes() == original
+                and output.paragraphs[0].text == "Cán bộ: Lê Thử"
+                and output.paragraphs[1].text == "Người thứ nhất\nHọ và tên: NGUYỄN AN\nNGUYỄN AN · NGUYỄN AN"
+                and output.paragraphs[2].text == "Người thứ hai\nHọ và tên: Trần Bình"
+                and output.tables[0].cell(0, 0).text == "000000000022 · 000000000022")
+    finally:
+        for dialog in (selector, edit, create):
+            if dialog is not None:
+                dialog.deleteLater()
+
+
 def write_diagnostics(path, window, app, created_templates):
     """Chỉ báo cáo số lượng, trạng thái và kết quả kiểm tra tổng hợp."""
     from src.config import APP_VERSION, BASE_DIR, FROZEN, TEMPLATE_DIR
@@ -188,7 +289,8 @@ def write_diagnostics(path, window, app, created_templates):
         result.update(_documents(work))
         result["multi_record"] = _multi_record(work)
         result["template_studio"] = _template_studio(work, window)
+        result["studio_record_export"] = _studio_record_export(work, window)
     with path.open("x", encoding="utf-8") as stream:
         json.dump(result, stream, ensure_ascii=False, indent=2)
     return all(result[key] for key in ("catalog_loaded", "storage", "write_lock", "validation", "word", "xlsx",
-                                       "all_records_xlsx", "multi_record", "template_studio"))
+                                       "all_records_xlsx", "multi_record", "template_studio", "studio_record_export"))

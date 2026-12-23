@@ -105,6 +105,45 @@ def benchmark_word_merge():
             measure(f"{case} export 12", 12, write)
 
 
+def benchmark_studio_dense():
+    """Đo ánh xạ hàng loạt và kiểm tra xuất trên một đoạn có nhiều thẻ."""
+    from docx import Document
+
+    with TemporaryDirectory(prefix="word-studio-dense-") as directory:
+        os.environ["WORD_SUPPORT_HOME"] = directory
+        from src.services.export_service import check_export
+        from src.services.multi_record_service import RecordSource
+        from src.services.template_service import scan_template_reports, tpl_path
+        from src.services.template_studio_service import WordSearchIndex, analyze, word_hit_conflicts
+
+        name = "Mẫu kiểm thử.docx"
+        source = tpl_path(name)
+        source.parent.mkdir()
+        document = Document()
+        document.add_paragraph(" | ".join(["{{record1.CCCD}} Vùng thử"] * 2000))
+        document.save(source)
+        snapshot = analyze(source)
+        index = WordSearchIndex(snapshot)
+        hits = index.search("Vùng thử")
+        assert len(hits) == 2000
+        _, cache, _ = scan_template_reports({})
+        record = RecordSource.snapshot({"profile_id": "fixture", "name": "Mẫu", "values": {"CCCD": "000000000001"}})
+        bindings = {name: {"record1": record}}
+
+        def conflicts(_):
+            assert not word_hit_conflicts(snapshot, hits)
+
+        def validate(_):
+            result = check_export([name], {}, cache=cache, record_bindings=bindings)
+            assert not result[name].errors
+
+        measure("Studio conflicts 2000", 12, conflicts)
+        measure("Studio warm search 2000", 12, lambda _: index.search("Vùng thử"))
+        measure("Studio analyze 2000", 8, lambda _: analyze(source))
+        measure("Preflight repeated 2000", 25, validate)
+        report_memory()
+
+
 def main():
     print(platform.platform(), sys.version.split()[0], flush=True)
     print(os.environ.get("PROCESSOR_IDENTIFIER", platform.machine()), os.cpu_count(), "logical CPUs", flush=True)
@@ -228,5 +267,7 @@ def main():
 if __name__ == "__main__":
     if sys.argv[1:] == ["--word-merge"]:
         benchmark_word_merge()
+    elif sys.argv[1:] == ["--studio-dense"]:
+        benchmark_studio_dense()
     else:
         main()

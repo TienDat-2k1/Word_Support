@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (
 )
 
 from src.services.multi_record_service import RecordSource, profile_label, slot_report
-from src.services.placeholder_service import VariableResolver, is_blank, split_record
+from src.services.placeholder_service import VariableResolver, split_record
 from src.services.template_validation_service import check_values
 from src.ui_pyside.messages import show_report
 from src.ui_pyside.record_model import RecordNames
@@ -219,7 +219,7 @@ class MultiRecordDialog(QDialog):
                 checked = cached[1]
             issues = {issue.location for issue in (*checked.value_issues, *checked.required_issues)
                       if split_record(issue.location)[0] == slot}
-            missing = sum(is_blank(source.values.get(field)) for field in dict(self.reports[name].record_fields)[slot])
+            missing = sum(split_record(field)[0] == slot for field in checked.missing)
             origin = "Dữ liệu đang nhập" if source.profile_id == self.current_id and self.draft is not None else "Đã lưu"
             status.setText(f"{origin} · {missing} trường còn thiếu · {len(issues)} trường cần sửa")
         duplicate = len({source.profile_id for source in sources.values()}) < len(sources)

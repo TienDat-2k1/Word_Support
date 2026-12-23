@@ -15,6 +15,7 @@ from unicodedata import category, normalize
 from zipfile import ZipFile, BadZipFile
 from io import BytesIO
 
+from src.services.date_expression import read_date
 from src.services.placeholder_service import (
     SYSTEM_FIELDS, canonical_formatters, parse_expression, scan_tags, split_record,
 )
@@ -23,6 +24,7 @@ from src.services.template_studio_document import (
 )
 from src.services.template_validation_service import TemplateReport, bind_report, inspect_document
 from src.services.word_input_service import WordInput, inspect_input, prepare_document, source_revision
+from src.utils.date_utils import is_date_field
 from src.utils.file_utils import validate_office_archive, write_lock
 from src.utils.text_utils import fold
 
@@ -398,6 +400,27 @@ def partition_word_hits(hits, conflicts, source_range=None):
     return tuple(valid), excluded
 
 
+def mapping_value_warning(snapshot, spans, field):
+    name = fold(field.name)
+    is_id = name in {"cccd", "so cccd", "so can cuoc", "so dinh danh ca nhan"}
+    is_date = is_date_field(field.name)
+    if not (is_id or is_date):
+        return ""
+    for span in spans:
+        value = snapshot.locations[span.paragraph].text[span.start:span.end].strip()
+        if not value.strip(".·…_ \t"):
+            continue
+        if is_id:
+            if not re.fullmatch(r"[0-9]{12}", "".join(value.split())):
+                return "Có vùng văn bản khác dạng CCCD 12 chữ số."
+        elif not _DATE_PARTS.fullmatch(value):
+            try:
+                read_date(value)
+            except ValueError:
+                return "Có vùng văn bản khác dạng ngày."
+    return ""
+
+
 def _labels(value, names):
     normalized, offsets = _normalized_offsets(value)
     matches = []
@@ -441,21 +464,25 @@ def find_candidates(snapshot, fields, aliases=DEFAULT_ALIASES, ranges=None, *, t
     seen = {field: set() for field in fields}
     locations = snapshot.locations
 
-    def add(index, label, candidate, destinations):
+    def add(index, offset, label, candidate, destinations):
         location = locations[index]
+        heading = location.heading_at(offset)
+        spans = tuple(Span(index, span.start + offset, span.end + offset) if span.paragraph == index else span
+                      for span in candidate.spans)
         for name, confidence in destinations.items():
             for field in by_name[name]:
                 interval = ranges.get(field.record)
                 if interval and not interval[0] <= index <= interval[1]:
                     continue
-                if field.record and location.heading and not interval and location.heading != field.record:
+                if field.record and heading and not interval and heading != field.record:
                     continue
-                if (not field.record and location.heading.startswith("record") and not interval
-                        and any(other.record == location.heading for other in by_name[name])):
+                if (not field.record and heading.startswith("record") and not interval
+                        and any(other.record for other in by_name[name])):
                     continue
-                uncertain = (len(destinations) > 1 or (field.record and not interval and not location.heading)
+                uncertain = (len(destinations) > 1 or (not interval and not heading
+                             and any(other.record for other in by_name[name]))
                              or key(label) in _CONTEXT_LABELS)
-                value = Candidate(candidate.spans, label, 1 if uncertain else min(confidence, candidate.confidence or 3),
+                value = Candidate(spans, label, 1 if uncertain else min(confidence, candidate.confidence or 3),
                                   candidate.mode, candidate.prefix, candidate.formatter_hint)
                 if value not in seen[field] and _safe_candidate(locations, value):
                     seen[field].add(value)
@@ -467,72 +494,75 @@ def find_candidates(snapshot, fields, aliases=DEFAULT_ALIASES, ranges=None, *, t
             task.checkpoint()
         if not location.editable:
             continue
-        value = location.text
-        labels = _labels(value, names)
-        if role := _PERSON_ROLE.match(value):
-            destinations = targets.get(key(role[2]), {})
-            add(index, role[2], Candidate((Span(index, *role.span(1)),), "", 1, "filled"), destinations)
-        if key("Họ và tên") in by_name and (person := _PERSON_BIRTH.match(value)):
-            add(index, "Họ và tên · sau Ông/Bà", Candidate((Span(index, *person.span(1)),), "", 1, "filled"),
-                {key("Họ và tên"): 1})
-        if key("Ngày sinh") in by_name:
-            for birth in _BIRTH_YEAR.finditer(value):
-                add(index, "Sinh năm", Candidate((Span(index, *birth.span(1)),), "", 1, "filled",
-                                                   formatter_hint="year"), {key("Ngày sinh"): 1})
-        if SYSTEM_FIELDS.intersection(by_name):
-            for date in _DATE_PARTS.finditer(value):
-                for component, label in (("day", "Ngày"), ("month", "Tháng"), ("year", "Năm")):
-                    if component in by_name:
-                        add(index, label, Candidate((Span(index, *date.span(component)),), "", 1, "filled"),
-                            {component: 1})
-        for match in _DATE.finditer(value):
-            if key("Ngày sinh") in by_name and not value[:match.start()].strip() and not value[match.end():].strip(" \t.;"):
-                long = Span(index, *match.span("date"))
-                parts = tuple(Span(index, *match.span(part)) for part in ("day", "month", "year"))
-                add(index, "Sinh ngày · cụm ngày tháng", Candidate((long, *parts), "", mode="date"),
-                    {key("Ngày sinh"): 2})
-        for position, (label, start, end, colon) in enumerate(labels):
-            limit = labels[position + 1][1] if position + 1 < len(labels) else len(value)
-            rest = value[end:limit]
-            before_separator, separator, _ = rest.partition(";")
-            if separator and _FILL.fullmatch(before_separator):
-                rest = before_separator
-            actual_label = value[start:end].rstrip(": ")
-            if blank := _FILL.fullmatch(rest):
-                first, last = blank.span("blank")
-                confidence = 0
-                if position + 1 < len(labels) and not blank["blank"].strip():
-                    # Giữ dấu phân cách với nhãn kế tiếp. Một tab đơn có thể
-                    # chỉ là căn lề nên đề xuất chèn ngay trước nó.
-                    last = min(first + 1, last - 1) if "\t" in blank["blank"] else last - 1
-                    confidence = 1
-                span = Span(index, end + first, end + last)
-                prefix = " " if colon and not blank["lead"] else ""
-                add(index, actual_label, Candidate((span,), "", confidence, prefix=prefix), targets[label])
-            elif location.adjacent is not None and not value[:start].strip() and not rest.strip():
-                other = location.adjacent
-                span = Span(other, 0, len(locations[other].text))
-                add(index, actual_label, Candidate((span,), "", mode="cell"), targets[label])
-            elif colon and not rest.strip() and limit == len(value):
-                span = Span(index, len(value), len(value))
-                add(index, actual_label, Candidate((span,), "", prefix="" if value[-1:].isspace() else " "),
-                    targets[label])
-            elif colon and value[:start].strip():
-                boundary = _VALUE_BOUNDARY.search(rest)
-                contents = rest[:boundary.start() if boundary else len(rest)]
-                selected = contents.strip().rstrip(".")
-                if selected and not re.match(r"[.·…_]{2,}", selected) and len(selected) <= 180 and not any(
-                    char in selected for char in "{}:"
-                ):
-                    first = end + len(contents) - len(contents.lstrip())
-                    span = Span(index, first, first + len(selected))
-                    add(index, actual_label, Candidate((span,), "", 1, "filled"), targets[label])
-        if (match := nearby.match(value)) and key(match[1]) not in targets:
-            if blank := _FILL.fullmatch(value[match.end():]):
-                start, end = blank.span("blank")
-                span = Span(index, match.end() + start, match.end() + end)
-                destinations = dict.fromkeys(get_close_matches(key(match[1]), by_name, n=3, cutoff=0.75), 1)
-                add(index, match[1].strip(), Candidate((span,), "", prefix="" if blank["lead"] else " "), destinations)
+        for line in re.finditer(r"[^\n]+", location.text):
+            value, offset = line[0], line.start()
+            in_record = location.heading_at(offset).startswith("record")
+            labels = _labels(value, names)
+            if role := _PERSON_ROLE.match(value):
+                destinations = targets.get(key(role[2]), {})
+                add(index, offset, role[2], Candidate((Span(index, *role.span(1)),), "", 1, "filled"), destinations)
+            if key("Họ và tên") in by_name and (person := _PERSON_BIRTH.match(value)):
+                add(index, offset, "Họ và tên · sau Ông/Bà", Candidate((Span(index, *person.span(1)),), "", 1, "filled"),
+                    {key("Họ và tên"): 1})
+            if key("Ngày sinh") in by_name:
+                for birth in _BIRTH_YEAR.finditer(value):
+                    add(index, offset, "Sinh năm", Candidate((Span(index, *birth.span(1)),), "", 1, "filled",
+                                                       formatter_hint="year"), {key("Ngày sinh"): 1})
+            if SYSTEM_FIELDS.intersection(by_name):
+                for date in _DATE_PARTS.finditer(value):
+                    for component, label in (("day", "Ngày"), ("month", "Tháng"), ("year", "Năm")):
+                        if component in by_name:
+                            add(index, offset, label, Candidate((Span(index, *date.span(component)),), "", 1, "filled"),
+                                {component: 1})
+            for match in _DATE.finditer(value):
+                if key("Ngày sinh") in by_name and not value[:match.start()].strip() and not value[match.end():].strip(" \t.;"):
+                    long = Span(index, *match.span("date"))
+                    parts = tuple(Span(index, *match.span(part)) for part in ("day", "month", "year"))
+                    add(index, offset, "Sinh ngày · cụm ngày tháng", Candidate((long, *parts), "", mode="date"),
+                        {key("Ngày sinh"): 2})
+            for position, (label, start, end, colon) in enumerate(labels):
+                limit = labels[position + 1][1] if position + 1 < len(labels) else len(value)
+                rest = value[end:limit]
+                before_separator, separator, _ = rest.partition(";")
+                if separator and _FILL.fullmatch(before_separator):
+                    rest = before_separator
+                actual_label = value[start:end].rstrip(": ")
+                if blank := _FILL.fullmatch(rest):
+                    first, last = blank.span("blank")
+                    confidence = 0
+                    if position + 1 < len(labels) and not blank["blank"].strip():
+                        # Giữ dấu phân cách với nhãn kế tiếp. Một tab đơn có thể
+                        # chỉ là căn lề nên đề xuất chèn ngay trước nó.
+                        last = min(first + 1, last - 1) if "\t" in blank["blank"] else last - 1
+                        confidence = 1
+                    span = Span(index, end + first, end + last)
+                    prefix = " " if colon and not blank["lead"] else ""
+                    add(index, offset, actual_label, Candidate((span,), "", confidence, prefix=prefix), targets[label])
+                elif (location.adjacent is not None and value == location.text
+                      and not value[:start].strip() and not rest.strip()):
+                    other = location.adjacent
+                    span = Span(other, 0, len(locations[other].text))
+                    add(index, offset, actual_label, Candidate((span,), "", mode="cell"), targets[label])
+                elif colon and not rest.strip() and limit == len(value):
+                    span = Span(index, len(value), len(value))
+                    add(index, offset, actual_label, Candidate((span,), "", prefix="" if value[-1:].isspace() else " "),
+                        targets[label])
+                elif colon and (in_record or value[:start].strip()):
+                    boundary = _VALUE_BOUNDARY.search(rest)
+                    contents = rest[:boundary.start() if boundary else len(rest)]
+                    selected = contents.strip().rstrip(".")
+                    if selected and not re.match(r"[.·…_]{2,}", selected) and len(selected) <= 180 and not any(
+                        char in selected for char in "{}:"
+                    ):
+                        first = end + len(contents) - len(contents.lstrip())
+                        span = Span(index, first, first + len(selected))
+                        add(index, offset, actual_label, Candidate((span,), "", 1, "filled"), targets[label])
+            if (match := nearby.match(value)) and key(match[1]) not in targets:
+                if blank := _FILL.fullmatch(value[match.end():]):
+                    start, end = blank.span("blank")
+                    span = Span(index, match.end() + start, match.end() + end)
+                    destinations = dict.fromkeys(get_close_matches(key(match[1]), by_name, n=3, cutoff=0.75), 1)
+                    add(index, offset, match[1].strip(), Candidate((span,), "", prefix="" if blank["lead"] else " "), destinations)
     return {field: tuple(items) for field, items in result.items()}
 
 

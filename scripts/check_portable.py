@@ -18,7 +18,7 @@ from zipfile import ZipFile
 from docx import Document
 from pefile import PE, RESOURCE_TYPE
 
-from verify_release import EXE, verify_release
+from verify_release import EXE, update_name, verify_release
 
 
 def require(condition, message):
@@ -147,6 +147,8 @@ def _verify_diagnostics(report, **expected):
                        "storage": True, "write_lock": True, "validation": True, "word": True, "xlsx": True,
                        "all_records_xlsx": True, "multi_record": True, "template_studio": True, **expected}.items():
         require(result[key] == value, f"{report.stem}: {key} = {result[key]!r}, cần {value!r}.")
+    if tuple(map(int, result["version"].split("."))) >= (1, 6, 2):
+        require(result.get("studio_record_export") is True, f"{report.stem}: luồng Studio và xuất nhiều hồ sơ chưa đạt.")
     return result
 
 
@@ -290,9 +292,9 @@ def check_portable(archive, startup_runs=3):
         before = {"required": ["CCCD"], "validation": {"version": 1, "fields": rules}, "metadata": None}
         backup = workspace / "Backups" / "Template Studio" / name / "test.zip"
         backup.parent.mkdir(parents=True)
-        with ZipFile(backup, "w") as archive:
-            archive.writestr("template.docx", original_template)
-            archive.writestr("settings.json", json.dumps(before, ensure_ascii=False))
+        with ZipFile(backup, "w") as version_backup:
+            version_backup.writestr("template.docx", original_template)
+            version_backup.writestr("settings.json", json.dumps(before, ensure_ascii=False))
         save_template(selected_template, ["Thử gián đoạn"])
         staging = selected_template.with_name(".word-support-fixture.tmp")
         staging.write_bytes(b"staging")
@@ -308,12 +310,37 @@ def check_portable(archive, startup_runs=3):
         require(selected_template.read_bytes() == original_template and (workspace / "data.json").read_bytes() == raw,
                 "EXE không khôi phục đúng tài liệu và cấu hình.")
         require(not journal.exists() and not staging.exists(), "EXE để lại tệp tạm sau khi khôi phục.")
+        update_status = "NOT TESTED"
+        if tuple(map(int, version.split("."))) >= (1, 6, 2):
+            update_app = scratch / "Bản cập nhật riêng"
+            verify_release(archive.with_name(update_name(version)), update_app)
+            merge_name = "Nhóm thử/Mẫu nhiều hồ sơ.docx"
+            merge = workspace / "Templates" / merge_name
+            save_template(merge, ["record1.Họ và tên | upper", "record2.CCCD"])
+            merge_rules = {"record2.CCCD": {"kind": "digits", "parameters": ["12"]}}
+            upgrade = {
+                "records": [
+                    {"profile_id": str(1).zfill(32), "name": "Mẫu A", "values": {"Họ và tên": "Nguyễn An"}},
+                    {"profile_id": str(2).zfill(32), "name": "Mẫu B", "values": {"CCCD": "000000000022"}},
+                ],
+                "template_required_fields": {merge_name: ["record2.CCCD"]},
+                "template_validation": {merge_name: {"version": 1, "fields": merge_rules}},
+                "template_metadata": {merge_name: {"title": "Mẫu nhiều nguồn"}},
+            }
+            (workspace / "data.json").write_text(json.dumps(upgrade, ensure_ascii=False), encoding="utf-8")
+            preserved = {path: path.read_bytes() for path in (workspace / "data.json", merge, selected_template, backup)}
+            for run in ("update", "update-restart"):
+                diagnose(update_app / EXE, cwd, run, workspace=workspace, templates_adjacent=False, templates=2,
+                         records=2, active_validation_fields=1, data_error=False)
+            require(all(path.read_bytes() == payload for path, payload in preserved.items()),
+                    "Gói cập nhật đã sửa kho hồ sơ, biểu mẫu hoặc bản sao lưu.")
+            update_status = "PASSED"
     return {"version": version, "native_window_seconds": median(seconds for seconds, _ in samples),
             "working_set_bytes": int(median(working_sets)),
             "startup_samples": [{"seconds": seconds, "working_set_bytes": ram} for seconds, ram in samples],
             "windows_release": sys.getwindowsversion().build,
             "icon_sizes": icon_sizes, "native_window_icon": True,
-            "shortcut": "PASSED", "binary_tests": "PASSED"}
+            "shortcut": "PASSED", "binary_tests": "PASSED", "application_update": update_status}
 
 
 if __name__ == "__main__":

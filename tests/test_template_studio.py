@@ -13,7 +13,7 @@ from zipfile import ZipFile
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.enum.style import WD_STYLE_TYPE
-from docx.enum.text import WD_TAB_LEADER
+from docx.enum.text import WD_BREAK, WD_TAB_LEADER
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Inches, Pt, RGBColor
@@ -436,6 +436,54 @@ class TemplateStudioTests(unittest.TestCase):
             self.assertEqual({name for name in before.namelist() if before.read(name) != after.read(name)},
                              {"word/header1.xml", "word/footer1.xml"})
 
+    def test_record_mapping_preserves_word_breaks_and_disambiguates_groups(self):
+        doc = Document()
+        paragraph = doc.add_paragraph("Người thứ nhất\nHọ và tên: ")
+        paragraph.add_run("Mẫu ").bold = True
+        paragraph.add_run("An").italic = True
+        paragraph.add_run()._r.append(OxmlElement("w:cr"))
+        paragraph.add_run("CCCD: 000000000001").add_break(WD_BREAK.PAGE)
+        paragraph.add_run("Người thứ hai\nHọ và tên: Mẫu An\nNgày sinh: 02/02/2002")
+        doc.add_paragraph("Người thứ ba")
+        doc.add_paragraph("Họ và tên: ....")
+        doc.add_paragraph("Thông tin chung")
+        doc.add_paragraph("Họ và tên: ....")
+        doc.save(self.source)
+        snapshot = analyze(self.source)
+        fields = self._parse("[record1]\nHọ và tên\nCCCD\n[record2]\nHọ và tên\nNgày sinh | longday\n"
+                             "[record3]\nHọ và tên\n[Thông tin chung]\nHọ và tên")
+        candidates = find_candidates(snapshot, fields)
+        spans = [candidates[field][0].spans[0] for field in fields]
+        self.assertEqual([len(candidates[field]) for field in fields], [1] * len(fields))
+        self.assertEqual([span.paragraph for span in spans], [0, 0, 0, 0, 2, 4])
+        self.assertEqual([(snapshot.locations[span.paragraph].text[span.start:span.end]) for span in spans],
+                         ["Mẫu An", "000000000001", "Mẫu An", "02/02/2002", "....", "...."])
+        self.assertEqual(search_word(snapshot, "Mẫu An"), (spans[0], spans[2]))
+        self.assertFalse(word_hit_conflicts(snapshot, (spans[0], spans[2])))
+        crossing, = search_word(snapshot, "Mẫu An CCCD")
+        self.assertIn("dấu ngắt", word_hit_conflicts(snapshot, (crossing,))[crossing])
+        with self.assertRaisesRegex(ValueError, "không còn khớp"):
+            snapshot.locations[0].check(0, len(snapshot.locations[0].text) + 1)
+
+        edits = tuple(edit for field in fields for edit in create_edits(field, candidates[field][0]))
+        save_template(snapshot, edits, (), self.target)
+        saved = Document(self.target).paragraphs[0]
+        self.assertTrue(saved.runs[1].bold)
+        self.assertEqual(saved.runs[1].text, "{{record1.Họ và tên}}")
+        self.assertTrue(saved.runs[2].italic)
+        self.assertEqual([item.get(qn("w:type")) for item in saved._p.iter(qn("w:br"))],
+                         [None, "page", None, None])
+        self.assertEqual(len(list(saved._p.iter(qn("w:cr")))), 1)
+        self.assertIn("{{record2.Ngày sinh | longday}}", saved.text)
+        ambiguous = self._simple("Họ và tên: ....")
+        suggestions = find_candidates(ambiguous, fields)
+        self.assertEqual([suggestions[field][0].confidence for field in (fields[0], fields[2], fields[4], fields[5])],
+                         [1, 1, 1, 1])
+        old = self._simple("{{Thiếu dấu\n{{record2.Họ và tên}}")
+        intact, = (item for item in existing_occurrences(old, ()).values() if item.raw == "{{record2.Họ và tên}}")
+        self.assertTrue(intact.editable)
+        self.assertFalse(intact.message)
+
     def test_manual_existing_and_split_date(self):
         snapshot = self._simple("Sinh ngày .... tháng .... năm ........", "ABC {{Tên | lower}}")
         field, = self._parse("- Ngày sinh")
@@ -523,6 +571,109 @@ class TemplateStudioTests(unittest.TestCase):
             self.assertIn("{{Họ và tên | upper}}", [edit.value for edit in dialog.edits()])
             dialog.undo()
             self.assertIn("{{Họ và tên}}", [edit.value for edit in dialog.edits()])
+            app.processEvents()
+
+    def test_record_fields_create_edit_and_export_with_shared_word_coordinates(self):
+        from PySide6.QtCore import QSettings
+        from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
+        from src.ui_pyside.template_studio import TemplateStudioDialog
+        from src.ui_pyside.window import MainWindow
+
+        doc = Document()
+        doc.add_paragraph("Cán bộ: ....")
+        paragraph = doc.add_paragraph("Người thứ nhất\nHọ và tên: ")
+        paragraph.add_run("Mẫu ").bold = True
+        paragraph.add_run("Một").italic = True
+        paragraph.add_run("\nCCCD: 000000000001\nNgười thứ hai\nHọ và tên: Mẫu Hai\nNgày sinh: 02/02/2002")
+        doc.add_table(rows=1, cols=1).cell(0, 0).text = "Mẫu Hai / Mẫu Hai\n000000000002 / 000000000002"
+        doc.save(self.source)
+        before = self.source.read_bytes()
+        app = QApplication.instance() or QApplication([])
+        with (patch("src.services.storage_service.DATA_FILE", self.root / "records.json"),
+              patch("src.services.template_service.TEMPLATE_DIR", self.root),
+              patch("src.ui_pyside.template_studio.tpl_path", return_value=self.target),
+              patch("src.ui_pyside.template_studio.BACKUP_DIR", self.root / "backups"),
+              patch("src.ui_pyside.template_studio._group", return_value=""),
+              patch.object(QInputDialog, "getText", return_value=(self.target.stem, True)),
+              patch.object(TemplateStudioDialog, "_ask", return_value=True),
+              patch.object(TemplateStudioDialog, "_confirm_update", return_value=True),
+              patch.object(QMessageBox, "warning", side_effect=AssertionError("Unexpected warning"))):
+            window = MainWindow(QSettings(str(self.root / "settings.ini"), QSettings.Format.IniFormat))
+            self.addCleanup(window.executor.shutdown)
+            studio = TemplateStudioDialog(window)
+            self.assertTrue(studio.load_source(self.source))
+            studio.field_input.setPlainText("Cán bộ\n[record1]\nHọ và tên\nCCCD\n"
+                                           "[record2]\nHọ và tên\nNgày sinh | longday")
+            studio.analyze_fields()
+            studio.confirm()
+            studio.refresh_fields(("record1", "họ và tên"))
+            studio.view_mode.setCurrentIndex(0)
+            span, = search_word(studio.snapshot, "Mẫu Một")
+            studio.go_to_span(span)
+            studio.manual_button.click()
+            self.assertEqual(studio.positions.currentData().spans, (span,))
+            studio.source.setCurrentText("record2")
+            self.assertEqual(studio.tag.text(), "{{record2.Họ và tên}}")
+            self.assertEqual(studio.positions.currentData().spans, (span,))
+            studio.source.setCurrentText("record1")
+            studio.confirm()
+            studio.refresh_fields(("record1", "cccd"))
+            studio.confirm()
+            studio.refresh_fields(("record2", "ngày sinh"))
+            studio.confirm()
+            studio.refresh_fields(("record2", "họ và tên"))
+            studio.word_search.setText("Mẫu Hai")
+            studio.find_text()
+            studio._choose_hits("all")
+            studio.manual_button.click()
+            self.assertEqual(studio.confirm_button.text(), "Ánh xạ 3 vị trí")
+            studio.confirm()
+            self.assertEqual(studio.preview.toPlainText().count("{{record2.Họ và tên}}"), 3)
+            studio.undo()
+            self.assertNotIn("{{record2.Họ và tên}}", studio.preview.toPlainText())
+            studio.redo()
+            studio.save()
+            self.assertEqual(self.source.read_bytes(), before)
+            self.assertEqual(studio.saved_name, self.target.name)
+
+            editor = TemplateStudioDialog(window, self.target.name)
+            self.assertTrue(editor.load_source(self.target))
+            editor.field_input.setPlainText("[record2]\nCCCD")
+            editor.analyze_fields()
+            editor.refresh_fields(("record2", "cccd"))
+            editor.word_search.setText("000000000002")
+            editor.find_text()
+            editor._choose_hits("all")
+            editor.manual_button.click()
+            editor.confirm()
+            self.assertEqual(editor.preview.toPlainText().count("{{record2.CCCD}}"), 2)
+            editor.undo()
+            self.assertNotIn("{{record2.CCCD}}", editor.preview.toPlainText())
+            editor.redo()
+            editor.save()
+            reopened = analyze(self.target)
+            self.assertEqual(reopened.report.record_fields, (("record1", ("Họ và tên", "CCCD")),
+                                                             ("record2", ("Họ và tên", "Ngày sinh", "CCCD"))))
+            output = self.root / "output"
+            output.mkdir()
+            records = {
+                "record1": RecordSource.snapshot({"profile_id": "fixture1", "name": "fixture 1", "values": {
+                    "Họ và tên": "An thử", "CCCD": "000000000011"
+                }}),
+                "record2": RecordSource.snapshot({"profile_id": "fixture2", "name": "fixture 2", "values": {
+                    "Họ và tên": "Bình thử", "CCCD": "000000000022", "Ngày sinh": "02/02/2002"
+                }}),
+            }
+            row, = export_batch([self.target.name], {"Cán bộ": "Cán bộ thử"}, "Minh họa", output, {},
+                                record_bindings={self.target.name: records})
+            self.assertTrue(row.path, row.error)
+            filled = Document(row.path)
+            self.assertEqual(filled.paragraphs[0].text, "Cán bộ: Cán bộ thử")
+            self.assertIn("Họ và tên: An thử\nCCCD: 000000000011", filled.paragraphs[1].text)
+            self.assertIn("Họ và tên: Bình thử\nNgày sinh: ngày 02 tháng 02 năm 2002", filled.paragraphs[1].text)
+            self.assertEqual(filled.tables[0].cell(0, 0).text, "Bình thử / Bình thử\n000000000022 / 000000000022")
+            matched_run, = (run for run in filled.paragraphs[1].runs if "An thử" in run.text)
+            self.assertTrue(matched_run.bold)
             app.processEvents()
 
     def test_search_mapping_workflow_create_save_reopen_and_edit(self):
@@ -724,6 +875,143 @@ class TemplateStudioTests(unittest.TestCase):
             self.assertIn("đã thay đổi", studio.feedback.text())
             studio.done(0)
             app.processEvents()
+
+    def test_bulk_mapping_scopes_identical_hits_and_owns_the_actual_record(self):
+        from PySide6.QtCore import QSettings
+        from PySide6.QtWidgets import QApplication
+        from src.ui_pyside.template_studio import TemplateStudioDialog
+        from src.ui_pyside.window import MainWindow
+
+        self._simple("Người thứ nhất", *["Mẫu trùng"] * 5, "Người thứ hai", *["Mẫu trùng"] * 5)
+        app = QApplication.instance() or QApplication([])
+        with (patch("src.services.storage_service.DATA_FILE", self.root / "records.json"),
+              patch.object(TemplateStudioDialog, "_ask", return_value=True),
+              patch("src.ui_pyside.template_studio.show_report", return_value=True)):
+            window = MainWindow(QSettings(str(self.root / "settings.ini"), QSettings.Format.IniFormat))
+            self.addCleanup(window.executor.shutdown)
+            studio = TemplateStudioDialog(window)
+            self.assertTrue(studio.load_source(self.source))
+            studio.field_input.setPlainText("[record1]\nHọ và tên\n[record2]\nHọ và tên")
+            studio.analyze_fields()
+            studio.word_search.setText("Mẫu trùng")
+            studio.find_text()
+            self.assertEqual(len(studio.word_hits), 10)
+            studio._choose_hits("all")
+            studio.manual_button.click()
+            self.assertEqual(studio.confirm_button.text(), "Ánh xạ 5 vị trí")
+            studio.source.setCurrentText("record2")
+            studio.confirm()
+            self.assertEqual(studio.confirmed[0].owner, ("record2", "họ và tên"))
+            self.assertEqual(tuple(edit.span.paragraph for edit in studio.edits()), (7, 8, 9, 10, 11))
+            self.assertEqual(studio._unresolved(studio._report()), ["record1.Họ và tên"])
+
+            studio.refresh_fields(("record1", "họ và tên"))
+            studio._choose_hits("all")
+            studio.manual_button.click()
+            studio.confirm()
+            self.assertEqual(tuple(edit.span.paragraph for edit in studio.edits()[5:]), (1, 2, 3, 4, 5))
+            studio.undo()
+            self.assertEqual(len(studio.edits()), 5)
+            studio.undo()
+            self.assertFalse(studio.edits())
+            studio.redo()
+            studio.redo()
+            studio.analyze_fields()
+            self.assertEqual(studio.preview.toPlainText().count("{{record1.Họ và tên}}"), 5)
+            self.assertEqual(studio.preview.toPlainText().count("{{record2.Họ và tên}}"), 5)
+
+            studio.refresh_fields(("record1", "họ và tên"))
+            studio.source.setCurrentText("record2")
+            studio.confirm()
+            studio.undo()
+            self.assertEqual(studio.preview.toPlainText().count("{{record1.Họ và tên}}"), 5)
+            studio.field_input.setPlainText("[record2]\nHọ và tên")
+            studio.analyze_fields()
+            studio.redo()
+            self.assertEqual(studio.preview.toPlainText().count("{{record2.Họ và tên}}"), 10)
+
+            self._simple("Người thứ nhất", *["Mẫu trùng"] * 10)
+            self.assertTrue(studio.load_source(self.source))
+            self.assertFalse(studio.edits())
+            studio.field_input.setPlainText("[record1]\nHọ và tên")
+            studio.analyze_fields()
+            studio.word_search.setText("Mẫu trùng")
+            studio.find_text()
+            studio._choose_hits("all")
+            studio.manual_button.click()
+            studio.confirm()
+            self.assertEqual(studio.preview.toPlainText().count("{{record1.Họ và tên}}"), 10)
+            studio.done(0)
+            app.processEvents()
+
+    def test_create_mode_trials_a_multi_record_template_before_saving(self):
+        from PySide6.QtCore import QSettings
+        from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QLineEdit
+        from src.ui_pyside.template_studio import TemplateStudioDialog
+        from src.ui_pyside.window import MainWindow
+
+        self._simple("{{Cán bộ}} · {{record1.Họ và tên | upper}} · {{record2.Họ và tên}}")
+        output = self.root / "trial.docx"
+        before = self.source.read_bytes()
+        app = QApplication.instance() or QApplication([])
+        with patch("src.services.storage_service.DATA_FILE", self.root / "records.json"):
+            window = MainWindow(QSettings(str(self.root / "settings.ini"), QSettings.Format.IniFormat))
+        self.addCleanup(window.executor.shutdown)
+        studio = TemplateStudioDialog(window)
+        self.assertTrue(studio.load_source(self.source))
+        execute = QDialog.exec
+
+        def input_data(dialog):
+            if dialog.windowTitle() != "Dữ liệu mẫu để xuất thử":
+                return execute(dialog)
+            for entry, value in zip(dialog.findChildren(QLineEdit), ("Cán bộ thử", "An", "Bình"), strict=True):
+                entry.setText(value)
+            return QDialog.DialogCode.Accepted
+
+        with (patch.object(QDialog, "exec", input_data),
+              patch.object(QFileDialog, "getSaveFileName", return_value=(str(output), "")),
+              patch("src.ui_pyside.template_studio.open_path")):
+            studio.trial()
+        self.assertEqual(Document(output).paragraphs[0].text, "Cán bộ thử · AN · Bình")
+        self.assertEqual(self.source.read_bytes(), before)
+        studio.done(0)
+        app.processEvents()
+
+    def test_record_mapping_preserves_xml_comments(self):
+        from lxml.etree import Comment
+
+        doc = Document()
+        paragraph = doc.add_paragraph("Họ và tên: Mẫu ")
+        paragraph._p.append(Comment("ghi chú XML"))
+        paragraph.add_run("thử")
+        doc.save(self.source)
+        snapshot = analyze(self.source)
+        span, = search_word(snapshot, "Mẫu thử")
+        self.assertFalse(word_hit_conflicts(snapshot, (span,)))
+        candidate = Candidate((span,), "Tìm kiếm", mode="search")
+        save_template(snapshot, create_edits(Field("Họ và tên", "record2"), candidate), (), self.target)
+        self.assertIn("<!--ghi chú XML-->", Document(self.target).paragraphs[0]._p.xml)
+
+    def test_placeholder_guard_preserves_all_overlap_boundaries(self):
+        snapshot = self._simple("A {{record1.CCCD}} B {{record2.CCCD}} C {{Thiếu dấu\n"
+                                "D record3.CCCD}} E {{record4.CCCD}}")
+        location = snapshot.locations[0]
+        for start in range(len(location.text) + 1):
+            for end in range(start, len(location.text) + 1):
+                if "\n" in location.text[start:end]:
+                    continue
+                overlapping = next((tag for tag in location.tags if start < tag[1] and tag[0] < end), None)
+                for existing in (False, True):
+                    exact = overlapping is not None and overlapping[:2] == (start, end)
+                    expected = (exact if existing else not overlapping and not set("{}").intersection(
+                        location.text[start:end]
+                    ))
+                    try:
+                        location.check(start, end, existing=existing)
+                    except ValueError:
+                        self.assertFalse(expected, (start, end, existing, overlapping))
+                    else:
+                        self.assertTrue(expected, (start, end, existing, overlapping))
 
     def test_qt_catalog_checkboxes_keep_selection_and_add_to_correct_sources(self):
         from PySide6.QtCore import QSettings, Qt

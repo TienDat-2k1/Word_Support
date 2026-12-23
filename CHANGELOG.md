@@ -1,5 +1,13 @@
 # Ghi chú phát hành Word Support
 
+## 1.6.2
+
+- Ánh xạ trường thông tin chung và nhiều hồ sơ trong các đoạn Word có dấu ngắt dòng. Giữ dấu ngắt, định dạng và cấu trúc Word khi thay placeholder.
+- Giới hạn thao tác chọn tất cả theo nhóm record đã nhận diện, giữ đúng namespace khi đổi nguồn, hoàn tác và làm lại.
+- Sửa xuất thử trước khi lưu trong Create Mode và số trường thiếu của hồ sơ có giá trị mặc định.
+- Tăng tốc kiểm tra xung đột khi ánh xạ nhiều vị trí và kiểm tra biểu thức lặp khi xuất Word.
+- Kiểm tra xuyên suốt Create Mode, Edit Mode, lựa chọn hồ sơ và xuất Word trong bản Windows Portable.
+
 ## 1.6.1
 
 - Nhấn Tab để điền mục đang chọn trong danh sách gợi ý của trường hồ sơ. Nếu chưa chọn mục nào, dùng gợi ý đầu tiên.
