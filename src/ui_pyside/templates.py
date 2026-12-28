@@ -323,7 +323,7 @@ class TemplateDetailsDialog(QDialog):
         if self.window._validate_templates([self.name]):
             self.refresh()
 
-    def edit(self):
+    def edit(self, *, issue=None):
         from src.ui_pyside.template_studio import TemplateStudioDialog
 
         window, name = self.window, self.name
@@ -342,7 +342,7 @@ class TemplateDetailsDialog(QDialog):
         try:
             item = self.issues.currentItem()
             if dialog.load_source(path):
-                dialog.focus_issue(item.data(Qt.ItemDataRole.UserRole) if item else None)
+                dialog.focus_issue(issue if issue is not None else item.data(Qt.ItemDataRole.UserRole) if item else None)
                 dialog.exec()
         finally:
             studios.pop(name, None)

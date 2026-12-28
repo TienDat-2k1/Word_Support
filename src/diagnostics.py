@@ -52,6 +52,47 @@ def _storage(work):
     return {"storage": persisted, "write_lock": locked, "validation": validation}
 
 
+def _identifier_import(work, window):
+    from openpyxl import Workbook
+    from src.services.import_service import build_records, xlsx_source_mapping
+    from src.ui_pyside.import_dialog import ImportDialog
+
+    store = Store(work / "import-check.json")
+    field = "Mã hồ sơ"
+    for code in ("0007", "7", "0007"):
+        store.save_record({"name": "Hồ sơ thử", "values": {field: code}})
+    path = work / "import-check.xlsx"
+    book = Workbook()
+    try:
+        sheet = book.active
+        sheet.append([field, "Ghi chú"])
+        sheet.append([7, "Đã đối chiếu"])
+        sheet["A2"].number_format = "0000"
+        book.save(path)
+    finally:
+        book.close()
+    table = read_table(path)
+    mapping = {0: field, 1: "Ghi chú"}
+    result = build_records(table, mapping.values(), mapping)
+    dialog = ImportDialog(window, result, store.records, store.revision, path.name, identifier=field)
+    try:
+        plan = dialog.model.plan
+        if dialog.confirm.isEnabled() or plan[0].candidates != (0, 2):
+            return False
+        dialog.model.matcher.choose(0, 2)
+        dialog.model.replan()
+        if not dialog.confirm.isEnabled():
+            return False
+        dialog.accept()
+        outcome = store.commit_import(dialog.batch, {}, (), xlsx_source_mapping(table, mapping))
+    finally:
+        dialog.deleteLater()
+    records = Store(store.path).records
+    return (outcome["updated_indices"] == [2] and "Ghi chú" not in records[0]["values"]
+            and records[1]["values"][field] == "7"
+            and records[2]["values"] == {field: "0007", "Ghi chú": "Đã đối chiếu"})
+
+
 def _documents(work):
     doc = Document()
     paragraph = doc.add_paragraph()
@@ -167,6 +208,7 @@ def _studio_record_export(work, window):
     from src.services.template_studio_transaction import TemplateSave
     from src.ui_pyside.multi_record import MultiRecordDialog
     from src.ui_pyside.template_studio import TemplateStudioDialog
+    from src.utils.file_utils import file_digest
 
     root = work / "Kiểm tra hồ sơ nhiều người"
     library = root / "Templates"
@@ -233,20 +275,26 @@ def _studio_record_export(work, window):
         name = target.name
         required = reopened.active_validation()
         values = {"Cán bộ": "Lê Thử"}
-        selector = MultiRecordDialog(window, {name: report}, required, values, (), None, reopened,
-                                     None, None, frozenset())
-        for index, profile in enumerate(reopened.record_sources(), 1):
-            selector._assign(f"record{index}", profile["profile_id"])
+        with target.open("rb") as stream:
+            digest = file_digest(stream)
+        profiles = reopened.record_sources()
+        choices = {f"record{index}": profile["profile_id"] for index, profile in enumerate(profiles, 1)}
+        reopened.save_composition_session({"templates": {name: digest}, "bindings": {name: choices},
+                                           "current_profile_id": None})
+        resumed = Store(store.path)
+        selector = MultiRecordDialog(window, {name: report}, required, values, (), None, resumed,
+                                     None, None, frozenset(), initial_bindings=resumed.composition_session["bindings"])
         if not selector._check(continuing=True):
             return False
         previous_library = template_service.TEMPLATE_DIR
         try:
             template_service.TEMPLATE_DIR = library
             result, = export_batch([name], values, "Kiểm tra", root, {}, required,
-                                   record_bindings=selector.result_bindings)
+                                   record_bindings=selector.result_bindings,
+                                   template_versions=resumed.composition_session["templates"])
         finally:
             template_service.TEMPLATE_DIR = previous_library
-        if not result.path:
+        if not result.path or result.template_digest != digest:
             return False
         output = Document(result.path)
         return (source.read_bytes() == original
@@ -290,7 +338,9 @@ def write_diagnostics(path, window, app, created_templates):
         result["multi_record"] = _multi_record(work)
         result["template_studio"] = _template_studio(work, window)
         result["studio_record_export"] = _studio_record_export(work, window)
+        result["identifier_import"] = _identifier_import(work, window)
     with path.open("x", encoding="utf-8") as stream:
         json.dump(result, stream, ensure_ascii=False, indent=2)
     return all(result[key] for key in ("catalog_loaded", "storage", "write_lock", "validation", "word", "xlsx",
-                                       "all_records_xlsx", "multi_record", "template_studio", "studio_record_export"))
+                                       "all_records_xlsx", "multi_record", "template_studio", "studio_record_export",
+                                       "identifier_import"))

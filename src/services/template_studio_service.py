@@ -25,7 +25,7 @@ from src.services.template_studio_document import (
 from src.services.template_validation_service import TemplateReport, bind_report, inspect_document
 from src.services.word_input_service import WordInput, inspect_input, prepare_document, source_revision
 from src.utils.date_utils import is_date_field
-from src.utils.file_utils import validate_office_archive, write_lock
+from src.utils.file_utils import MAX_OFFICE_BYTES, validate_office_archive, write_lock
 from src.utils.text_utils import fold
 
 
@@ -737,19 +737,41 @@ def recovery_snapshot(path, *, task=None):
     return Snapshot(source, payload, sha256(payload).hexdigest(), (), (), report, source_revision(source), "")
 
 
-def restore_template(original, version, backup_dir, backup_settings, save_settings, *, make_transaction=None, task=None):
+def _read_template_version(version, backup_dir):
     directory = Path(backup_dir).resolve()
     version = Path(version).resolve()
     if version.parent != directory or version.suffix != ".zip":
         raise ValueError("Bản sao lưu không thuộc biểu mẫu này.")
     with ZipFile(version) as archive:
+        if (archive.getinfo("template.docx").file_size > MAX_OFFICE_BYTES
+                or archive.getinfo("settings.json").file_size > 16 * 1024 * 1024):
+            raise ValueError("Bản sao lưu biểu mẫu vượt giới hạn kích thước.")
         payload = archive.read("template.docx")
         settings = json.loads(archive.read("settings.json"))
-    validate_office_archive(BytesIO(payload))
-    open_snapshot(payload)
     if not isinstance(settings, dict) or settings.keys() != {"required", "validation", "metadata"}:
         raise ValueError("Cấu hình bản sao lưu không hợp lệ.")
-    _commit_template(original.source, payload, original, directory, backup_settings,
+    required = settings["required"]
+    if required is not None and (not isinstance(required, list) or not all(isinstance(field, str) for field in required)):
+        raise ValueError("Cấu hình bản sao lưu không hợp lệ.")
+    validate_office_archive(BytesIO(payload))
+    return payload, settings
+
+
+def preview_template_version(version, backup_dir, declared, *, task=None):
+    payload, settings = _read_template_version(version, backup_dir)
+    if task:
+        task.checkpoint()
+    report = inspect_document(open_snapshot(payload), declared=declared)
+    return sha256(payload).hexdigest(), settings, report
+
+
+def restore_template(original, version, backup_dir, backup_settings, save_settings, *, make_transaction=None,
+                     expected_version=None, task=None):
+    payload, settings = _read_template_version(version, backup_dir)
+    if expected_version is not None and (sha256(payload).hexdigest(), settings) != expected_version:
+        raise ValueError("Bản sao lưu đã thay đổi sau khi xem trước. Hãy chọn lại phiên bản.")
+    open_snapshot(payload)
+    _commit_template(original.source, payload, original, Path(backup_dir).resolve(), backup_settings,
                      (lambda: save_settings(settings)) if save_settings else None,
                      transaction=make_transaction(settings) if make_transaction else None, task=task)
     return True

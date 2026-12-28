@@ -59,14 +59,32 @@ Nếu đã xóa một thẻ khỏi mẫu, mở lại bảng cấu hình để xe
 
 Dùng **Bộ mẫu → Sửa bộ đang chọn…** để đổi tên, thay mẫu hoặc sắp xếp lại. Khi tạo hoặc sửa bộ, nhập tên mẫu hoặc tên nhóm vào ô tìm kiếm để lọc danh sách mẫu có thể thêm. Có thể gõ tiếng Việt có dấu hoặc không dấu. **Xóa bộ đang chọn…** chỉ xóa cấu hình bộ. Nếu đổi ô tick sau khi chọn một bộ, ứng dụng chuyển sang **Chọn mẫu thủ công** và giữ bộ đã lưu. Nếu tệp trong bộ đã bị xóa, đổi tên hoặc chuyển nhóm, hãy sửa danh sách mẫu của bộ trước khi xuất.
 
+### Kiểm tra cả lô trước khi xuất
+
+Bấm **Xuất Word** để xem trạng thái của từng mẫu đã chọn. Chọn một dòng vấn đề để mở biểu mẫu tại vị trí lỗi, sửa trường hồ sơ hoặc chọn lại nguồn cho vai trò tương ứng. Ứng dụng kiểm tra lại các mẫu bị ảnh hưởng sau khi sửa. Nếu đã chỉnh tệp từ Word, dùng **Kiểm tra lại mẫu đang chọn**.
+
+Bấm **Xuất … mẫu đã đạt** để ghi các mẫu có thể xuất. Muốn xuất mẫu còn ô tùy chọn trống, bật **Cho phép để trống trường tùy chọn**. Các mẫu bị bỏ qua được ghi kèm lý do trong kết quả.
+
+### Lưu phiên soạn hồ sơ
+
+1. Chọn các biểu mẫu theo thứ tự cần xuất. Nếu đang nhập thông tin chung, lưu hồ sơ hiện tại.
+2. Mở **Hồ sơ → Phiên soạn hồ sơ → Lưu phiên…**. Với mẫu nhiều hồ sơ, chọn nguồn cho từng vai trò rồi bấm **Lưu phiên**. Có thể để trống vai trò cần bổ sung sau.
+3. Dùng **Mở phiên đã lưu…** để tiếp tục và **Xuất Word** để kiểm tra các vai trò trước khi ghi tài liệu. Nếu một mẫu đã đổi nội dung, hãy kiểm tra lại và chọn nguồn cho mẫu đó.
+
+Mỗi kho giữ một phiên gần nhất. Phiên lưu tham chiếu theo ID hồ sơ, nên khi mở lại sẽ dùng dữ liệu hồ sơ hiện có. Bản sao lưu dữ liệu chứa phiên đã lưu. **Đóng phiên** ngừng dùng thứ tự và vai trò của phiên trong cửa sổ đang mở.
+
+Trong chi tiết kết quả xuất Word, mã SHA-256 xác định nội dung tệp mẫu đã dùng. Để đối chiếu với mẫu cũ, mở mẫu trong Template Studio, chọn **Khôi phục phiên bản** và xem mã của bản sao trước khi xác nhận.
+
 ## 4. Nhập nhiều hồ sơ từ Excel hoặc CSV
 
 1. Thêm ít nhất một biểu mẫu có trường cần nhập. Chọn **Hồ sơ → Tạo tệp Excel mẫu…** nếu cần bảng với các tiêu đề sẵn. Nếu dùng Excel, đặt dữ liệu trên trang tính đầu tiên và đặt cột mã có số 0 ở đầu ở định dạng **Văn bản**.
 2. Chọn **Nhập Excel/CSV…** hoặc `Ctrl+I`, rồi chọn tệp.
-3. Đối chiếu cách ghép từng cột với trường của biểu mẫu. Ở màn hình xem trước, chọn những dòng cần nhập và cách xử lý hồ sơ trùng tên. Nếu có **Báo cáo dòng/cột**, dùng số dòng và địa chỉ cột để tìm ô cần sửa.
+3. Kiểm tra cách ghép cột. Trong bản xem trước, dùng **Đối chiếu theo** để chọn cột mã hoặc giữ **Tên hồ sơ** và chọn cách xử lý trùng tên. Bảng cho biết từng dòng sẽ thêm mới, cập nhật hay cần xử lý. Khi nhiều hồ sơ khớp mã, chọn dòng rồi bấm **Chọn hồ sơ khớp…**.
 4. Xác nhận số dòng cần áp dụng. Ứng dụng tạo bản sao JSON trước khi ghi. Nếu bảng vượt phạm vi xem trước, chia tệp hoặc xác nhận chỉ nhập phần đã xem.
 
 Mỗi lượt đọc tối đa **5.000 dòng dữ liệu** và **256 cột**. Excel quét tối đa 20.000 dòng vật lý trên trang tính đầu tiên. CSV tối đa 16 MiB. Nếu ứng dụng báo dữ liệu đã thay đổi sau khi xem trước, mở lại và kiểm tra lại lô nhập trước khi xác nhận.
+
+Mã được so khớp theo đúng ký tự, kể cả số 0 ở đầu. Excel có thể lưu mã dạng văn bản hoặc hiển thị số bằng mẫu định dạng toàn số 0 như `0000`. Với ô số không có mẫu định dạng đó, mã trống hoặc mã xuất hiện ở nhiều dòng đang chọn, sửa dữ liệu hay bỏ chọn dòng trước khi xác nhận. Mã mới trùng tên hồ sơ được thêm với tên có hậu tố, còn cập nhật theo mã giữ tên của hồ sơ hiện có.
 
 ### Xuất các chỉnh sửa về Excel
 

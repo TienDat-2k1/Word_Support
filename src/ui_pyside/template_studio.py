@@ -34,7 +34,7 @@ from src.services.template_studio_service import (
     DEFAULT_ALIASES, Candidate, Edit, Field, analyze, create_edits, existing_fields,
     existing_occurrences, field_list_groups, find_candidates, key, mapping_value_warning, occurrence_placeholder,
     parse_fields, prepare_template,
-    export_trial, list_template_versions, publish_template, recovery_snapshot, restore_template,
+    export_trial, list_template_versions, preview_template_version, publish_template, recovery_snapshot, restore_template,
     WordSearchIndex, partition_word_hits, prepare_word_mapping, record_name, source_unchanged, word_hit_conflicts,
 )
 from src.services.word_input_service import inspect_input, source_revision
@@ -946,12 +946,27 @@ class TemplateStudioDialog(QDialog):
         names = [f"{path.stem[:8]} {path.stem[9:11]}:{path.stem[11:13]}:{path.stem[13:15]} · {path.stem[16:]}"
                  for path in versions]
         name, ok = QInputDialog.getItem(self, "Khôi phục phiên bản", "Phiên bản sao lưu", names, editable=False)
-        if not ok or not self._ask("Khôi phục tài liệu và cấu hình của phiên bản đã chọn? Bản nháp sẽ bị bỏ."):
+        if not ok:
+            return
+        version = versions[names.index(name)]
+        preview = self._task("Đang đọc phiên bản…", preview_template_version, version, self._version_dir(), self.declared)
+        if preview is None:
+            return
+        digest, settings, report = preview
+        lines = [name, f"Mã SHA-256 của mẫu Word · {digest}",
+                 f"Trường bắt buộc đã lưu · {', '.join(settings['required'] or ()) or 'Chưa cấu hình'}"]
+        lines.extend(f"{issue.location} — {issue.message}" for issue in report.errors)
+        absent = set(settings["required"] or ()) - set(report.scoped_fields)
+        if absent:
+            lines.append("Trường bắt buộc không có trong mẫu · " + ", ".join(sorted(absent)))
+        if not show_report(self, "Xem trước phiên bản khôi phục",
+                           "\n\n".join(lines) + "\n\nKhôi phục tài liệu và cấu hình sẽ bỏ bản nháp hiện tại.",
+                           confirm=True, confirm_text="Khôi phục"):
             return
         transaction = partial(TemplateSave, self.window.store, self.template_name, self.saved_settings)
-        restore = partial(restore_template, make_transaction=transaction)
-        restored = self._task("Đang khôi phục biểu mẫu…", restore, self.original,
-                              versions[names.index(name)], self._version_dir(), self.saved_settings, None)
+        restore = partial(restore_template, make_transaction=transaction, expected_version=(digest, settings))
+        restored = self._task("Đang khôi phục biểu mẫu…", restore, self.original, version,
+                              self._version_dir(), self.saved_settings, None)
         if restored:
             self.template_saved.emit(self.template_name)
             self.load_source(tpl_path(self.template_name), after_save=True)

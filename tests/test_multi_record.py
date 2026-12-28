@@ -254,6 +254,7 @@ class MultiRecordTests(unittest.TestCase):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         from PySide6.QtCore import QSettings
         from PySide6.QtWidgets import QApplication, QDialog
+        from src.ui_pyside.export_dialog import BatchPreflightDialog
         from src.ui_pyside.multi_record import MultiRecordDialog, ProfilePicker
         from src.ui_pyside.window import MainWindow
 
@@ -287,7 +288,13 @@ class MultiRecordTests(unittest.TestCase):
             dialog.accept()
             return dialog.result()
 
+        def approve(batch):
+            batch._choose_sources(name)
+            batch.accept()
+            return batch.result()
+
         with (patch.object(MultiRecordDialog, "exec", select),
+              patch.object(BatchPreflightDialog, "exec", approve),
               patch("src.ui_pyside.window.QFileDialog.getExistingDirectory", return_value=str(self.output)),
               patch.object(window, "_show_export_results", return_value=[])):
             window.export()
@@ -300,6 +307,201 @@ class MultiRecordTests(unittest.TestCase):
         self.assertEqual(window.record_index, 0)
         window.hide()
         window.deleteLater()
+
+    def test_composition_resumes_three_templates_with_distinct_profiles_after_restore(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtCore import QSettings
+        from PySide6.QtWidgets import QApplication
+        from src.services.backup_service import create_backup, preview_backup, restore_backup
+        from src.ui_pyside.export_dialog import BatchPreflightDialog
+        from src.ui_pyside.multi_record import MultiRecordDialog
+        from src.ui_pyside.window import MainWindow
+
+        app = QApplication.instance() or QApplication([])
+        order = ["C.docx", "A.docx", "B.docx"]
+        for path in order:
+            self.template("{{record2.Ngày sinh | iso}} / {{record1.Ngày sinh | iso}}").save(self.root / path)
+        first, second = (self.sources[slot].profile_id for slot in ("record1", "record2"))
+        choices = {"record1": first, "record2": second}
+        self.store.save_template_sets({"Bộ thử": order}, "")
+
+        def make_window(store, name):
+            with patch("src.ui_pyside.window.Store", return_value=store):
+                window = MainWindow(QSettings(str(self.root / name), QSettings.Format.IniFormat))
+            self.addCleanup(window.executor.shutdown)
+            return window
+
+        window = make_window(self.store, "first.ini")
+        window.refresh_templates()
+        window.set_combo.setCurrentIndex(window.set_combo.findData("Bộ thử"))
+        window._load_draft(0)
+
+        def save_roles(dialog):
+            self.assertTrue(dialog.save_session)
+            for path in order:
+                self.assertEqual(dialog.bindings[path], {"record1": first})
+                dialog.templates.setCurrentText(path)
+                dialog._assign("record2", second)
+            dialog.accept()
+            return dialog.result()
+
+        with patch.object(MultiRecordDialog, "exec", save_roles):
+            window._save_composition()
+        self.assertEqual(window.selected_templates(), order)
+        window.close()
+
+        # Tạo kho có cùng bố cục với ứng dụng để kiểm tra sao lưu và phục hồi.
+        template_dir = self.root / "Templates"
+        template_dir.mkdir()
+        for path in order:
+            (self.root / path).replace(template_dir / path)
+        archive = self.root / "test.wsbackup"
+        create_backup(self.root, archive)
+        restored_dir = self.root / "restored"
+        restore_backup(archive, restored_dir, preview_backup(archive))
+        restored_store = Store(restored_dir / "data.json")
+        self.assertEqual(restored_store.composition_session["bindings"], dict.fromkeys(order, choices))
+        resumed = make_window(restored_store, "second.ini")
+
+        def confirm_roles(dialog):
+            self.assertEqual(dialog.assignments, dict.fromkeys(order, choices))
+            dialog.accept()
+            return dialog.result()
+
+        with patch.object(template_service, "TEMPLATE_DIR", restored_dir / "Templates"):
+            resumed.open_composition_action.trigger()
+            self.assertEqual(resumed.selected_templates(), order)
+            self.assertEqual(resumed.record_index, 0)
+            with (patch.object(BatchPreflightDialog, "exec", confirm_roles),
+                  patch("src.ui_pyside.window.QFileDialog.getExistingDirectory", return_value=str(self.output)),
+                  patch.object(resumed, "_show_export_results", return_value=[]) as results):
+                resumed.export()
+            exported = results.call_args.args[0]
+            self.assertEqual([row.name for row in exported], order)
+            for row in exported:
+                self.assertEqual(Document(row.path).paragraphs[0].text, "1998-08-15 / 2001-03-05")
+                self.assertEqual(row.template_digest, restored_store.composition_session["templates"][row.name])
+
+            restored_store.delete_record(2)
+            self.template("{{record2.Ngày sinh}}").save(restored_dir / "Templates" / "C.docx")
+            (restored_dir / "Templates" / "B.docx").unlink()
+            with patch("src.ui_pyside.window.show_report") as notice:
+                resumed._open_composition()
+            self.assertEqual(resumed.selected_templates(), ["C.docx", "A.docx"])
+            self.assertIn("C.docx — Mẫu đã thay đổi", notice.call_args.args[2])
+            self.assertIn("A.docx · Record2 — Hồ sơ đã bị xóa", notice.call_args.args[2])
+            self.assertIn("B.docx — Thiếu tệp", notice.call_args.args[2])
+            digests = template_service.template_digests(resumed.selected_templates())
+            self.assertEqual(resumed._saved_role_choices(digests), {"C.docx": {}, "A.docx": choices})
+            self.template("Mẫu thay đổi lần nữa").save(restored_dir / "Templates" / "C.docx")
+            stale = export_batch(["C.docx"], {}, "Kiểm thử", self.output, {}, template_versions=digests)[0]
+            self.assertIsNone(stale.path)
+            self.assertIn("đã thay đổi", stale.error)
+        resumed.close()
+        app.processEvents()
+
+    def test_batch_preflight_repairs_all_three_problem_types_before_export(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtCore import QSettings
+        from PySide6.QtWidgets import QApplication, QInputDialog
+        from src.ui_pyside.export_dialog import BatchPreflightDialog
+        from src.ui_pyside.multi_record import MultiRecordDialog
+        from src.ui_pyside.templates import TemplateDetailsDialog
+        from src.ui_pyside.window import MainWindow
+
+        app = QApplication.instance() or QApplication([])
+        syntax, required, merge = ("A - Lỗi.docx", "B - Thiếu.docx", "C - Nguồn.docx")
+        ready = [f"D{i}.docx" for i in range(7)]
+        names = [syntax, required, merge, *ready]
+        for path in ready:
+            self.template("{{Họ và tên}}").save(self.root / path)
+        self.template("{{Họ và tên}").save(self.root / syntax)
+        self.template("{{Mã kiểm tra}}").save(self.root / required)
+        self.template("{{record1.Ngày sinh | iso}} · {{record2.Ngày sinh | iso}}").save(self.root / merge)
+        self.store.save_template_validation(required, ["Mã kiểm tra"], {})
+        first, second = (self.sources[role].profile_id for role in ("record1", "record2"))
+        with patch("src.ui_pyside.window.Store", return_value=self.store):
+            window = MainWindow(QSettings(str(self.root / "batch.ini"), QSettings.Format.IniFormat))
+        self.addCleanup(window.executor.shutdown)
+        window.refresh_templates(names)
+        window._load_draft(0)
+
+        def edit_template(dialog, *, issue):
+            self.assertEqual(dialog.name, syntax)
+            self.assertIn("Họ và tên", issue.raw)
+            self.template("{{Họ và tên}}").save(self.root / syntax)
+
+        def source_choice(profile):
+            def select(dialog):
+                self.assertEqual(dialog.templates.currentText(), merge)
+                dialog._assign("record2", profile)
+                dialog.accept()
+                return dialog.result()
+
+            return select
+
+        def review(dialog):
+            self.assertEqual(dialog.tree.topLevelItemCount(), 10)
+            self.assertEqual(set(dialog.ready()), set(ready))
+            rows = {dialog.tree.topLevelItem(i).text(0): dialog.tree.topLevelItem(i) for i in range(10)}
+            self.assertEqual(rows[syntax].text(1), "Mẫu có lỗi")
+            self.assertEqual(rows[required].text(1), "Cần sửa dữ liệu")
+            self.assertEqual(rows[merge].text(1), "Cần chọn nguồn hồ sơ")
+            dialog.tree.setCurrentItem(rows[syntax].child(0))
+            with patch.object(TemplateDetailsDialog, "edit", edit_template):
+                dialog.fix.click()
+            self.assertIn(syntax, dialog.ready())
+            dialog.tree.setCurrentItem(dialog.tree.findItems(required, Qt.MatchFlag.MatchExactly, 0)[0])
+            with patch.object(QInputDialog, "getMultiLineText", return_value=("00001", True)) as field:
+                dialog.fix.click()
+            self.assertIn("Mã kiểm tra", field.call_args.args[2])
+            self.assertIn(required, dialog.ready())
+            dialog.tree.setCurrentItem(dialog.tree.findItems(merge, Qt.MatchFlag.MatchExactly, 0)[0])
+            with patch.object(MultiRecordDialog, "exec", source_choice(first)):
+                dialog.fix.click()
+            self.assertIn("Cùng hồ sơ", dialog.reports[merge].source_issues[0].message)
+            self.assertNotIn(merge, dialog.ready())
+            with patch.object(MultiRecordDialog, "exec", source_choice(second)):
+                dialog.fix.click()
+            self.assertEqual(set(dialog.ready()), set(names))
+            self.assertFalse(list(self.output.glob("*.docx")))
+            dialog.accept()
+            return dialog.result()
+
+        from PySide6.QtCore import Qt
+        with (patch.object(BatchPreflightDialog, "exec", review),
+              patch("src.ui_pyside.export_dialog.check_export", wraps=check_export) as checks,
+              patch("src.ui_pyside.window.QFileDialog.getExistingDirectory", return_value=str(self.output)),
+              patch.object(window, "_show_export_results", return_value=[]) as results):
+            window.export()
+        self.assertEqual([call.args[0] for call in checks.call_args_list[1:]], [[syntax], [required], [merge], [merge]])
+        outputs = {row.name: row.path for row in results.call_args.args[0]}
+        self.assertEqual(set(outputs), set(names))
+        self.assertTrue(all(outputs.values()))
+        self.assertEqual(Document(outputs[required]).paragraphs[0].text, "00001")
+        self.assertEqual(Document(outputs[merge]).paragraphs[0].text, "2001-03-05 · 1998-08-15")
+        window.close()
+        app.processEvents()
+
+    def test_composition_save_rejects_concurrent_store_change(self):
+        self.store.save()
+        stale = Store(self.data)
+        self.store.save_record({"name": "Hồ sơ mới", "values": {}})
+        session = {"templates": {"Mẫu.docx": "0" * 64}, "bindings": {}, "current_profile_id": None}
+        with self.assertRaises(ImportConflict):
+            stale.save_composition_session(session)
+        self.assertIsNone(stale.composition_session)
+        self.assertIsNone(Store(self.data).composition_session)
+
+    def test_editing_template_path_preserves_composition_order_and_roles(self):
+        profile_id = self.sources["record1"].profile_id
+        session = {"templates": {"B.docx": "0" * 64, "A.docx": "1" * 64},
+                   "bindings": {"B.docx": {"record1": profile_id}}, "current_profile_id": profile_id}
+        self.store.save_composition_session(session)
+        self.store.rename_template_references("B.docx", "Nhóm/Đổi tên.docx")
+        saved = Store(self.data).composition_session
+        self.assertEqual(list(saved["templates"]), ["Nhóm/Đổi tên.docx", "A.docx"])
+        self.assertEqual(saved["bindings"], {"Nhóm/Đổi tên.docx": {"record1": profile_id}})
 
     def test_qt_refreshes_changed_profiles_and_preserves_slots_on_delete(self):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")

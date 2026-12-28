@@ -57,7 +57,7 @@ class ProfilePicker(QDialog):
 
 class MultiRecordDialog(QDialog):
     def __init__(self, parent, reports, required, values, declared, today, store, current_id,
-                 draft, allow_shared):
+                 draft, allow_shared, *, initial_bindings=None, save_session=False, review_template=None, review_slot=None):
         super().__init__(parent)
         self.setWindowTitle("Chọn nguồn dữ liệu")
         self.resize(850, 525)
@@ -70,10 +70,15 @@ class MultiRecordDialog(QDialog):
         self.current_id = current_id
         self.draft = draft
         self.allow_shared = allow_shared
+        self.save_session = save_session
+        self.review_template = review_template
         self.open_id = None
         self.result_bindings = None
         self.bindings = {name: ({"record1": current_id} if current_id and "record1" in dict(report.record_fields)
                                 else {}) for name, report in reports.items()}
+        for name, slots in (initial_bindings or {}).items():
+            if name in reports:
+                self.bindings[name] = {slot: slots[slot] for slot, _ in reports[name].record_fields if slot in slots}
         self.model = RecordNames(self)
         self.records = []
         self.by_id = {}
@@ -122,13 +127,18 @@ class MultiRecordDialog(QDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
         buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Hủy")
         buttons.addButton("Kiểm tra dữ liệu", QDialogButtonBox.ButtonRole.ActionRole).clicked.connect(self._check)
-        proceed = buttons.addButton("Tiếp tục xuất Word", QDialogButtonBox.ButtonRole.AcceptRole)
+        label = "Xác nhận nguồn" if review_template else "Lưu phiên" if save_session else "Tiếp tục xuất Word"
+        proceed = buttons.addButton(label, QDialogButtonBox.ButtonRole.AcceptRole)
         proceed.setProperty("primaryAction", True)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+        if review_template:
+            self.templates.setCurrentText(review_template)
         self.templates.currentIndexChanged.connect(self._show_template)
         self._refresh()
+        if review_slot in self.rows:
+            self.rows[review_slot][0].setFocus()
 
     def _refresh(self):
         try:
@@ -203,7 +213,7 @@ class MultiRecordDialog(QDialog):
             profile_id = self.bindings[name].get(slot)
             pick.setText(source.label.replace("&", "&&") if source else "Chọn hồ sơ…")
             pick.setToolTip(source.label if source else "")
-            edit.setEnabled(bool(source))
+            edit.setEnabled(bool(source) and not (self.save_session or self.review_template))
             clear.setEnabled(bool(profile_id))
             if source is None:
                 status.setText("Hồ sơ đã thay đổi hoặc bị xóa. Hãy chọn lại." if profile_id else "Chưa chọn nguồn")
@@ -288,5 +298,5 @@ class MultiRecordDialog(QDialog):
         return not blocked
 
     def accept(self):
-        if self._check(continuing=True):
+        if self.save_session or self.review_template or self._check(continuing=True):
             super().accept()

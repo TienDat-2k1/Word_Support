@@ -38,6 +38,7 @@ class Table:
     error_cells: dict[int, tuple[int, ...]] = field(default_factory=dict)
     scope_notice: str = ""
     xlsx_source: dict | None = None
+    zero_padded_cells: dict[int, dict[int, str]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -57,6 +58,9 @@ class ImportResult:
     row_numbers: list[int] = field(default_factory=list)
     issues: list[RowIssue] = field(default_factory=list)
     scope_notice: str = ""
+    mapped_columns: dict[str, tuple[int, str]] = field(default_factory=dict)
+    numeric_cells: dict[int, tuple[int, ...]] = field(default_factory=dict)
+    zero_padded_cells: dict[int, dict[int, str]] = field(default_factory=dict)
 
 
 def column_label(index):
@@ -169,11 +173,17 @@ def _read_sheet(sheets, task):
             break
         table.rows.append(values)
         table.row_numbers.append(line)
-        numeric = tuple(i for i, cell in enumerate(cells[:len(values)])
-                        if cell.data_type == "n" and isinstance(cell.value, (int, float)))
+        numeric = []
+        for i, cell in enumerate(cells[:len(values)]):
+            if cell.data_type != "n" or not isinstance(cell.value, (int, float)):
+                continue
+            numeric.append(i)
+            fmt = cell.number_format or ""
+            if values[i].isascii() and values[i].isdigit() and len(values[i]) <= 15 and re.fullmatch(r"0{2,255}", fmt):
+                table.zero_padded_cells.setdefault(line, {})[i] = values[i].zfill(len(fmt))
         errors = tuple(i for i, cell in enumerate(cells[:len(values)]) if cell.data_type == "e")
         if numeric:
-            table.numeric_cells[line] = numeric
+            table.numeric_cells[line] = tuple(numeric)
         if errors:
             table.error_cells[line] = errors
     if not table.headers:
@@ -432,7 +442,9 @@ def build_records(table, known_fields, mapping=None, aliases=None, *, task=None)
     missing_headers = {i for i, header in enumerate(table.headers) if not header}
     result = ImportResult([], [(table.headers[i], f) for i, f in colmap.items()],
                           [table.headers[i] for i in cols if mapping[i] is None],
-                          warnings=list(table.warnings), scope_notice=table.scope_notice)
+                          warnings=list(table.warnings), scope_notice=table.scope_notice,
+                          mapped_columns={name: (i, table.headers[i]) for i, name in colmap.items()},
+                          numeric_cells=table.numeric_cells, zero_padded_cells=table.zero_padded_cells)
     source_lines = table.row_numbers or range(2, len(table.rows) + 2)
     if task is not None:
         task.checkpoint()
@@ -484,6 +496,78 @@ MODE_LABELS = {
 }
 
 
+@dataclass(frozen=True)
+class IdentifierDecision:
+    action: str
+    name: str
+    target_index: int | None = None
+    reason: str = ""
+    candidates: tuple[int, ...] = ()
+    identifier: tuple[str, str] | None = None
+
+
+class IdentifierMatching:
+    """Đối chiếu mỗi mã với các vị trí hồ sơ trong bản chụp kho của màn hình xem trước."""
+
+    def __init__(self, result, field, existing_records):
+        self.result = result
+        self.field = field
+        self.existing = existing_records
+        self.names = [record["name"] for record in existing_records]
+        column, _ = result.mapped_columns[field]
+        padded = {index: cells[column] for index, line in enumerate(result.row_numbers)
+                  if column in (cells := result.zero_padded_cells.get(line, {}))}
+        self.keys = tuple(padded.get(index, self._key(record)) for index, record in enumerate(result.records))
+        self.numeric_rows = {index for index, line in enumerate(result.row_numbers)
+                             if column in result.numeric_cells.get(line, ()) and index not in padded}
+        indexed = {}
+        for index, record in enumerate(existing_records):
+            key = self._key(record)
+            if key:
+                indexed.setdefault(key, []).append(index)
+        self.indexed = {key: tuple(indices) for key, indices in indexed.items()}
+        self.choices = {}
+
+    def _key(self, record):
+        return _nfc(record["values"].get(self.field, "").strip())
+
+    def choose(self, row, target):
+        if target not in self.indexed.get(self.keys[row], ()):
+            raise ValueError("Hồ sơ được chọn phải khớp mã định danh.")
+        self.choices[row] = target
+
+    def plan(self, indices):
+        counts = Counter(self.keys[i] for i in indices)
+        decisions = [None] * len(self.keys)
+        additions = []
+        for row in indices:
+            key = self.keys[row]
+            candidates = self.indexed.get(key, ())
+            if not key:
+                reason = "Thiếu mã định danh."
+            elif row in self.numeric_rows:
+                reason = "Mã đang ở dạng số Excel. Kiểm tra số 0 đầu và lưu mã dưới dạng văn bản."
+            elif counts[key] > 1:
+                reason = "Mã trùng giữa các dòng đang chọn. Chỉ chọn một dòng cho mã này."
+            elif len(candidates) > 1 and row not in self.choices:
+                decisions[row] = IdentifierDecision("conflict", "", reason="Có nhiều hồ sơ khớp mã. Chọn hồ sơ cần cập nhật.",
+                                                    candidates=candidates)
+                continue
+            elif candidates:
+                target = self.choices.get(row, candidates[0])
+                decisions[row] = IdentifierDecision("update", self.names[target], target, candidates=candidates,
+                                                    identifier=(self.field, key))
+                continue
+            else:
+                additions.append(row)
+                continue
+            decisions[row] = IdentifierDecision("conflict", "", reason=reason)
+        additions_plan = plan_import(self.names, [self.result.records[i] for i in additions], DUP_RENAME)
+        for row, (action, name) in zip(additions, additions_plan, strict=True):
+            decisions[row] = IdentifierDecision(action, name, identifier=(self.field, self.keys[row]))
+        return decisions
+
+
 class ImportSelection:
     """Trạng thái tick từng dòng trong bảng xem trước (không phụ thuộc giao diện)."""
 
@@ -518,10 +602,22 @@ class ImportSelection:
 
     def confirm(self, plan, revision):
         """Đóng băng chính những dòng và hành động đã hiển thị ở bản xem trước."""
-        return ImportBatch(revision, tuple(
-            ImportRow(record["name"], tuple(record["values"].items()), *item, line)
-            for record, item, line in zip(self.records, plan, self.row_numbers, strict=True) if item is not None
-        ))
+        if self.counts(plan)["conflict"]:
+            raise ValueError("Xử lý hoặc bỏ chọn các dòng cần đối chiếu trước khi nhập.")
+        rows = []
+        for record, item, line in zip(self.records, plan, self.row_numbers, strict=True):
+            if item is not None:
+                values = record["values"]
+                if isinstance(item, IdentifierDecision):
+                    action, name, index = item.action, item.name, item.target_index
+                    if item.identifier:
+                        field, key = item.identifier
+                        values = {**values, field: key}
+                else:
+                    action, name = item
+                    index = None
+                rows.append(ImportRow(record["name"], tuple(values.items()), action, name, line, index))
+        return ImportBatch(revision, tuple(rows))
 
     def plan(self, mode, existing_names):
         """Kế hoạch cho từng dòng: None nếu không tick, ngược lại (hành động, tên cuối cùng)."""
@@ -536,16 +632,22 @@ class ImportSelection:
     def action_text(item):
         if item is None:
             return "—"
+        if isinstance(item, IdentifierDecision):
+            if item.action == "conflict":
+                return item.reason
+            if item.action == "update":
+                return f"Cập nhật “{item.name}” · hồ sơ #{item.target_index + 1}"
+            return "Thêm mới" if item.action == "add" else f"Thêm mới với tên “{item.name}”"
         action, name = item
         return {"add": "Thêm mới", "skip": "Bỏ qua (trùng tên)", "update": "Cập nhật hồ sơ cùng tên",
                 "rename": f"Thêm mới với tên “{name}”"}[action]
 
     @staticmethod
     def counts(plan):
-        c = {"add": 0, "update": 0, "rename": 0, "skip": 0}
+        c = {"add": 0, "update": 0, "rename": 0, "skip": 0, "conflict": 0}
         for item in plan:
             if item is not None:
-                c[item[0]] += 1
+                c[item.action if isinstance(item, IdentifierDecision) else item[0]] += 1
         return c
 
     @classmethod
@@ -558,6 +660,8 @@ class ImportSelection:
         if c["rename"]:
             parts.append(f"thêm với tên mới {c['rename']}")
         parts.append(f"bỏ qua {c['skip']}")
+        if c["conflict"]:
+            parts.append(f"cần xử lý {c['conflict']}")
         return f"Đã chọn {chosen}/{total} dòng:  " + " · ".join(parts)
 
     @classmethod
@@ -611,7 +715,7 @@ def format_outcome(result, outcome):
     if outcome["added"]:
         lines.append(f"Đã thêm {outcome['added']} hồ sơ mới.")
     if outcome["updated"]:
-        count = len(set(outcome["updated_names"]))
+        count = len(set(outcome["updated_indices"]))
         lines.append(f"Đã áp dụng {outcome['updated']} dòng cập nhật cho {count} hồ sơ.")
     if outcome["renamed"]:
         lines.append(f"Đã thêm {outcome['renamed']} hồ sơ với tên mới (do trùng tên).")

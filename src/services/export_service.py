@@ -6,7 +6,7 @@ from src.services.multi_record_service import declared_for_export
 from src.services.placeholder_service import VariableResolver
 from src.services.template_service import inspect_named_template, tpl_path, tpl_title
 from src.services.template_validation_service import check_values, inspect_document, unreadable_report
-from src.services.word_service import fill_document, open_document
+from src.services.word_service import TemplateRevisionChanged, fill_document, open_versioned_document
 from src.utils.file_utils import file_error_message, reserve_path, safe_filename, staged_file
 
 logger = logging.getLogger(__name__)
@@ -19,6 +19,7 @@ class ExportResult:
     error: str | None = None
     stopped: bool = False
     missing: tuple[str, ...] = ()
+    template_digest: str = ""
 
 
 def check_export(names, values, required_fields=None, cache=None, *, today=None, declared=(),
@@ -43,9 +44,11 @@ def check_export(names, values, required_fields=None, cache=None, *, today=None,
     return reports
 
 
-def _export_one(name, values, rec_name, out_dir, approved_missing, required, resolver, allow_shared):
+def _export_one(name, values, rec_name, out_dir, approved_missing, required, resolver, allow_shared, expected_digest):
     try:
-        doc = open_document(tpl_path(name))
+        doc, digest = open_versioned_document(tpl_path(name), expected_digest)
+    except TemplateRevisionChanged:
+        return ExportResult(name, error="Biểu mẫu đã thay đổi trong lúc xuất. Đóng hộp thoại và chọn Xuất Word để kiểm tra lại.")
     except Exception as exc:
         return ExportResult(name, error=unreadable_report(exc).errors[0].message)
     missing = ()
@@ -71,7 +74,7 @@ def _export_one(name, values, rec_name, out_dir, approved_missing, required, res
         with reserve_path(out_dir, f"{title} - {record}.docx") as out:
             with staged_file(out) as staging:
                 fill_document(doc, values, staging, plans=plans, report=report, resolver=resolver)
-        return ExportResult(name, path=str(out), missing=missing)
+        return ExportResult(name, path=str(out), missing=missing, template_digest=digest)
     except OSError as exc:
         logger.warning("Không thể ghi tài liệu Word (%s)", type(exc).__name__)
         return ExportResult(name, error="Không ghi được tệp Word. " + file_error_message(exc), missing=missing)
@@ -82,7 +85,7 @@ def _export_one(name, values, rec_name, out_dir, approved_missing, required, res
 
 
 def export_batch(names, values, rec_name, out_dir, approved_missing, required_fields=None, *, today=None, declared=(),
-                 record_bindings=None, allow_shared=(), task=None):
+                 record_bindings=None, allow_shared=(), template_versions=None, task=None):
     """Chỉ dừng giữa hai tệp. Mỗi mẫu có kết quả đúng với phần đã xử lý."""
     names = list(names)
     results = []
@@ -90,6 +93,7 @@ def export_batch(names, values, rec_name, out_dir, approved_missing, required_fi
     declared = declared_for_export(declared, required_fields)
     resolver = VariableResolver(values, today, declared)
     record_bindings = record_bindings or {}
+    template_versions = template_versions or {}
     for index, name in enumerate(names):
         if task is not None:
             if task.stop_requested:
@@ -98,7 +102,8 @@ def export_batch(names, values, rec_name, out_dir, approved_missing, required_fi
             task.report(index, len(names), f"Đang xuất mẫu {index + 1}/{len(names)}")
         scoped = VariableResolver(values, today, declared, records=record_bindings[name]) if name in record_bindings else resolver
         results.append(_export_one(name, values, rec_name, out_dir, approved_missing,
-                                   required_fields.get(name, ()), scoped, name in allow_shared))
+                                   required_fields.get(name, ()), scoped, name in allow_shared,
+                                   template_versions.get(name)))
         if task is not None:
             task.report(index + 1, len(names), f"Đã xử lý {index + 1}/{len(names)} mẫu")
     logger.info("Xuất Word hoàn tất: đã ghi %d, lỗi %d, đã dừng %d",

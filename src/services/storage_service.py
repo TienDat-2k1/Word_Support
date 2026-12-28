@@ -19,6 +19,7 @@ logger = logging.getLogger(__name__)
 _STORED_FIELDS = (
     "records", "history", "ticked", "out_dir", "template_sets", "active_template_set",
     "template_required_fields", "template_validation", "template_metadata", "aliases", "ignored_cols", "xlsx_writebacks",
+    "composition_session",
 )
 
 
@@ -39,6 +40,7 @@ class ImportRow:
     action: str
     target_name: str
     source_line: int | None = None
+    target_index: int | None = None
 
 
 @dataclass(frozen=True)
@@ -49,6 +51,11 @@ class ImportBatch:
     @property
     def updated_names(self):
         return {row.target_name for row in self.rows if row.action == "update"}
+
+    def updates_record(self, index, name):
+        return any(row.action == "update" and (
+            row.target_index == index if row.target_index is not None else row.target_name == name
+        ) for row in self.rows)
 
 
 def plan_import(existing_names, records, mode):
@@ -144,6 +151,32 @@ def _valid_digest(value):
             and all(char in "0123456789abcdef" for char in value))
 
 
+def _valid_profile_id(value):
+    return isinstance(value, str) and len(value) == 32 and all(char in "0123456789abcdef" for char in value)
+
+
+def _valid_composition_session(session):
+    if session is None:
+        return True
+    if not isinstance(session, dict):
+        return False
+    templates = session.get("templates")
+    bindings = session.get("bindings")
+    current = session.get("current_profile_id")
+    if (not isinstance(templates, dict) or not templates or not isinstance(bindings, dict)
+            or not all(valid_template_path(path) and _valid_digest(digest) for path, digest in templates.items())
+            or not bindings.keys() <= templates.keys()
+            or (current is not None and not _valid_profile_id(current))):
+        return False
+    from src.services.placeholder_service import split_record
+
+    return all(isinstance(slots, dict) and all(
+        isinstance(slot, str) and bool(slot) and split_record(slot + ".x")[0] == slot
+        and _valid_profile_id(profile_id)
+        for slot, profile_id in slots.items()
+    ) for slots in bindings.values())
+
+
 def _valid_xlsx_source(source):
     if not isinstance(source, dict):
         return False
@@ -182,8 +215,7 @@ def _valid_data(data):
         return False
     ids = [record["profile_id"] for record in records if isinstance(record, dict) and "profile_id" in record]
     return (
-        all(isinstance(value, str) and len(value) == 32 and all(c in "0123456789abcdef" for c in value)
-            for value in ids)
+        all(_valid_profile_id(value) for value in ids)
         and len(set(ids)) == len(ids)
         and all(isinstance(r, dict) and isinstance(r.get("name"), str) and string_map(r.get("values"))
                 and ("xlsx_source" not in r or _valid_xlsx_source(r["xlsx_source"])) for r in records)
@@ -197,6 +229,7 @@ def _valid_data(data):
         and _valid_validation(data.get("template_validation", {}))
         and _valid_template_metadata(data.get("template_metadata", {}))
         and _valid_xlsx_writebacks(data.get("xlsx_writebacks", {}))
+        and _valid_composition_session(data.get("composition_session"))
     )
 
 
@@ -257,6 +290,7 @@ class Store:
         self.aliases = {}      # {tên cột chuẩn hóa: trường} - cách ghép cột đã nhớ khi nhập Excel/CSV
         self.ignored_cols = [] # tên cột chuẩn hóa mà người dùng đã chủ động bỏ qua
         self.xlsx_writebacks = {}
+        self.composition_session = None
         self.load()
 
     def load(self):
@@ -294,6 +328,7 @@ class Store:
         self.aliases = data.get("aliases", {})
         self.ignored_cols = data.get("ignored_cols", [])
         self.xlsx_writebacks = data.get("xlsx_writebacks", {})
+        self.composition_session = data.get("composition_session")
 
     @property
     def revision(self):
@@ -371,6 +406,18 @@ class Store:
             self.template_sets, self.active_template_set = previous
             raise
 
+    def save_composition_session(self, session):
+        """Ghi phiên và ID hồ sơ trong cùng lần thay tệp JSON."""
+        if not _valid_composition_session(session):
+            raise ValueError("Phiên soạn hồ sơ không hợp lệ.")
+        previous = self.composition_session
+        self.composition_session = deepcopy(session)
+        try:
+            self.save()
+        except OSError:
+            self.composition_session = previous
+            raise
+
     def save_required_fields(self, rules):
         if not _valid_required_fields(rules):
             raise ValueError("Cấu hình trường bắt buộc không hợp lệ.")
@@ -442,10 +489,14 @@ class Store:
     def rename_template_references(self, old, new):
         """Đổi các tham chiếu đến mẫu trong một lần ghi hồ sơ."""
         previous = (self.ticked, self.template_sets, self.template_required_fields, self.template_validation,
-                    self.template_metadata)
+                    self.template_metadata, self.composition_session)
+        composition = self.composition_session
+        session_templates = composition["templates"] if composition else {}
         configured = self.template_required_fields.keys() | self.template_validation.keys() | self.template_metadata.keys()
         if any(old in paths and new in paths for paths in self.template_sets.values()) or (
             old in configured and new in configured
+        ) or (
+            old in session_templates and new in session_templates
         ):
             raise ValueError("Tên đích đã được sử dụng trong cấu hình biểu mẫu.")
         self.ticked = list(dict.fromkeys(new if path == old else path for path in self.ticked))
@@ -456,14 +507,20 @@ class Store:
         self.template_validation = {new if path == old else path: entry
                                     for path, entry in self.template_validation.items()}
         self.template_metadata = {new if path == old else path: entry for path, entry in self.template_metadata.items()}
+        if old in session_templates:
+            self.composition_session = {
+                **composition,
+                **{key: {new if path == old else path: entry for path, entry in composition[key].items()}
+                   for key in ("templates", "bindings")},
+            }
         if previous == (self.ticked, self.template_sets, self.template_required_fields, self.template_validation,
-                        self.template_metadata):
+                        self.template_metadata, self.composition_session):
             return
         try:
             self.save()
         except OSError:
             (self.ticked, self.template_sets, self.template_required_fields, self.template_validation,
-             self.template_metadata) = previous
+             self.template_metadata, self.composition_session) = previous
             raise
 
     def _replace_file(self, raw):
@@ -581,36 +638,40 @@ class Store:
                     record["xlsx_source"] = {**xlsx_source, "revision": revision,
                                              "row": row.source_line, "edited": []}
         plan = [(row.action, row.target_name) for row in batch.rows]
-        return self._apply_import(records, plan, aliases, ignored, before_import=True)
+        targets = {i: row.target_index for i, row in enumerate(batch.rows) if row.target_index is not None}
+        return self._apply_import(records, plan, aliases, ignored, before_import=True, targets=targets)
 
     def apply_import(self, records, plan):
         return self._apply_import(records, plan, {}, (), before_import=False)
 
-    def _apply_import(self, records, plan, aliases, ignored, *, before_import):
+    def _apply_import(self, records, plan, aliases, ignored, *, before_import, targets=None):
         """Chuẩn bị thay đổi trong bộ nhớ, chỉ giữ lại khi ghi thành công."""
         if self.load_error:
             raise OSError(self.load_error)
         old_records, old_aliases, old_ignored = self.records, self.aliases, self.ignored_cols
         work = old_records.copy()
+        targets = targets or {}
         positions = {}
         source_positions = {}
         for i, record in enumerate(work):
             positions.setdefault(record["name"], i)
             if source := record.get("xlsx_source"):
                 source_positions[(source["path"], source["sheet"], source["row"])] = i
-        out = {"added": 0, "updated": 0, "renamed": 0, "skipped": [], "updated_names": []}
-        for rec, (action, name) in zip(records, plan, strict=True):
+        out = {"added": 0, "updated": 0, "renamed": 0, "skipped": [], "updated_names": [], "updated_indices": []}
+        for row, (rec, (action, name)) in enumerate(zip(records, plan, strict=True)):
             if action == "skip":
                 out["skipped"].append(rec["name"])
                 continue
             elif action == "update":
-                if name not in positions:
+                index = targets.get(row, positions.get(name))
+                limit = len(old_records) if row in targets else len(work)
+                if type(index) is not int or not 0 <= index < limit or work[index]["name"] != name:
                     raise ImportConflict("Hồ sơ cần cập nhật đã thay đổi. Hãy xem lại kế hoạch nhập.")
-                index = positions[name]
                 current = work[index]
                 work[index] = {**current, "values": {**current["values"], **rec["values"]}}
                 out["updated"] += 1
                 out["updated_names"].append(name)
+                out["updated_indices"].append(index)
             elif action in ("add", "rename"):
                 if name in positions:
                     raise ImportConflict("Tên đích đã tồn tại. Hãy xem lại kế hoạch nhập.")

@@ -5,7 +5,7 @@ from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QHeaderView, QHBoxLayout,
-    QLabel, QMessageBox, QPushButton, QTableView, QTableWidget, QTableWidgetItem,
+    QInputDialog, QLabel, QMessageBox, QPushButton, QTableView, QTableWidget, QTableWidgetItem,
     QVBoxLayout,
 )
 
@@ -93,13 +93,15 @@ class MappingDialog(QDialog):
 
 
 class PreviewRows(QAbstractTableModel):
-    headers = ("Chọn", "Dòng tệp", "Hồ sơ", "Dữ liệu mẫu", "Thao tác")
+    headers = ("Chọn", "Dòng tệp", "Hồ sơ từ tệp", "Dữ liệu mẫu", "Thao tác", "Mã định danh")
 
-    def __init__(self, result, existing_names, parent):
+    def __init__(self, result, existing_records, parent):
         super().__init__(parent)
         self.result = result
-        self.existing = existing_names
-        self.selection = services.ImportSelection(result.records, existing_names, result.row_numbers)
+        self.existing_records = existing_records
+        self.existing = [record["name"] for record in existing_records]
+        self.selection = services.ImportSelection(result.records, self.existing, result.row_numbers)
+        self.matcher = None
         self.mode = services.DUP_SKIP
         self.plan = self.selection.plan(self.mode, self.existing)
         self.samples = [" · ".join(list(row["values"].values())[:3])[:140] for row in result.records]
@@ -127,10 +129,12 @@ class PreviewRows(QAbstractTableModel):
         row, column = index.row(), index.column()
         if role == Qt.ItemDataRole.CheckStateRole and column == 0:
             return Qt.CheckState.Checked if self.selection.checked[row] else Qt.CheckState.Unchecked
-        if role != Qt.ItemDataRole.DisplayRole:
+        if role not in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.ToolTipRole):
             return None
         if column == 4:
             return self.selection.action_text(self.plan[row])
+        if column == 5:
+            return (self.matcher.keys[row] or "—") if self.matcher else None
         return ("", self.result.row_numbers[row], self.result.records[row]["name"], self.samples[row])[column]
 
     def setData(self, index, value, role=Qt.ItemDataRole.EditRole):
@@ -141,34 +145,56 @@ class PreviewRows(QAbstractTableModel):
         return True
 
     def replan(self):
-        self.plan = self.selection.plan(self.mode, self.existing)
+        self.plan = (self.matcher.plan(self.selection.selected_indices()) if self.matcher
+                     else self.selection.plan(self.mode, self.existing))
         if self.rowCount():
-            self.dataChanged.emit(self.index(0, 0), self.index(self.rowCount() - 1, 4),
-                                  [Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.CheckStateRole])
+            self.dataChanged.emit(self.index(0, 0), self.index(self.rowCount() - 1, len(self.headers) - 1),
+                                  [Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.ToolTipRole, Qt.ItemDataRole.CheckStateRole])
+
+    def select_new_only(self):
+        if not self.matcher:
+            self.selection.select_new_only()
+            return
+        decisions = self.matcher.plan(range(len(self.selection)))
+        self.selection.checked = [item is not None and item.action in ("add", "rename") for item in decisions]
 
 
 class ImportDialog(QDialog):
     REMAP = 2
 
-    def __init__(self, parent, result, names, revision, filename):
+    def __init__(self, parent, result, records, revision, filename, identifier=None):
         super().__init__(parent)
         self.setWindowTitle("Xem trước lô nhập")
         self.resize(1000, 650)
         self.revision = revision
         self.batch = None
-        self.model = PreviewRows(result, names, self)
+        self.model = PreviewRows(result, records, self)
         layout = QVBoxLayout(self)
         caption = QLabel(filename + "\n" + services.format_columns_info(result))
         caption.setTextFormat(Qt.TextFormat.PlainText)
         caption.setWordWrap(True)
         layout.addWidget(caption)
+        keys = QHBoxLayout()
+        label = QLabel("Đối chiếu theo")
+        self.identifier = QComboBox()
+        label.setBuddy(self.identifier)
+        self.identifier.setAccessibleName("Đối chiếu theo")
+        self.identifier.addItem("Tên hồ sơ", None)
+        for field, (column, header) in result.mapped_columns.items():
+            self.identifier.addItem(f"{services.column_label(column)} · {header} → {field}", field)
+        keys.addWidget(label)
+        keys.addWidget(self.identifier, 1)
+        layout.addLayout(keys)
         tools = QHBoxLayout()
         for title, action in (("Chọn tất cả", lambda: self.model.selection.set_all(True)),
                               ("Bỏ chọn", lambda: self.model.selection.set_all(False)),
-                              ("Chỉ hồ sơ mới", self.model.selection.select_new_only)):
+                              ("Chỉ hồ sơ mới", self.model.select_new_only)):
             control = QPushButton(title)
             control.clicked.connect(lambda checked=False, action=action: self._change(action))
             tools.addWidget(control)
+        self.pick = QPushButton("Chọn hồ sơ khớp…")
+        self.pick.clicked.connect(self._choose_target)
+        tools.addWidget(self.pick)
         if result.issues:
             report = QPushButton(f"Báo cáo dòng/cột ({len(result.issues)})")
             report.clicked.connect(lambda: show_report(self, "Báo cáo dòng/cột", services.format_row_issues(result)))
@@ -176,13 +202,14 @@ class ImportDialog(QDialog):
         tools.addStretch()
         layout.addLayout(tools)
 
-        view = QTableView()
+        self.view = view = QTableView()
         view.setModel(self.model)
         view.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
         view.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         view.setColumnWidth(0, 52)
         view.setColumnWidth(2, 185)
-        view.setColumnWidth(4, 220)
+        view.setColumnWidth(4, 290)
+        view.setColumnWidth(5, 120)
         layout.addWidget(view, 1)
 
         self.mode = QComboBox()
@@ -207,8 +234,11 @@ class ImportDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
         self.mode.currentIndexChanged.connect(self._change_mode)
+        self.identifier.currentIndexChanged.connect(self._change_identifier)
         self.scope.toggled.connect(self._update)
         self.model.dataChanged.connect(self._update)
+        view.selectionModel().currentChanged.connect(self._update_target_button)
+        view.doubleClicked.connect(self._choose_target)
         QShortcut(QKeySequence("Ctrl+Return"), self, self.accept)
 
         def toggle_selected():
@@ -219,7 +249,11 @@ class ImportDialog(QDialog):
 
         mark = QShortcut(QKeySequence("Space"), view, toggle_selected)
         mark.setContext(Qt.ShortcutContext.WidgetShortcut)
-        self._update()
+        selected = self.identifier.findData(identifier) if identifier else 0
+        if selected > 0:
+            self.identifier.setCurrentIndex(selected)
+        else:
+            self._change_identifier()
         view.setFocus()
 
     def _change(self, action):
@@ -230,11 +264,55 @@ class ImportDialog(QDialog):
         self.model.mode = self.mode.currentData()
         self.model.replan()
 
+    def _change_identifier(self):
+        field = self.identifier.currentData()
+        self.model.matcher = services.IdentifierMatching(self.model.result, field, self.model.existing_records) if field else None
+        self.mode.setVisible(not field)
+        self.view.setColumnHidden(5, not field)
+        self.model.replan()
+
+    def _target(self):
+        row = self.view.currentIndex().row()
+        item = self.model.plan[row] if row >= 0 else None
+        if isinstance(item, services.IdentifierDecision) and len(item.candidates) > 1:
+            return row, item
+        return None
+
+    def _update_target_button(self, *_):
+        self.pick.setVisible(self.model.matcher is not None)
+        self.pick.setEnabled(self._target() is not None)
+
+    def _choose_target(self, *_):
+        selected = self._target()
+        if selected is None:
+            return
+        row, decision = selected
+        matcher = self.model.matcher
+        labels = []
+        for index in decision.candidates:
+            record = matcher.existing[index]
+            birth = record["values"].get("Ngày sinh")
+            profile_id = record.get("profile_id")
+            labels.append(" · ".join(part for part in (record["name"], birth, profile_id[:8] if profile_id else "",
+                                                       f"hồ sơ #{index + 1}") if part))
+        current = decision.candidates.index(decision.target_index) if decision.target_index is not None else 0
+        line = self.model.result.row_numbers[row]
+        choice, ok = QInputDialog.getItem(self, "Chọn hồ sơ cần cập nhật",
+                                          f"Dòng {line} · mã {matcher.keys[row]}", labels, current, False)
+        if ok:
+            matcher.choose(row, decision.candidates[labels.index(choice)])
+            self.model.replan()
+
     def _update(self):
         count = self.model.selection.effective(self.model.plan)
-        self.confirm.setEnabled(count > 0 and self.scope.isChecked())
+        conflicts = self.model.selection.counts(self.model.plan)["conflict"]
+        self.confirm.setEnabled(count > 0 and not conflicts and self.scope.isChecked())
         self.confirm.setText(f"Áp dụng {count} dòng")
-        self.summary.setText(self.model.selection.summary(self.model.plan, len(self.model.selection)))
+        summary = self.model.selection.summary(self.model.plan, len(self.model.selection))
+        if conflicts:
+            summary += "\nChọn hồ sơ khớp, sửa dữ liệu nguồn hoặc bỏ chọn các dòng cần xử lý."
+        self.summary.setText(summary)
+        self._update_target_button()
 
     def accept(self):
         if self.confirm.isEnabled():
@@ -245,6 +323,7 @@ class ImportDialog(QDialog):
 def import_records(window):
     store = window.store
     known = window.known_fields()
+    known.extend(sorted(window.declared_fields() - set(known)))
     if store.load_error or not known:
         QMessageBox.warning(window, "Không nhập được hồ sơ",
                             store.load_error or "Thêm biểu mẫu có trường cần điền trước khi nhập.")
@@ -257,6 +336,7 @@ def import_records(window):
         table = window._run_task("Đang đọc bảng dữ liệu…", services.read_table, filename)
         mapping = services.auto_mapping(table, known, store.aliases)
         remap = bool(services.unmapped_columns(table, mapping, store.ignored_cols))
+        identifier = None
         while True:
             if remap:
                 dialog = MappingDialog(window, table, known, window.template_fields(), mapping, Path(filename).name)
@@ -273,8 +353,9 @@ def import_records(window):
                 if not result.unmatched:
                     show_report(window, "Chưa có hồ sơ để nhập", report)
                 return
-            preview = ImportDialog(window, result, store.names(), store.revision, Path(filename).name)
+            preview = ImportDialog(window, result, store.records, store.revision, Path(filename).name, identifier)
             choice = preview.exec()
+            identifier = preview.identifier.currentData()
             if choice == ImportDialog.REMAP:
                 remap = True
                 continue
@@ -284,7 +365,7 @@ def import_records(window):
             batch = preview.batch
             index = window.record_index
             selected = store.records[index]["name"] if index is not None else None
-            if selected in batch.updated_names and not window._can_leave():
+            if batch.updates_record(index, selected) and not window._can_leave():
                 return
             if batch.revision != store.revision:
                 QMessageBox.information(window, "Cần xác nhận lại", "Hồ sơ vừa được lưu. Xem lại lô nhập.")
@@ -302,7 +383,7 @@ def import_records(window):
         return
 
     window._update_record_list()
-    if selected in outcome["updated_names"]:
+    if index in outcome["updated_indices"]:
         window._load_draft(index)
     window.statusBar().showMessage("Đã nhập hồ sơ")
     summary = "\n\n".join(filter(None, (services.format_outcome(result, outcome), services.format_row_issues(result))))

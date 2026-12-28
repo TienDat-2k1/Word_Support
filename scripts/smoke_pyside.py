@@ -164,7 +164,7 @@ def _check_import(window, work):
     assert result.records[0]["name"] == "Hồ sơ Excel"
     assert result.records[0]["values"]["Mã riêng"] == "00005"
     result.scope_notice = "Chỉ đọc phần đầu của bảng"
-    preview = import_dialog.ImportDialog(window, result, window.store.names(), window.store.revision, sample.name)
+    preview = import_dialog.ImportDialog(window, result, window.store.records, window.store.revision, sample.name)
     preview.accept()
     assert preview.batch is None
     preview.scope.setChecked(True)
@@ -364,6 +364,7 @@ def _check_template_status(item, status, color):
 
 
 def _check_nested_template_validation(window, app, templates, doc, output):
+    from src.ui_pyside.export_dialog import BatchPreflightDialog
     from src.services.task_service import TaskCancelled
     from src.services.template_service import validate_templates
     from src.ui_pyside import templates as actions
@@ -431,19 +432,18 @@ def _check_nested_template_validation(window, app, templates, doc, output):
     output = output / "Bỏ qua mẫu lỗi"
     output.mkdir()
 
-    def answer(*args, **kwargs):
-        return kwargs.get("confirm_text") == "Bỏ qua mẫu lỗi"
+    def cancel_preflight(dialog):
+        assert dialog._status(bad) == "Mẫu có lỗi"
+        assert bad not in dialog.ready()
+        return QDialog.DialogCode.Rejected
 
     with (
-        patch("src.ui_pyside.window.show_report", return_value=False) as preflight,
+        patch.object(BatchPreflightDialog, "exec", cancel_preflight),
         patch.object(QFileDialog, "getExistingDirectory") as choose,
     ):
         window.export()
-    assert preflight.call_args.kwargs["cancel_text"] == "Quay lại chỉnh sửa"
     choose.assert_not_called()
     with (
-        patch("src.ui_pyside.window.show_report", side_effect=answer),
-        patch.object(window, "_approve_export", return_value=True),
         patch.object(window, "save_record", return_value=False),
         patch.object(QFileDialog, "getExistingDirectory", return_value=str(output)),
         patch.object(window, "_show_export_results", return_value=[]) as summary,
@@ -638,6 +638,7 @@ def _check_field_order(window, app, templates):
 
 
 def _check_template_sets(window, work, output):
+    from src.ui_pyside.export_dialog import BatchPreflightDialog
     from src.services.storage_service import Store
     from src.ui_pyside.template_sets import TemplateSetDialog
 
@@ -750,10 +751,13 @@ def _check_template_sets(window, work, output):
         window.refresh_templates()
         assert window.set_notice.isVisible()
         assert window.selected_templates() == [short]
-        with patch("src.ui_pyside.window.show_report") as warning:
+        def inspect_missing(dialog):
+            assert dialog._status(grouped) == "Không đọc được tệp"
+            assert short in dialog.ready()
+            return QDialog.DialogCode.Rejected
+
+        with patch.object(BatchPreflightDialog, "exec", inspect_missing):
             window.export()
-        warning.assert_called_once()
-        assert grouped in warning.call_args.args[2]
     finally:
         moved.rename(path)
     window.refresh_templates()
@@ -841,7 +845,7 @@ def _check_required_fields(window, app, output):
 
     with (
         patch.object(QFileDialog, "getExistingDirectory") as choose_folder,
-        patch.object(CompletionDialog, "exec", return_value=0) as checklist,
+        patch("src.ui_pyside.export_dialog.BatchPreflightDialog.exec", return_value=0) as checklist,
     ):
         window.export()
         checklist.assert_called_once()
@@ -875,14 +879,7 @@ def _check_required_fields(window, app, output):
     assert "Xung đột" in window.field_feedback["Mã riêng"].text()
     assert grouped in window.field_feedback["Mã riêng"].text()
 
-    def skip_invalid(dialog):
-        assert dialog.tree.topLevelItemCount() == 1
-        assert dialog.tree.topLevelItem(0).text(0) == grouped
-        dialog._skip()
-        return dialog.result()
-
     with (
-        patch.object(CompletionDialog, "exec", skip_invalid),
         patch.object(QFileDialog, "getExistingDirectory", return_value=str(output)),
         patch.object(window, "_show_export_results", return_value=[]) as result,
     ):
@@ -925,18 +922,18 @@ def _check_backup(window, work):
 def _check_export_results(window, app, output, exported):
     from src.services.export_service import ExportResult
     from src.services.template_validation_service import TemplateReport
+    from src.ui_pyside.export_dialog import BatchPreflightDialog
 
-    def inspect_preflight(dialog):
-        detail = dialog.findChild(QPlainTextEdit)
-        assert not detail.isHidden()
-        assert "Mẫu nguồn.docx\nTrường còn thiếu: Địa chỉ, Ngày sinh" in detail.toPlainText()
-        assert "Mẫu đủ.docx\nĐủ trường để xuất." in detail.toPlainText()
-        return QDialog.DialogCode.Accepted
-
-    reports = {"Mẫu nguồn.docx": TemplateReport(missing=("Địa chỉ", "Ngày sinh")),
-               "Mẫu đủ.docx": TemplateReport()}
-    with patch.object(QDialog, "exec", inspect_preflight):
-        assert window._approve_export(reports)
+    missing, complete = "Mẫu nguồn.docx", "Mẫu đủ.docx"
+    preflight = BatchPreflightDialog(window, [missing, complete], None, dict.fromkeys((missing, complete), "0" * 64), {})
+    preflight.reports = {missing: TemplateReport(missing=("Địa chỉ", "Ngày sinh")), complete: TemplateReport()}
+    preflight.assignments = {missing: {}, complete: {}}
+    preflight._refresh()
+    assert preflight.ready() == [complete]
+    assert "Địa chỉ" in preflight.detail.toPlainText()
+    preflight.allow_empty.click()
+    assert preflight.ready() == [missing, complete]
+    preflight.deleteLater()
     rows = [ExportResult("Mẫu nguồn.docx", path=exported, missing=("Địa chỉ", "Ngày sinh")),
             ExportResult("Có lỗi.docx", error="Lỗi trong mẫu"),
             ExportResult("Chưa xuất.docx", stopped=True)]
@@ -1072,7 +1069,13 @@ def main():
         doc.save(str(templates / "Mẫu.docx"))
         with patch.dict(os.environ, WORD_SUPPORT_HOME=str(work)):
             from src.services.storage_service import Store
+            from src.ui_pyside.export_dialog import BatchPreflightDialog
             from src.ui_pyside.window import MainWindow
+
+            def accept_preflight(dialog):
+                dialog.allow_empty.setChecked(True)
+                dialog.accept()
+                return dialog.result()
 
             app = QApplication([])
             if os.name == "nt" and app.platformName() == "offscreen" and not QFontDatabase.families():
@@ -1095,6 +1098,8 @@ def main():
             assert not resets
             window.show()
             window.refresh_templates()
+            preflight_patch = patch.object(BatchPreflightDialog, "exec", accept_preflight)
+            preflight_patch.start()
             try:
                 assert window.selected_templates() == []
                 assert window.names.index(0, 0).data() == "Hồ sơ Bình"
@@ -1190,6 +1195,7 @@ def main():
                 finally:
                     reopened_window.executor.shutdown(wait=True)
             finally:
+                preflight_patch.stop()
                 window.executor.shutdown(wait=True)
             from main import main as launch
 

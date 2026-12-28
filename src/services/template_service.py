@@ -4,6 +4,7 @@ import stat
 from pathlib import Path
 
 from src.config import TEMPLATE_DIR
+from src.utils.file_utils import MAX_OFFICE_BYTES, file_digest
 
 
 def _is_reparse(info):
@@ -85,6 +86,23 @@ def tpl_path(rel):
     if not valid_template_path(rel):
         raise ValueError("Đường dẫn biểu mẫu phải trỏ đến file .docx trong Templates.")
     return _local_path(tpl_folder() / rel)
+
+
+def template_digests(names, *, task=None):
+    """Đọc phiên bản nội dung theo thứ tự mẫu, báo None nếu tệp không đọc được."""
+    result = {}
+    for index, name in enumerate(names):
+        if task is not None:
+            task.checkpoint()
+            task.report(index, len(names), f"Đang đối chiếu mẫu {index + 1}/{len(names)}")
+        try:
+            with tpl_path(name).open("rb") as stream:
+                result[name] = file_digest(stream) if os.fstat(stream.fileno()).st_size <= MAX_OFFICE_BYTES else None
+        except (OSError, ValueError):
+            result[name] = None
+    if task is not None:
+        task.checkpoint()
+    return result
 
 
 def tpl_group(rel):

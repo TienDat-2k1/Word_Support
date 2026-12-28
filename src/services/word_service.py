@@ -1,6 +1,8 @@
 """Đọc thẻ {{...}} và điền dữ liệu vào file Word."""
 import re
 from bisect import bisect_right
+from hashlib import sha256
+from io import BytesIO
 
 from docx import Document
 from docx.oxml import OxmlElement
@@ -9,7 +11,7 @@ from docx.blkcntnr import BlockItemContainer
 from docx.table import Table
 
 from src.services.placeholder_service import VariableResolver
-from src.utils.file_utils import validate_office_archive
+from src.utils.file_utils import MAX_OFFICE_BYTES, validate_office_archive
 
 
 def iter_paragraphs(container):
@@ -62,10 +64,27 @@ def template_fields(path):
     return list(inspect_document(open_document(path)).fields)
 
 
+class TemplateRevisionChanged(ValueError):
+    """Biểu mẫu đã đổi kể từ lần kiểm tra trước khi xuất."""
+
+
 def open_document(path):
     with open(path, "rb") as stream:
         validate_office_archive(stream)
         return Document(stream)
+
+
+def open_versioned_document(path, expected_digest):
+    with open(path, "rb") as stream:
+        payload = stream.read(MAX_OFFICE_BYTES + 1)
+    if len(payload) > MAX_OFFICE_BYTES:
+        raise ValueError("Tệp Office vượt quá 128 MiB.")
+    digest = sha256(payload).hexdigest()
+    if expected_digest is not None and digest != expected_digest:
+        raise TemplateRevisionChanged
+    with BytesIO(payload) as stream:
+        validate_office_archive(stream)
+        return Document(stream), digest
 
 
 _TEXT = qn("w:t")

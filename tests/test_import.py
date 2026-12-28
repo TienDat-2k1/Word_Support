@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -146,6 +147,115 @@ class ImportTests(unittest.TestCase):
         batch = selection.confirm(plan, store.revision)
         store.commit_import(batch, {}, ())
         self.assertEqual(Store(self.data).records, [incoming[1]])
+
+    def test_identifier_preview_selects_exact_profile_and_preserves_excel_codes(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtCore import QSettings, Qt
+        from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QMessageBox
+        from docx import Document
+        from src.ui_pyside import import_dialog
+        from src.ui_pyside.window import MainWindow
+
+        app = QApplication.instance() or QApplication([])
+        store = Store(self.data)
+        for code, birth in (("0007", "01/01/2000"), ("0007", "02/01/2000"), ("7", "03/01/2000")):
+            store.save_record(record("Trùng tên", **{"Mã hồ sơ": code, "Ngày sinh": birth}))
+        ids = [row["profile_id"] for row in store.record_sources()]
+        store.save()
+        before = self.data.read_bytes()
+        path = self.root / "Nhập.xlsx"
+        book = Workbook()
+        sheet = book.active
+        for row in (
+            ["Tên hồ sơ", "Mã hồ sơ", "Ghi chú"],
+            ["Tên trong Excel", 7, "Cập nhật đúng người"],
+            ["Trùng tên", "0008", "Hồ sơ mới"],
+            ["Mã dạng số", 7, "Bỏ qua"],
+            ["Thiếu mã", None, "Bỏ qua"],
+            ["Dòng nhập trùng", "0008", "Bỏ qua"],
+        ):
+            sheet.append(row)
+        sheet["B2"].number_format = "0000"
+        book.save(path)
+        book.close()
+        raw = build_records(read_table(path), ["Mã hồ sơ", "Ghi chú"])
+        self.assertEqual(raw.records[0]["values"]["Mã hồ sơ"], "7")
+        document = Document()
+        document.add_paragraph("{{Mã hồ sơ}} {{Ghi chú}}")
+        document.save(self.root / "Mẫu.docx")
+        with (patch("src.ui_pyside.window.Store", return_value=store),
+              patch("src.services.template_service.TEMPLATE_DIR", self.root)):
+            window = MainWindow(QSettings(str(self.root / "ui.ini"), QSettings.Format.IniFormat))
+            self.addCleanup(window.executor.shutdown)
+            window.refresh_templates()
+        window._load_draft(0)
+
+        def choose(*args):
+            candidates = args[3]
+            self.assertIn("01/01/2000", candidates[0])
+            self.assertIn("02/01/2000", candidates[1])
+            return candidates[1], True
+
+        def preview(dialog):
+            self.assertIsNone(dialog.identifier.currentData())
+            dialog.identifier.setCurrentIndex(dialog.identifier.findData("Mã hồ sơ"))
+            plan = dialog.model.plan
+            self.assertEqual([item.action for item in plan], ["conflict"] * 5)
+            self.assertEqual(dialog.model.matcher.keys, ("0007", "0008", "7", "", "0008"))
+            self.assertEqual(plan[0].candidates, (0, 1))
+            self.assertIn("dạng số Excel", plan[2].reason)
+            self.assertIn("Thiếu mã", plan[3].reason)
+            self.assertIn("Mã trùng", plan[4].reason)
+            self.assertFalse(dialog.confirm.isEnabled())
+            dialog.view.setCurrentIndex(dialog.model.index(0, 4))
+            self.assertTrue(dialog.pick.isEnabled())
+            with patch.object(QInputDialog, "getItem", side_effect=choose):
+                dialog.pick.click()
+            for row in (2, 3, 4):
+                dialog.model.setData(dialog.model.index(row, 0), Qt.CheckState.Unchecked, Qt.ItemDataRole.CheckStateRole)
+            self.assertEqual(dialog.model.plan[0].target_index, 1)
+            self.assertEqual(dialog.model.plan[1].name, "Trùng tên (2)")
+            self.assertTrue(dialog.confirm.isEnabled())
+            self.assertEqual(self.data.read_bytes(), before)
+            dialog.accept()
+            return dialog.result()
+
+        with (patch.object(QFileDialog, "getOpenFileName", return_value=(str(path), "")),
+              patch.object(import_dialog.ImportDialog, "exec", preview),
+              patch.object(window, "_can_leave", side_effect=AssertionError("Hồ sơ đang mở không phải đích nhập")),
+              patch.object(QMessageBox, "warning", side_effect=AssertionError("Không được báo lỗi nhập")),
+              patch.object(import_dialog, "show_report") as report):
+            import_dialog.import_records(window)
+        reopened = Store(self.data)
+        self.assertEqual(reopened.names(), ["Trùng tên", "Trùng tên", "Trùng tên", "Trùng tên (2)"])
+        self.assertEqual([row.get("profile_id") for row in reopened.records[:3]], ids)
+        first, second, third, new = reopened.records
+        self.assertNotIn("Ghi chú", first["values"])
+        self.assertEqual(second["values"], {"Mã hồ sơ": "0007", "Ngày sinh": "02/01/2000", "Ghi chú": "Cập nhật đúng người"})
+        self.assertEqual(second["xlsx_source"]["row"], 2)
+        self.assertEqual(third["values"]["Mã hồ sơ"], "7")
+        self.assertEqual(new["values"]["Mã hồ sơ"], "0008")
+        self.assertEqual(new["xlsx_source"]["row"], 3)
+        self.assertEqual(self.data.with_name("data.json.before-import.bak").read_bytes(), before)
+        self.assertIn("1 dòng cập nhật cho 1 hồ sơ", report.call_args.args[2])
+        window.close()
+        app.processEvents()
+
+    def test_identifier_confirmation_blocks_conflicts_and_detects_changed_store(self):
+        store = Store(self.data)
+        store.save_record(record("Cũ", Code="001"))
+        result = build_records(Table(["Code"], [["001"], ["001"]]), ["Code"])
+        matcher = import_service.IdentifierMatching(result, "Code", store.records)
+        selection = ImportSelection(result.records, store.names(), result.row_numbers)
+        with self.assertRaisesRegex(ValueError, "các dòng cần đối chiếu"):
+            selection.confirm(matcher.plan([0, 1]), store.revision)
+        batch = selection.confirm(matcher.plan([0]), store.revision)
+        other = Store(self.data)
+        other.save_record(record("Mới", Code="009"), 0)
+        with self.assertRaises(ImportConflict):
+            store.commit_import(batch, {}, ())
+        self.assertEqual(Store(self.data).names(), ["Mới"])
+        self.assertEqual(list(self.root.glob("*.bak")), [])
 
     def test_atomic_write_failure_leaves_records_and_mapping_unchanged_and_keeps_backup(self):
         store = Store(self.data)

@@ -18,7 +18,7 @@ from src.config import APP_VERSION, BACKUP_DIR, DATA_FILE, FROZEN, LOGS_DIR, OUT
 from src.services.placeholder_service import is_blank, split_record
 from src.services.storage_service import Store
 from src.services.task_service import TaskCancelled
-from src.services.template_service import load_template_catalog, tpl_group, tpl_path, validate_templates
+from src.services.template_service import load_template_catalog, template_digests, tpl_group, tpl_path, validate_templates
 from src.ui_pyside import templates as template_actions
 from src.ui_pyside.appearance import apply_palette, set_state, widget_styles
 from src.ui_pyside.field_order import MULTILINE, PREFERRED_PAIRS, SHORT, business_rank, field_key, order_fields
@@ -66,6 +66,7 @@ class MainWindow(QMainWindow):
         self.settings = settings
         self.store = Store()
         self.store.active_template_set = ""
+        self.composition_open = False
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="word-support-qt")
         self.report_cache = {}
         self.catalog_loaded = False
@@ -435,6 +436,14 @@ class MainWindow(QMainWindow):
         records.addAction(update_excel)
         bar.addAction(update_excel)
         records.addAction(self._action("Xuất toàn bộ hồ sơ ra Excel…", self._export_all_records))
+        composition = records.addMenu("Phiên soạn hồ sơ")
+        composition.addAction(self._action("Lưu phiên…", self._save_composition))
+        self.open_composition_action = self._action("Mở phiên đã lưu…", self._open_composition)
+        self.open_composition_action.setEnabled(self.store.composition_session is not None)
+        composition.addAction(self.open_composition_action)
+        self.close_composition_action = self._action("Đóng phiên", self._close_composition)
+        self.close_composition_action.setEnabled(False)
+        composition.addAction(self.close_composition_action)
         records.addAction(self._action("Chuyển vùng", self._cycle_focus, "F6"))
         records.addAction(self._action("Về vùng trước", lambda: self._cycle_focus(-1), "Shift+F6"))
         for title, callback in (
@@ -772,14 +781,15 @@ class MainWindow(QMainWindow):
         self.required_fields_action.setEnabled(bool(name and self.reports[name].checked
                                                    and self.reports[name].readable and not self.store.load_error))
 
-    def _configure_required_fields(self):
+    def _configure_required_fields(self, name=None, report=None):
         from src.services.template_validation_service import bind_report
         from src.ui_pyside.required_fields import RequiredFieldsDialog
 
-        name = self._current_template()
-        if not name or not self.required_fields_action.isEnabled():
-            return
-        report = bind_report(self.reports[name], self.declared_fields())
+        if report is None:
+            name = self._current_template()
+            if not name or not self.required_fields_action.isEnabled():
+                return
+            report = bind_report(self.reports[name], self.declared_fields())
         dialog = RequiredFieldsDialog(self, name, report.scoped_fields, self.store.template_required_fields.get(name, ()),
                                       self.store.validation_for(name),
                                       allow_shared=self.store.template_validation.get(name, {}).get("allow_shared_records", False))
@@ -982,11 +992,13 @@ class MainWindow(QMainWindow):
         self.edit_set_action.setEnabled(has_set)
         self.delete_set_action.setEnabled(has_set)
         missing = sum(path not in self.reports for path in self._active_template_paths()) if self.catalog_loaded else 0
-        self.set_notice.setText(f"Bộ đang thiếu {missing} mẫu. Mở Sửa bộ đang chọn để xem." if missing else "")
-        self.set_notice.setVisible(bool(missing))
+        self.set_notice.setText("Đang dùng phiên soạn hồ sơ" if self.composition_open else
+                                f"Bộ đang thiếu {missing} mẫu. Mở Sửa bộ đang chọn để xem." if missing else "")
+        self.set_notice.setVisible(self.composition_open or bool(missing))
         self._refresh_selected_template_list()
 
     def _choose_template_set(self):
+        self._close_composition()
         self.store.active_template_set = self.set_combo.currentData()
         if self.store.active_template_set:
             self.template_search.clear()
@@ -1014,6 +1026,7 @@ class MainWindow(QMainWindow):
             del sets[name]
         sets[updated_name] = dialog.paths()
         if self._save_template_sets(sets, updated_name):
+            self._close_composition()
             self.template_search.clear()
             self._apply_template_set()
 
@@ -1056,6 +1069,9 @@ class MainWindow(QMainWindow):
         if paths:
             selected = set(checked)
             return [path for path in paths if path in selected]
+        if self.composition_open:
+            saved = self.store.composition_session["templates"]
+            return [path for path in saved if path in checked] + [path for path in checked if path not in saved]
         return checked
 
     def _refresh_selected_template_list(self):
@@ -1458,116 +1474,184 @@ class MainWindow(QMainWindow):
     def add_template(self):
         template_actions.add_templates(self)
 
-    def _approve_export(self, reports):
-        if not any(report.missing or report.issues for report in reports.values()):
-            return True
-        details = []
-        for name, report in reports.items():
-            lines = [name]
-            if report.missing:
-                lines.append(f"Trường còn thiếu: {', '.join(report.missing)}")
-            lines.extend(f"{issue.location} — {issue.message}" for issue in report.issues)
-            if len(lines) == 1:
-                lines.append("Đủ trường để xuất.")
-            details.append("\n".join(lines))
-        return show_report(self, "Kiểm tra trước khi xuất Word", "\n\n".join(details), confirm=True)
+    def _set_composition_open(self, opened):
+        self.composition_open = opened
+        self.close_composition_action.setEnabled(opened)
+        if opened:
+            self.store.active_template_set = ""
+            with QSignalBlocker(self.set_combo):
+                self.set_combo.setCurrentIndex(0)
+        self._update_template_set_notice()
 
-    def _select_merge_sources(self, reports, required, values, declared, today, allow_shared):
+    def _close_composition(self):
+        if self.composition_open:
+            self._set_composition_open(False)
+
+    def _composition_digests(self, paths):
+        try:
+            return self._run_task("Đang đối chiếu biểu mẫu…", template_digests, paths)
+        except TaskCancelled:
+            return None
+
+    def _saved_role_choices(self, digests):
+        if not self.composition_open:
+            return {}
+        session = self.store.composition_session
+        return {path: session["bindings"].get(path, {}) if digest == session["templates"][path] else {}
+                for path, digest in digests.items() if path in session["templates"]}
+
+    def _save_composition(self):
+        from src.services.export_service import check_export
         from src.ui_pyside.multi_record import MultiRecordDialog
 
-        records = self.store.record_sources()
-        current_id = records[self.record_index]["profile_id"] if self.record_index is not None else None
-        draft = values if current_id and self._snapshot() != self.saved else None
-        dialog = MultiRecordDialog(self, reports, required, values, declared, today, self.store,
-                                   current_id, draft, allow_shared)
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            return dialog.result_bindings
-        if dialog.open_id:
-            index = next((index for index, record in enumerate(records)
-                          if record["profile_id"] == dialog.open_id), None)
-            if index is None:
-                QMessageBox.information(self, "Mở hồ sơ", "Hãy mở lại ứng dụng để chỉnh sửa hồ sơ vừa được lưu bên ngoài.")
-            elif index != self.record_index and self._can_leave():
-                self._load_draft(index)
-            elif index == self.record_index:
-                self.name.setFocus()
-        return None
+        paths = self.selected_templates()
+        if not paths:
+            QMessageBox.information(self, "Lưu phiên", "Chọn ít nhất một biểu mẫu trước khi lưu phiên.")
+            return
+        if self._snapshot() != self.saved:
+            buttons = QMessageBox.StandardButton
+            answer = QMessageBox.question(self, "Hồ sơ chưa lưu", "Lưu hồ sơ hiện tại trước khi lưu phiên?",
+                                          buttons.Save | buttons.Cancel, buttons.Cancel)
+            if answer != buttons.Save or not self.save_record():
+                return
+        if self.store.composition_session and not self.composition_open and not show_report(
+                self, "Thay phiên đã lưu", "Kho này đã có một phiên soạn hồ sơ. Lưu thay phiên đó?",
+                confirm=True, confirm_text="Thay phiên"):
+            return
+        digests = self._composition_digests(paths)
+        if digests is None:
+            return
+        unreadable = [path for path, digest in digests.items() if digest is None]
+        if unreadable:
+            show_report(self, "Không đọc được biểu mẫu", "\n".join(unreadable))
+            return
+        today = datetime.now()
+        _, values = self._snapshot()
+        declared = self.declared_fields()
+        required = self.store.active_validation()
+        current_id = (self.store.record_sources()[self.record_index]["profile_id"]
+                      if self.record_index is not None else None)
+        try:
+            preview = partial(check_export, today=today, declared=declared, preview_sources=True)
+            reports = self._run_task("Đang kiểm tra biểu mẫu…", preview, paths, values, required, self.report_cache)
+            unreadable = [path for path, report in reports.items() if not report.readable]
+            if unreadable:
+                show_report(self, "Không đọc được biểu mẫu", "\n".join(unreadable))
+                return
+            merge = {path: report for path, report in reports.items() if report.record_fields}
+            bindings = {}
+            if merge:
+                dialog = MultiRecordDialog(self, merge, required, values, declared, today, self.store, current_id,
+                                           None, self._shared_record_templates(),
+                                           initial_bindings=self._saved_role_choices(digests), save_session=True)
+                if dialog.exec() != QDialog.DialogCode.Accepted:
+                    return
+                bindings = {path: {slot: profile_id for slot, profile_id in slots.items() if profile_id in dialog.by_id}
+                            for path, slots in dialog.bindings.items()}
+            session = {"templates": digests, "bindings": bindings, "current_profile_id": current_id}
+            self._run_task("Đang lưu phiên…", self.store.save_composition_session, session, cancellable=False)
+        except TaskCancelled:
+            return
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Không lưu được phiên", file_error_message(exc))
+            return
+        self.open_composition_action.setEnabled(True)
+        self._set_composition_open(True)
+        self.statusBar().showMessage("Đã lưu phiên soạn hồ sơ")
+
+    def _open_composition(self):
+        session = self.store.composition_session
+        if session is None:
+            return
+        if not self.catalog_loaded:
+            self.refresh_templates()
+            if not self.catalog_loaded:
+                return
+        digests = self._composition_digests(session["templates"])
+        if digests is None:
+            return
+        unavailable = [path for path, digest in digests.items() if digest is None or path not in self.template_items]
+        available = digests.keys() - unavailable
+        if not available:
+            show_report(self, "Không mở được phiên", "Không đọc được các biểu mẫu sau.\n\n" + "\n".join(unavailable))
+            return
+        if not self._can_leave():
+            return
+        ids = {record["profile_id"]: index for index, record in enumerate(self.store.record_sources())}
+        current = session["current_profile_id"]
+        self._set_composition_open(True)
+        self.template_search.clear()
+        self.template_filter.setCurrentIndex(0)
+        with QSignalBlocker(self.templates):
+            for path, item in self.template_items.items():
+                item.setCheckState(0, Qt.CheckState.Checked if path in available else Qt.CheckState.Unchecked)
+        self._update_template_selection()
+        self._load_draft(ids.get(current))
+        notices = [f"{path} — Thiếu tệp hoặc không đọc được." for path in unavailable]
+        notices.extend(f"{path} — Mẫu đã thay đổi. Kiểm tra lại trước khi xuất."
+                       for path, digest in digests.items() if path in available and digest != session["templates"][path])
+        notices.extend(f"{path} · {slot.capitalize()} — Hồ sơ đã bị xóa hoặc không còn trong kho."
+                       for path, slots in session["bindings"].items() if path in available
+                       for slot, profile_id in slots.items() if profile_id not in ids)
+        if current is not None and current not in ids:
+            notices.append("Hồ sơ chứa thông tin chung không còn trong kho. Hãy chọn hồ sơ trước khi xuất.")
+        if notices:
+            show_report(self, "Kiểm tra phiên soạn hồ sơ", "\n".join(notices))
+        self.statusBar().showMessage("Đã mở phiên soạn hồ sơ")
+
+    def _shared_record_templates(self):
+        return frozenset(path for path, config in self.store.template_validation.items()
+                         if config.get("allow_shared_records", False))
 
     def export(self):
-        from src.services.export_service import ExportResult, check_export, export_batch
+        from src.services.export_service import ExportResult, export_batch
+        from src.ui_pyside.export_dialog import BatchPreflightDialog
 
-        today = datetime.now()
-        missing = []
-        for path in self._active_template_paths():
-            try:
-                present = path in self.reports and tpl_path(path).is_file()
-            except (OSError, ValueError):
-                present = False
-            if not present:
-                missing.append(path)
-        if missing:
-            show_report(self, "Bộ biểu mẫu thiếu tệp",
-                        "Mở Sửa bộ đang chọn để thay hoặc bỏ mẫu bị thiếu.\n\n" + "\n".join(missing))
-            return
-        pending = self.selected_templates()
+        checked = self.selected_templates()
+        active = self._active_template_paths()
+        pending = checked
+        if active:
+            def selected_or_missing(path):
+                if path in checked or path not in self.reports:
+                    return True
+                try:
+                    return not tpl_path(path).is_file()
+                except (OSError, ValueError):
+                    return True
+
+            pending = [path for path in active if selected_or_missing(path)]
         if not pending:
             QMessageBox.information(self, "Chọn biểu mẫu", "Chọn ít nhất một mẫu để xuất Word.")
             return
+
+        session = self.store.composition_session if self.composition_open else None
+        versions, assignments = (session["templates"], session["bindings"]) if session else ({}, {})
         export_order = pending
-        name, values = self._snapshot()
-        declared = self.declared_fields()
-        required_fields = self.store.active_validation()
-        allow_shared = frozenset(template for template, config in self.store.template_validation.items()
-                                 if config.get("allow_shared_records", False))
-        record_bindings = {}
+        today = datetime.now()
         results, output, notice = {}, None, ""
         while pending:
+            dialog = BatchPreflightDialog(self, pending, today, versions, assignments)
             try:
-                preview = partial(check_export, today=today, declared=declared, record_bindings=record_bindings,
-                                  allow_shared=allow_shared, preview_sources=not record_bindings)
-                reports = self._run_task("Đang kiểm tra biểu mẫu…", preview, pending, values,
-                                         required_fields, self.report_cache)
-            except TaskCancelled:
-                self.statusBar().showMessage("Đã hủy kiểm tra trước khi xuất")
-                return
-            blocked = {template: report for template, report in reports.items()
-                       if any(issue not in report.value_issues for issue in report.errors)}
-            if blocked:
-                details = "\n\n".join(template_actions._report_text(template, report)
-                                      for template, report in blocked.items())
-                if len(blocked) == len(reports):
-                    show_report(self, "Không có biểu mẫu có thể xuất", details)
+                if not dialog.recheck(pending) or dialog.exec() != QDialog.DialogCode.Accepted:
                     return
-                if not show_report(
-                    self, "Biểu mẫu lỗi trước khi xuất",
-                    f"{len(blocked)} mẫu có lỗi. Có thể bỏ qua các mẫu này và xuất các mẫu còn lại.\n\n{details}",
-                    confirm=True, confirm_text="Bỏ qua mẫu lỗi", cancel_text="Quay lại chỉnh sửa",
-                ):
+                selected = dialog.ready()
+                if not selected:
                     return
-                for template, report in blocked.items():
-                    results[template] = ExportResult(template, error="Đã bỏ qua. " + report.errors[0].message)
-                pending = [template for template in pending if template not in blocked]
-                reports = {template: reports[template] for template in pending}
-            merge = {template: report for template, report in reports.items() if report.record_fields}
-            if merge and not record_bindings:
-                record_bindings = self._select_merge_sources(merge, required_fields, values, declared, today, allow_shared)
-                if record_bindings is None:
+                try:
+                    record_bindings = dialog.export_sources(selected)
+                except OSError as exc:
+                    QMessageBox.warning(self, "Kho hồ sơ đã thay đổi", file_error_message(exc))
                     return
-                continue
-            incomplete = {
-                template: tuple({issue.location: issue
-                                 for issue in (*report.value_issues, *report.required_issues)}.values())
-                for template, report in reports.items() if report.value_issues or report.required_issues
-            }
-            if incomplete:
-                if not self._open_completion(incomplete, reports, skip=len(incomplete) < len(reports)):
-                    return
-                for template, issues in incomplete.items():
-                    results[template] = ExportResult(template, error="Đã bỏ qua. " + issues[0].message)
-                pending = [template for template in pending if template not in incomplete]
-                reports = {template: reports[template] for template in pending}
-            if not self._approve_export(reports):
-                return
+                approved = {path: dialog.reports[path].missing for path in selected}
+                versions, assignments = dialog.versions, dialog.assignments
+                write_versions = {path: versions[path] for path in selected}
+                for path in pending:
+                    if path not in approved:
+                        results[path] = ExportResult(path, error="Đã bỏ qua. " + dialog.skipped_reason(path))
+            finally:
+                dialog.deleteLater()
+            name, values = self._snapshot()
+            declared = self.declared_fields()
             if output is None:
                 saved_dir = Path(self.store.out_dir) if self.store.out_dir else OUTPUT_DIR
                 if not saved_dir.is_absolute():
@@ -1576,17 +1660,17 @@ class MainWindow(QMainWindow):
                     self, "Thư mục xuất Word", str(saved_dir if saved_dir.is_dir() else OUTPUT_DIR))
                 if not output:
                     return
-                if any(template not in record_bindings for template in pending) and (
+                if any(path not in record_bindings for path in selected) and (
                         self._snapshot() != self.saved or self.record_index is None):
                     if self.save_record(silent=True):
                         name = self.saved[0]
                     elif name or values:
                         notice = "Hồ sơ chưa được lưu. Dùng Lưu hồ sơ để xem chi tiết."
-            approved = {template: report.missing for template, report in reports.items()}
             write_batch = partial(export_batch, today=today, declared=declared,
-                                  record_bindings=record_bindings, allow_shared=allow_shared)
-            attempt = self._run_task("Đang xuất Word…", write_batch, pending, values, name or "HoSo",
-                                     output, approved, required_fields, stop_after_file=True)
+                                  record_bindings=record_bindings, allow_shared=self._shared_record_templates(),
+                                  template_versions=write_versions)
+            attempt = self._run_task("Đang xuất Word…", write_batch, selected, values, name or "HoSo",
+                                     output, approved, self.store.active_validation(), stop_after_file=True)
             self.store.out_dir = "Output" if Path(output).resolve() == OUTPUT_DIR else output
             results.update((row.name, row) for row in attempt)
             pending = self._show_export_results([results[path] for path in export_order if path in results],

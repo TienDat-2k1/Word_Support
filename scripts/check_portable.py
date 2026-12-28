@@ -149,6 +149,8 @@ def _verify_diagnostics(report, **expected):
         require(result[key] == value, f"{report.stem}: {key} = {result[key]!r}, cần {value!r}.")
     if tuple(map(int, result["version"].split("."))) >= (1, 6, 2):
         require(result.get("studio_record_export") is True, f"{report.stem}: luồng Studio và xuất nhiều hồ sơ chưa đạt.")
+    if tuple(map(int, result["version"].split("."))) >= (1, 9, 0):
+        require(result.get("identifier_import") is True, f"{report.stem}: nhập Excel theo mã định danh chưa đạt.")
     return result
 
 

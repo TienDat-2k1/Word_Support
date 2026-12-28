@@ -13,6 +13,7 @@ from zipfile import ZipFile
 _WINDOWS_DEVICES = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"} | {
     f"{prefix}{number}" for prefix in ("COM", "LPT") for number in "123456789¹²³"
 }
+MAX_OFFICE_BYTES = 128 * 1024 * 1024
 
 
 def file_error_message(exc):
@@ -114,13 +115,12 @@ def open_path(path):
 
 def validate_office_archive(stream):
     """Chặn tài liệu Office nén vượt giới hạn trước khi phân tích XML."""
-    limit = 128 * 1024 * 1024
     stream.seek(0, os.SEEK_END)
-    if stream.tell() > limit:
+    if stream.tell() > MAX_OFFICE_BYTES:
         raise ValueError("Tệp Office vượt quá 128 MiB.")
     stream.seek(0)
     with ZipFile(stream) as archive:
         entries = archive.infolist()
-        if len(entries) > 4096 or sum(entry.file_size for entry in entries) > limit:
+        if len(entries) > 4096 or sum(entry.file_size for entry in entries) > MAX_OFFICE_BYTES:
             raise ValueError("Nội dung giải nén của tệp Office vượt giới hạn.")
     stream.seek(0)

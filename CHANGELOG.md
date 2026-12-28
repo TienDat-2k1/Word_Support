@@ -1,5 +1,21 @@
 # Ghi chú phát hành Word Support
 
+## 1.9.0
+
+- Chọn cột định danh đã ghép trong bản xem trước nhập Excel/CSV. Hiển thị dòng thêm mới, cập nhật và dòng cần xử lý.
+- Khi nhiều hồ sơ khớp mã, chọn rõ hồ sơ đích. Kiểm tra mã trống, mã trùng trong các dòng đã chọn và số Excel có thể mất số 0 đầu trước khi ghi.
+
+## 1.8.0
+
+- Kiểm tra cả lô trước khi xuất Word, hiển thị theo mẫu các lỗi thẻ, lỗi nguồn hồ sơ và trường cần sửa.
+- Sửa trực tiếp từ dòng vấn đề và kiểm tra lại các mẫu liên quan. Chọn xuất các mẫu đã đạt, xác nhận riêng nếu chấp nhận trường tùy chọn còn trống.
+
+## 1.7.0
+
+- Lưu và mở lại một phiên soạn hồ sơ trong mỗi kho, gồm thứ tự biểu mẫu, hồ sơ chứa thông tin chung và hồ sơ theo từng vai trò.
+- Báo tệp mẫu không đọc được, mẫu đã thay đổi và hồ sơ cần chọn lại. Kiểm tra phiên bản mẫu trước khi ghi tài liệu Word.
+- Hiện mã SHA-256 của mẫu trong chi tiết kết quả xuất. Template Studio hiển thị cùng mã, các trường bắt buộc và lỗi thẻ khi xem trước một bản sao để khôi phục.
+
 ## 1.6.2
 
 - Ánh xạ trường thông tin chung và nhiều hồ sơ trong các đoạn Word có dấu ngắt dòng. Giữ dấu ngắt, định dạng và cấu trúc Word khi thay placeholder.
