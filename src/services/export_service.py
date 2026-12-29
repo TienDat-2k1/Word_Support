@@ -1,10 +1,11 @@
 """Kiểm tra và xuất từng biểu mẫu Word, giữ kết quả độc lập theo mẫu."""
 import logging
 from dataclasses import dataclass
+from functools import partial
 
 from src.services.multi_record_service import declared_for_export
 from src.services.placeholder_service import VariableResolver
-from src.services.template_service import inspect_named_template, tpl_path, tpl_title
+from src.services.template_service import inspect_named_template, tpl_folder, tpl_path, tpl_title
 from src.services.template_validation_service import check_values, inspect_document, unreadable_report
 from src.services.word_service import TemplateRevisionChanged, fill_document, open_versioned_document
 from src.utils.file_utils import file_error_message, reserve_path, safe_filename, staged_file
@@ -23,28 +24,42 @@ class ExportResult:
 
 
 def check_export(names, values, required_fields=None, cache=None, *, today=None, declared=(),
-                 record_bindings=None, allow_shared=(), preview_sources=False, task=None):
+                 record_bindings=None, allow_shared=(), preview_sources=False, registry=None,
+                 form_validation=None, task=None):
     names = list(names)
     required_fields = required_fields or {}
     declared = declared_for_export(declared, required_fields)
-    resolver = VariableResolver(values, today, declared)
+    resolver = VariableResolver(values, today, declared, registry=registry)
     record_bindings = record_bindings or {}
+    allow_shared = frozenset(allow_shared)
+    root = None
     reports = {}
     for index, name in enumerate(names):
         if task is not None:
             task.checkpoint()
             task.report(index, len(names), f"Đang kiểm tra mẫu {index + 1}/{len(names)}")
-        report = inspect_named_template(name) if cache is None else inspect_named_template(name, cache)
-        scoped = VariableResolver(values, today, declared, records=record_bindings[name]) if name in record_bindings else resolver
+        if cache is None:
+            report = inspect_named_template(name)
+        else:
+            if index == 0:
+                try:
+                    root = tpl_folder()
+                except OSError:
+                    # Each failed path still gets its own report.
+                    pass
+            report = inspect_named_template(name, cache, root=root)
+        scoped = resolver.for_records(record_bindings[name]) if name in record_bindings else resolver
         reports[name] = check_values(report, values, required_fields.get(name, ()),
-                                     resolver=scoped, allow_shared=name in allow_shared, preview_sources=preview_sources)
+                                     resolver=scoped, allow_shared=name in allow_shared, preview_sources=preview_sources,
+                                     form_check=partial(form_validation.word, name) if form_validation else None)
     if task is not None:
         task.checkpoint()
         task.report(len(names), len(names), "Đã kiểm tra biểu mẫu")
     return reports
 
 
-def _export_one(name, values, rec_name, out_dir, approved_missing, required, resolver, allow_shared, expected_digest):
+def _export_one(name, values, rec_name, out_dir, approved_missing, required, resolver, allow_shared, expected_digest,
+                form_check):
     try:
         doc, digest = open_versioned_document(tpl_path(name), expected_digest)
     except TemplateRevisionChanged:
@@ -55,7 +70,8 @@ def _export_one(name, values, rec_name, out_dir, approved_missing, required, res
     try:
         plans = []
         report = inspect_document(doc, plans=plans, declared=resolver.declared)
-        report = check_values(report, values, required, resolver=resolver, allow_shared=allow_shared)
+        report = check_values(report, values, required, resolver=resolver, allow_shared=allow_shared,
+                              form_check=form_check)
         missing = report.missing
         errors = report.errors + report.required_issues
         if errors:
@@ -85,14 +101,16 @@ def _export_one(name, values, rec_name, out_dir, approved_missing, required, res
 
 
 def export_batch(names, values, rec_name, out_dir, approved_missing, required_fields=None, *, today=None, declared=(),
-                 record_bindings=None, allow_shared=(), template_versions=None, task=None):
+                 record_bindings=None, allow_shared=(), template_versions=None, registry=None,
+                 form_validation=None, task=None):
     """Chỉ dừng giữa hai tệp. Mỗi mẫu có kết quả đúng với phần đã xử lý."""
     names = list(names)
     results = []
     required_fields = required_fields or {}
     declared = declared_for_export(declared, required_fields)
-    resolver = VariableResolver(values, today, declared)
+    resolver = VariableResolver(values, today, declared, registry=registry)
     record_bindings = record_bindings or {}
+    allow_shared = frozenset(allow_shared)
     template_versions = template_versions or {}
     for index, name in enumerate(names):
         if task is not None:
@@ -100,10 +118,11 @@ def export_batch(names, values, rec_name, out_dir, approved_missing, required_fi
                 results.extend(ExportResult(pending, stopped=True) for pending in names[index:])
                 break
             task.report(index, len(names), f"Đang xuất mẫu {index + 1}/{len(names)}")
-        scoped = VariableResolver(values, today, declared, records=record_bindings[name]) if name in record_bindings else resolver
+        scoped = resolver.for_records(record_bindings[name]) if name in record_bindings else resolver
         results.append(_export_one(name, values, rec_name, out_dir, approved_missing,
                                    required_fields.get(name, ()), scoped, name in allow_shared,
-                                   template_versions.get(name)))
+                                   template_versions.get(name),
+                                   partial(form_validation.word, name) if form_validation else None))
         if task is not None:
             task.report(index + 1, len(names), f"Đã xử lý {index + 1}/{len(names)} mẫu")
     logger.info("Xuất Word hoàn tất: đã ghi %d, lỗi %d, đã dừng %d",

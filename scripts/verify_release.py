@@ -13,7 +13,10 @@ EXE = APP + ".exe"
 DOCX_RUNTIME_RESOURCE = "_internal/docx/templates/default.docx"
 FOLDERS = {"_internal", "Templates", "Output", "Backups", "Logs", "Licenses"}
 FILES = {EXE, "data.json", "VERSION", "README.txt", "CHANGELOG.md", "THIRD_PARTY_NOTICES.txt"}
-WORKSPACE_ENTRIES = {"data.json", "Templates", "Output", "Backups", "Logs"}
+FIELD_CATALOG = "Templates/Các trường.docx"
+FIELD_CATALOG_ASSET = "release_assets/Các trường.docx"
+FIELD_CATALOG_PATHS = (FIELD_CATALOG, "Templates/Fields.docx")
+WORKSPACE_ENTRIES = {"data.json", "Templates", "Output", "Backups", "Logs", "config"}
 REQUIRED = {
     EXE, "VERSION", "data.json", "README.txt", "CHANGELOG.md", "THIRD_PARTY_NOTICES.txt",
     "Templates/README.txt", "Output/", "Backups/", "Logs/",
@@ -75,7 +78,7 @@ def _valid_member(info):
     if first in {"Output", "Backups", "Logs"}:
         return name == first + "/"
     if first == "Templates":
-        return name in {"Templates/", "Templates/README.txt"}
+        return name in {"Templates/", "Templates/README.txt", *FIELD_CATALOG_PATHS}
     if name == DOCX_RUNTIME_RESOURCE:
         return not info.is_dir()
     return first in FOLDERS and all(
@@ -98,6 +101,7 @@ def verify_release(path, destination=None):
             workspace = {name for name in names if name.split("/", 1)[0] in WORKSPACE_ENTRIES}
             required = UPDATE_REQUIRED if update else REQUIRED
             if (not required <= names or (update and workspace)
+                    or (not update and len(names.intersection(FIELD_CATALOG_PATHS)) != 1)
                     or len({name.lower().rstrip("/") for name in names}) != len(members)
                     or sum(info.file_size for info in members) > 512 * 1024 * 1024
                     or not all(_valid_member(info) for info in members)):

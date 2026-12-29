@@ -30,9 +30,10 @@ _RECORD = re.compile(r"record([+-]?[0-9]+)\s*\.\s*(.*)", re.DOTALL)
 
 
 class PlaceholderError(ValueError):
-    def __init__(self, message, suggestion=""):
+    def __init__(self, message, suggestion="", *, category="syntax"):
         super().__init__(message)
         self.suggestion = suggestion
+        self.category = category
 
 
 class FieldValueError(ValueError):
@@ -225,7 +226,7 @@ def _parse_expression(body, literal, declared_base):
             correction[index] = formatter_name(close[0]) if close else ""
             suggestion = _suggest(" | ".join([source_text(body), *filter(None, correction)]))
             message = f"Định dạng không hợp lệ. Không tồn tại formatter “{name}”." if name else "Thiếu formatter sau dấu |."
-            raise PlaceholderError(message, suggestion)
+            raise PlaceholderError(message, suggestion, category="formatter")
         formatter = FORMATTERS[key]
         try:
             argument = _read_argument(formatter, match[2].strip() if match else None)
@@ -233,7 +234,7 @@ def _parse_expression(body, literal, declared_base):
             example = formatter.syntax or key
             fixed = [*names[:index], example, *names[index + 1:]]
             raise PlaceholderError(f"Tham số của {key}: {exc}",
-                                   _suggest(" | ".join([source_text(body), *fixed]))) from None
+                                   _suggest(" | ".join([source_text(body), *fixed])), category="formatter") from None
         if formatter.date_parts and system in ("day", "month", "year") and offset is None:
             raise PlaceholderError(f"Dùng {{{{today|{fold(name)}}}}} hoặc {{{{{system}}}}}.", _suggest(system))
         typed = formatter.date_parts or formatter.value_type != "text"
@@ -242,7 +243,8 @@ def _parse_expression(body, literal, declared_base):
             if (converted or system == "longtime" and formatter.value_type != "time"
                     or date_source and formatter.value_type in ("number", "time")):
                 raise PlaceholderError("Các kiểu dữ liệu của formatter không tương thích.",
-                                       _suggest(" | ".join([source_text(body), *names[:index], *names[index + 1:]])))
+                                       _suggest(" | ".join([source_text(body), *names[:index], *names[index + 1:]])),
+                                       category="formatter")
             if formatter.value_type == "number" and is_identifier(source):
                 raise PlaceholderError("Trường mã định danh phải được giữ dưới dạng văn bản.", _suggest(source))
             converted = True
@@ -253,16 +255,24 @@ def _parse_expression(body, literal, declared_base):
 class VariableResolver:
     """Tái sử dụng giá trị và chuyển đổi ngày trong một tác vụ."""
 
-    def __init__(self, values, today=None, declared=(), *, records=None):
+    def __init__(self, values, today=None, declared=(), *, records=None, registry=None):
         self.values = values
         moment = datetime.now() if today is None else today
+        self.moment = moment
         self.today = CalendarDate.from_date(moment)
         self.clock = moment.time() if isinstance(moment, datetime) else time()
         self.declared = frozenset(values) | frozenset(declared)
         self.records = records or {}
+        self.registry = registry
+        self._resolved_fields = {}
+        self._record_field_indexes = {}
         self._rendered = {}
         self._dates = {}
         self._numbers = {}
+
+    def for_records(self, records):
+        """Use the same draft and timestamp with a separate set of role sources."""
+        return VariableResolver(self.values, self.moment, self.declared, records=records, registry=self.registry)
 
     def evaluate(self, expression):
         if expression not in self._rendered:
@@ -339,10 +349,15 @@ class VariableResolver:
 
     def get(self, name):
         record, field = split_record(name)
-        if not record:
-            return self.values.get(field)
-        source = self.records.get(record)
-        return source.values.get(field) if source is not None else None
+        source = self.records.get(record) if record else None
+        values = source.values if source is not None else self.values if not record else {}
+        if self.registry is None or field in values:
+            return values.get(field)
+        if name not in self._resolved_fields:
+            if record not in self._record_field_indexes and self.registry.resolve(field):
+                self._record_field_indexes[record] = self.registry.value_index(values)
+            self._resolved_fields[name] = self.registry.value(values, field, index=self._record_field_indexes.get(record))
+        return self._resolved_fields[name]
 
     @staticmethod
     def _as_text(value, default):

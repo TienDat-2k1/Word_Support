@@ -9,7 +9,7 @@ from tarfile import open as open_tar
 from urllib.request import urlopen
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
-from verify_release import WORKSPACE_ENTRIES, package_name, sha256_line, update_name
+from verify_release import FIELD_CATALOG, FIELD_CATALOG_ASSET, WORKSPACE_ENTRIES, package_name, sha256_line, update_name
 
 QT = "https://download.qt.io/archive/qt/6.12/6.12.0/submodules/"
 PYSIDE = "https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.12.0-src/"
@@ -108,6 +108,7 @@ def package_release(root, app, destination, scratch, source_cache, version):
         encoding="utf-8-sig",
     )
     (app / "data.json").write_bytes(b"{}\n")
+    shutil.copyfile(root / FIELD_CATALOG_ASSET, app / FIELD_CATALOG)
     shutil.copyfile(root / "VERSION", app / "VERSION")
     shutil.copyfile(root / "CHANGELOG.md", app / "CHANGELOG.md")
     (app / "README.txt").write_text((root / "docs/RELEASE_GUIDE.md").read_text(encoding="utf-8"),

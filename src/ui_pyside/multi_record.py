@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (
 )
 
 from src.services.multi_record_service import RecordSource, profile_label, slot_report
+from src.services.profile_identity import profile_codes
 from src.services.placeholder_service import VariableResolver, split_record
 from src.services.template_validation_service import check_values
 from src.ui_pyside.messages import show_report
@@ -57,7 +58,8 @@ class ProfilePicker(QDialog):
 
 class MultiRecordDialog(QDialog):
     def __init__(self, parent, reports, required, values, declared, today, store, current_id,
-                 draft, allow_shared, *, initial_bindings=None, save_session=False, review_template=None, review_slot=None):
+                 draft, allow_shared, *, initial_bindings=None, save_session=False, review_template=None, review_slot=None,
+                 registry=None, form_validation=None):
         super().__init__(parent)
         self.setWindowTitle("Chọn nguồn dữ liệu")
         self.resize(850, 525)
@@ -65,6 +67,8 @@ class MultiRecordDialog(QDialog):
         self.required = required
         self.values = values
         self.declared = declared
+        self.registry = registry
+        self.form_validation = form_validation
         self.today = today
         self.store = store
         self.current_id = current_id
@@ -151,7 +155,8 @@ class MultiRecordDialog(QDialog):
             self.store = fresh
         self.records = self.store.record_sources()
         self.by_id = {record["profile_id"]: record for record in self.records}
-        self.model.refresh(self.records, profile_label)
+        self.codes = profile_codes(self.records, self.registry)
+        self.model.refresh(self.records, lambda record: profile_label(record, self.codes[record["profile_id"]], self.registry))
         self.snapshots.clear()
         self.slot_checks.clear()
         self._show_template()
@@ -201,7 +206,7 @@ class MultiRecordDialog(QDialog):
                 record = self.by_id[profile_id]
                 if profile_id == self.current_id and self.draft is not None:
                     record = {**record, "values": self.draft}
-                self.snapshots[profile_id] = RecordSource.snapshot(record)
+                self.snapshots[profile_id] = RecordSource.snapshot(record, self.codes[profile_id], self.registry)
             sources[slot] = self.snapshots[profile_id]
         return sources
 
@@ -223,7 +228,8 @@ class MultiRecordDialog(QDialog):
             cached = self.slot_checks.get((name, slot))
             if cached is None or cached[0] != key:
                 checked = slot_report(self.reports[name], slot, self.values, self.declared,
-                                      self.required.get(name, {}), sources, self.today)
+                                      self.required.get(name, {}), sources, self.today, registry=self.registry,
+                                      form_check=self.form_check(name))
                 self.slot_checks[name, slot] = key, checked
             else:
                 checked = cached[1]
@@ -279,9 +285,9 @@ class MultiRecordDialog(QDialog):
         details = []
         blocked = False
         for name, report in self.reports.items():
-            resolver = VariableResolver(self.values, self.today, self.declared, records=result[name])
+            resolver = VariableResolver(self.values, self.today, self.declared, records=result[name], registry=self.registry)
             checked = check_values(report, self.values, self.required.get(name, {}), resolver=resolver,
-                                   allow_shared=name in self.allow_shared)
+                                   allow_shared=name in self.allow_shared, form_check=self.form_check(name))
             issues = (*checked.source_issues, *checked.value_issues, *checked.required_issues)
             source_error = any(issue.error for issue in checked.source_issues)
             blocked |= source_error
@@ -296,6 +302,9 @@ class MultiRecordDialog(QDialog):
         if not blocked:
             self.result_bindings = result
         return not blocked
+
+    def form_check(self, name):
+        return (lambda field, value: self.form_validation.word(name, field, value)) if self.form_validation else None
 
     def accept(self):
         if self.save_session or self.review_template or self._check(continuing=True):

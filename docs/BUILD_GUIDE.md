@@ -15,7 +15,7 @@ Lệnh đã dùng để tạo gói bàn giao từ hai cache cục bộ.
 .\scripts\build.bat --wheelhouse dist/.portable-wheelhouse --source-cache dist/.portable-sources
 ```
 
-Build kiểm tra môi trường, phụ thuộc, toàn bộ unittest, giao diện PySide6 ở 100%, 125%, 150% và 200% DPI, rồi chạy PyInstaller onedir. ZIP cài mới chứa dữ liệu rỗng và kho mẫu ngoài EXE. Gói cập nhật chỉ chứa thành phần ứng dụng và tài liệu. Bộ kiểm thử kiểm tra cấu trúc, SHA-256 và CRC, sau đó chạy EXE giải nén từ cả hai gói. Chỉ khi các bước thành công, thư mục staging mới được đưa ra `dist`.
+Build kiểm tra môi trường, phụ thuộc, toàn bộ unittest, giao diện PySide6 ở 100%, 125%, 150% và 200% DPI, rồi chạy PyInstaller onedir. ZIP cài mới chứa dữ liệu rỗng và kho mẫu ngoài EXE. Danh mục cài mới lấy từ `release_assets/Các trường.docx`, dành riêng cho nội dung mặc định của bản phát hành. Gói cập nhật chỉ chứa thành phần ứng dụng và tài liệu. Bộ kiểm thử kiểm tra cấu trúc, SHA-256 và CRC, sau đó chạy EXE giải nén từ cả hai gói. Chỉ khi các bước thành công, thư mục staging mới được đưa ra `dist`.
 
 Để tạo ZIP nghiệm thu nội bộ bằng cache cục bộ, dùng tùy chọn `--qa`. Kết quả nằm trong `dist/QA-Portable-*`, với `qa_only` trong báo cáo runtime. Bộ kiểm tra chạy EXE với kho giả lập, gồm mở và lưu kho JSON cũ, Validation, mẫu nhiều cấp và thư mục dữ liệu độc lập qua `--workspace`.
 
@@ -27,9 +27,10 @@ Build kiểm tra môi trường, phụ thuộc, toàn bộ unittest, giao diện
 .\.venv\Scripts\python.exe -X utf8 scripts\verify_release.py '<đường dẫn ZIP Portable>'
 .\.venv\Scripts\python.exe -X utf8 scripts\check_portable.py '<đường dẫn ZIP Portable>' --startup-runs 5
 .\.venv\Scripts\python.exe -B -X utf8 -m scripts.benchmark_performance
+.\.venv\Scripts\python.exe -B -X utf8 -m scripts.benchmark_release large
 ```
 
-`RUNTIME_TESTS.json` chứa từng mẫu đo, trung vị thời gian tới cửa sổ chính và working set của EXE với kho trống. So sánh các bản trên cùng máy với cùng số lượt. Benchmark mã nguồn dùng hồ sơ và DOCX tổng hợp để đo đọc kho, tìm kiếm, đọc danh mục và xuất Word.
+`RUNTIME_TESTS.json` chứa từng mẫu đo, trung vị thời gian tới cửa sổ chính và working set của EXE với kho trống. So sánh các bản trên cùng máy với cùng số lượt. Benchmark mã nguồn dùng hồ sơ và DOCX tổng hợp. `benchmark_release` nhận `small`, `medium` hoặc `large` và có thể ghi cProfile qua `--profile`.
 
 `scripts/build_release.py` vẫn hỗ trợ gói mã nguồn cũ. Gói Portable dùng tên riêng. Khi bàn giao bản Portable, cung cấp cả gói mã nguồn Qt tương ứng và hai tệp SHA-256. Dữ liệu hồ sơ và biểu mẫu nghiệp vụ được bàn giao qua kênh riêng theo quyền truy cập.
 

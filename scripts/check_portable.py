@@ -18,7 +18,7 @@ from zipfile import ZipFile
 from docx import Document
 from pefile import PE, RESOURCE_TYPE
 
-from verify_release import EXE, update_name, verify_release
+from verify_release import EXE, FIELD_CATALOG_PATHS, update_name, verify_release
 
 
 def require(condition, message):
@@ -151,6 +151,8 @@ def _verify_diagnostics(report, **expected):
         require(result.get("studio_record_export") is True, f"{report.stem}: luồng Studio và xuất nhiều hồ sơ chưa đạt.")
     if tuple(map(int, result["version"].split("."))) >= (1, 9, 0):
         require(result.get("identifier_import") is True, f"{report.stem}: nhập Excel theo mã định danh chưa đạt.")
+    if tuple(map(int, result["version"].split("."))) >= (1, 9, 1):
+        require(result.get("form_designer") is True, f"{report.stem}: lưu và mở lại từ Form Designer chưa đạt.")
     return result
 
 
@@ -211,6 +213,8 @@ def check_portable(archive, startup_runs=3):
         cwd = scratch / "Separate working directory"
         cwd.mkdir()
         version = verify_release(archive, app)
+        catalog = next(app / name for name in FIELD_CATALOG_PATHS if (app / name).is_file())
+        original_catalog = catalog.read_bytes()
         icon_sizes = verify_icon(app)
         samples = [native_window(app / EXE, cwd) for _ in range(startup_runs)]
         working_sets = [ram for _, ram in samples if ram is not None]
@@ -218,6 +222,10 @@ def check_portable(archive, startup_runs=3):
         require((app / "settings.ini").is_file(), "Thiếu cấu hình đã lưu cạnh EXE.")
         require(json.loads((app / "data.json").read_text(encoding="utf-8")).get("records") == [],
                 "EXE chưa lưu kho hồ sơ hợp lệ khi đóng.")
+        require(catalog.read_bytes() == original_catalog, "EXE đã ghi lại tài liệu nguồn danh mục.")
+        registry_path = Path("config/field_registry.json")
+        registry = json.loads((app / registry_path).read_text(encoding="utf-8"))
+        require(bool(registry["fields"]), "EXE chưa đồng bộ danh mục trường.")
         # WScript.Shell dùng bộ mã Windows khi đặt đích .lnk. Đường dẫn Unicode
         # được kiểm tra ở các lần chạy trực tiếp bên dưới.
         shortcut(app / EXE, cwd)
@@ -227,12 +235,23 @@ def check_portable(archive, startup_runs=3):
         cwd.mkdir()
         exe = app / EXE
         templates = app / "Templates"
+        catalog = templates / catalog.name
+        doc = Document(catalog)
+        doc.add_paragraph("{{Trường kiểm thử Portable}}")
+        doc.save(catalog)
+        after_catalog = catalog.read_bytes()
+        diagnostics = diagnose(exe, cwd, "registry-edit", templates=0, registry_fields=len(registry["fields"]) + 1)
+        updated_registry = json.loads((app / registry_path).read_text(encoding="utf-8"))
+        require(updated_registry["fields"][:-1] == registry["fields"], "Thêm trường đã thay đổi mã trường cũ.")
+        require(catalog.read_bytes() == after_catalog, "EXE đã ghi lại sửa đổi trong tài liệu nguồn.")
+        with exclusive(catalog):
+            diagnose(exe, cwd, "registry-locked", templates=0, registry_fields=len(updated_registry["fields"]))
         templates.rename(app / "Biểu mẫu cũ")
         data = app / "data.json"
         data.unlink()
         diagnose(exe, cwd, "missing", created_templates=True, records=0, data_error=False, templates=0,
-                 version=version, window_icon=True, window_theme=True,
-                 menus=["Hồ sơ", "Biểu mẫu", "Dữ liệu", "Giao diện"])
+                 version=version, window_icon=True, window_theme=True, registry_fields=len(updated_registry["fields"]),
+                 menus=["Hồ sơ", "Vụ việc / Vụ án", "Biểu mẫu", "Dữ liệu", "Giao diện"])
         require(templates.is_dir(), "Ứng dụng chưa khởi tạo lại Templates.")
         record = {"records": [{"name": "Hồ sơ thử", "values": {"Tên": "Kiểm tra"}}]}
         legacy = app / "du_lieu.json"
@@ -241,8 +260,12 @@ def check_portable(archive, startup_runs=3):
         diagnose(exe, cwd, "legacy", records=1, data_error=False, templates=0)
         require(legacy.read_bytes() == original_legacy, "Ứng dụng sửa kho JSON cũ khi đọc.")
         native_window(exe, cwd)
-        require(json.loads(data.read_text(encoding="utf-8"))["records"] == record["records"],
+        migrated = json.loads(data.read_text(encoding="utf-8"))["records"]
+        require([{"name": item["name"], "values": item["values"]} for item in migrated] == record["records"],
                 "Ứng dụng không giữ hồ sơ khi nâng cấp từ kho JSON cũ.")
+        profile_id = migrated[0].get("profile_id", "")
+        require(len(profile_id) == 32 and all(char in "0123456789abcdef" for char in profile_id),
+                "Ứng dụng chưa lưu mã hồ sơ ổn định khi mở kho JSON cũ.")
         require(legacy.read_bytes() == original_legacy, "Ứng dụng sửa kho JSON cũ khi lưu.")
         legacy.unlink()
         group = templates.joinpath(*(f"Cấp {level}" for level in range(1, 11)))
@@ -330,10 +353,29 @@ def check_portable(archive, startup_runs=3):
                 "template_metadata": {merge_name: {"title": "Mẫu nhiều nguồn"}},
             }
             (workspace / "data.json").write_text(json.dumps(upgrade, ensure_ascii=False), encoding="utf-8")
-            preserved = {path: path.read_bytes() for path in (workspace / "data.json", merge, selected_template, backup)}
+            upgrade_catalog = workspace / "Templates" / "Fields.docx"
+            upgrade_catalog.write_bytes(original_catalog)
+            diagnose(update_app / EXE, cwd, "update-registry", workspace=workspace, templates_adjacent=False,
+                     registry_fields=len(registry["fields"]))
+            preserved = {path: path.read_bytes() for path in (workspace / "data.json", merge, selected_template, backup,
+                                                              upgrade_catalog, workspace / registry_path)}
+            extra = {}
+            if tuple(map(int, version.split("."))) >= (1, 9, 1):
+                upgraded_registry = json.loads(preserved[workspace / registry_path])
+                field_id = next(field["field_id"] for field in upgraded_registry["fields"] if field["status"] == "active")
+                forms = workspace / "config" / "forms" / "layouts.json"
+                forms.parent.mkdir()
+                forms.write_text(json.dumps({
+                    "schema_version": 1, "active": ["upgrade-test"], "layouts": [{
+                        "form_id": "upgrade-test", "form_name": "Bố cục thử", "schema_version": 1,
+                        "groups": [{"group_id": "test", "title": "Kiểm thử", "fields": [{"field_id": field_id}]}],
+                    }],
+                }, ensure_ascii=False), encoding="utf-8")
+                preserved[forms] = forms.read_bytes()
+                extra["active_forms"] = 1
             for run in ("update", "update-restart"):
                 diagnose(update_app / EXE, cwd, run, workspace=workspace, templates_adjacent=False, templates=2,
-                         records=2, active_validation_fields=1, data_error=False)
+                         records=2, active_validation_fields=1, data_error=False, **extra)
             require(all(path.read_bytes() == payload for path, payload in preserved.items()),
                     "Gói cập nhật đã sửa kho hồ sơ, biểu mẫu hoặc bản sao lưu.")
             update_status = "PASSED"
@@ -342,7 +384,9 @@ def check_portable(archive, startup_runs=3):
             "startup_samples": [{"seconds": seconds, "working_set_bytes": ram} for seconds, ram in samples],
             "windows_release": sys.getwindowsversion().build,
             "icon_sizes": icon_sizes, "native_window_icon": True,
-            "shortcut": "PASSED", "binary_tests": "PASSED", "application_update": update_status}
+            "shortcut": "PASSED", "binary_tests": "PASSED", "application_update": update_status,
+            "field_registry": "PASSED",
+            **({"form_designer": "PASSED"} if diagnostics.get("form_designer") is True else {})}
 
 
 if __name__ == "__main__":

@@ -8,6 +8,7 @@ from itertools import combinations
 
 from src.services.date_expression import read_date, read_time
 from src.services.number_format import is_identifier, number as format_number, read_number
+from src.services.profile_identity import is_cccd_field
 from src.utils.text_utils import fold
 
 
@@ -79,7 +80,7 @@ def configured_rule(field, kind, parameters):
 
 def suggested_rule(field):
     folded = " ".join(fold(field).split())
-    if folded in ("cccd", "so cccd", "so can cuoc", "can cuoc cong dan"):
+    if is_cccd_field(field):
         return "digits", ("12",)
     if "dien thoai" in folded or folded == "sdt":
         return "digits", ("10",)

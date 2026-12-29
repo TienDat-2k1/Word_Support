@@ -249,7 +249,7 @@ def main():
             entry.setText("Giá trị mẫu" if index % 2 == 0 else "")
             if flush:
                 flush()
-            assert field_window.completion_button.isEnabled() == bool(index % 2)
+            assert field_window.completion_action.isEnabled() == bool(index % 2)
 
         measure("Required edit 38", 30, edit_required)
         field_window.executor.shutdown()

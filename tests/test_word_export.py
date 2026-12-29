@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from datetime import datetime
 from errno import ENOSPC
 from pathlib import Path
 from unittest.mock import patch
@@ -43,6 +44,64 @@ class WordExportTests(unittest.TestCase):
         self.assertIsNone(result.error)
         self.assertEqual(Document(result.path).paragraphs[0].text,
                          "  1. đã gửi UBND.   / đã gửi UBND / 2026-123")
+
+    def test_batch_freezes_system_time_for_global_and_record_templates(self):
+        from src.services.multi_record_service import RecordSource
+
+        self.make_doc("A.docx", "{{day}}")
+        self.make_doc("B.docx", "{{day}} {{record1.Tên}}")
+        bindings = {"B.docx": {"record1": RecordSource("p1", "Hồ sơ thử", {"Tên": "An"})}}
+
+        class Clock(datetime):
+            calls = 0
+
+            @classmethod
+            def now(cls):
+                cls.calls += 1
+                return cls(2024, 2, 29, 23, 59) if cls.calls == 1 else cls(2024, 3, 1)
+
+        with patch("src.services.placeholder_service.datetime", Clock):
+            results = export_batch(["A.docx", "B.docx"], {}, "Mẫu", self.out, {}, record_bindings=bindings)
+        self.assertEqual(Clock.calls, 1)
+        self.assertEqual([Document(row.path).paragraphs[0].text for row in results], ["29", "29 An"])
+
+    def test_sync_doc_preserves_originals_skips_existing_docx_and_can_be_retried(self):
+        from src.services.template_import_service import sync_legacy_templates
+
+        existing = self.make_doc("Nhóm/Đã xử lý.DOCX", "{{Giữ bản đã sửa}}")
+        existing_bytes = existing.read_bytes()
+        group = existing.parent
+        good, bad, old = (group / name for name in ("Mẫu mới.DOC", "Mẫu lỗi.doc", "Đã xử lý.doc"))
+        temporary = group / "~$Word.doc"
+        catalog = self.templates / "Các trường.doc"
+        for path in (good, bad, old, temporary, catalog):
+            path.write_bytes(b"Original DOC")
+        self.assertEqual(set(template_service.scan_pending_legacy_templates()),
+                         {("Nhóm/Mẫu mới.DOC", "Nhóm/Mẫu mới.docx"), ("Nhóm/Mẫu lỗi.doc", "Nhóm/Mẫu lỗi.docx")})
+
+        def convert(path):
+            if path == bad:
+                raise RuntimeError("Tệp DOC bị lỗi")
+            stage = self.root / "converted"
+            stage.mkdir()
+            doc = Document()
+            doc.add_paragraph("{{Họ và tên}}")
+            target = stage / "Tạm.docx"
+            doc.save(target)
+            return str(target)
+
+        with patch("src.services.template_import_service.convert_doc_to_docx", side_effect=convert) as engine:
+            result = sync_legacy_templates()
+            self.assertEqual({call.args[0] for call in engine.call_args_list}, {good, bad})
+            self.assertEqual(result.added, ["Nhóm/Mẫu mới.docx"])
+            self.assertIn("Mẫu lỗi.docx", result.errors[0])
+            self.assertEqual(inspect_template(group / "Mẫu mới.docx").fields, ("Họ và tên",))
+            engine.reset_mock()
+            self.assertEqual(sync_legacy_templates().added, [])
+            engine.assert_called_once_with(bad)
+        self.assertEqual(existing.read_bytes(), existing_bytes)
+        self.assertFalse((group / "Mẫu lỗi.docx").exists())
+        self.assertTrue(all(path.read_bytes() == b"Original DOC" for path in (good, bad, old, temporary, catalog)))
 
     def test_recursive_catalog_cache_and_persisted_paths(self):
         names = ["Mẫu.docx"]

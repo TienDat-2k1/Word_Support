@@ -5,7 +5,9 @@ import unittest
 from pathlib import Path
 from zipfile import ZipFile
 
-from scripts.build_release import RELEASE_FILES, ROOT, build_release, extract_release, verify_release
+from scripts.build_release import (
+    CATALOG_SOURCE, CATALOG_TARGET, RELEASE_FILES, ROOT, build_release, extract_release, verify_release,
+)
 
 
 class ReleaseTests(unittest.TestCase):
@@ -24,11 +26,12 @@ class ReleaseTests(unittest.TestCase):
         for name in RELEASE_FILES:
             target = source / name
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(ROOT / name, target)
+            shutil.copyfile(ROOT / (CATALOG_SOURCE if name == CATALOG_TARGET else name), target)
         return source
 
     def test_package_contains_only_allowlisted_sources(self):
         source = self._copy_source()
+        (source / CATALOG_TARGET).write_bytes(b"private test marker")
         for name in ("data.json", "report.docx", "local.wsbackup", "Templates/secret.docx",
                      "src/private_fixture.py", ".venv/local.py"):
             target = source / name
@@ -40,6 +43,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(archive.name, f"word-support-{version}-windows.zip")
         with ZipFile(archive) as package:
             self.assertEqual(tuple(package.namelist()), RELEASE_FILES)
+            self.assertEqual(package.read(CATALOG_TARGET), (ROOT / CATALOG_SOURCE).read_bytes())
         self.assertEqual(extract_release(archive, self.root / "install"), version)
         self.assertTrue((self.root / "install" / "main.py").exists())
         self.assertFalse((self.root / "install" / "data.json").exists())

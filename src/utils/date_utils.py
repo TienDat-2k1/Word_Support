@@ -31,4 +31,4 @@ def parse_date(s):
 def normalize_date(s):
     """'11/2/2026' -> '11/02/2026'. Không phải ngày hợp lệ thì trả nguyên văn."""
     p = parse_date(s)
-    return f"{p[0]:02d}/{p[1]:02d}/{p[2]}" if p else (s or "").strip()
+    return f"{p[0]:02d}/{p[1]:02d}/{p[2]:04d}" if p else (s or "").strip()

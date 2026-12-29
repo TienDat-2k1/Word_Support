@@ -10,6 +10,7 @@ _LIGHT = {
     "border": "#DCE3EB", "text": "#172033", "muted": "#566579",
     "disabled": "#586574", "success": "#15803D", "warning": "#D97706",
     "error": "#DC2626", "error_text": "#B91C1C", "selection": "#E0ECFA", "saved": "#DCFCE7",
+    "waiting": "#FFF0DA", "waiting_text": "#87480C",
 }
 _DARK = {
     "primary": "#2565A6", "pressed": "#1C4979", "hover": "#286099",
@@ -17,6 +18,7 @@ _DARK = {
     "border": "#435266", "text": "#F1F5F9", "muted": "#B8C5D5",
     "disabled": "#ADB8C5", "success": "#86DEAA", "warning": "#FFBE80",
     "error": "#FFB5C0", "error_text": "#FFB5C0", "selection": "#334E6F", "saved": "#214536",
+    "waiting": "#473523", "waiting_text": "#FFBE80",
 }
 
 
@@ -88,6 +90,16 @@ def widget_styles(palette):
     QTreeView#templateTree::item { padding: 2px 0; }
     QListView::item:hover, QTreeView::item:hover { background: %(secondary)s; }
     QListView::item:selected, QTreeView::item:selected { background: %(selection)s; color: %(text)s; }
+    QListView#caseList { background: %(surface)s; border: none; }
+    QListView#caseList::item { border: 1px solid %(border)s; border-radius: 6px; padding: 8px; }
+    QListView#caseList::item:selected { border-color: %(primary)s; }
+    QTreeView#casePeople::item { height: 28px; padding-left: 4px; }
+    QTabWidget#caseTabs::pane { border: none; }
+    QTabWidget#caseTabs QTabBar::tab {
+        color: %(muted)s; padding: 8px 12px; border-bottom: 2px solid transparent; margin-bottom: 3px;
+    }
+    QTabWidget#caseTabs QTabBar::tab:selected { color: %(text)s; border-bottom-color: %(primary)s; }
+    QTabWidget#caseTabs QTabBar::tab:hover { background: %(selection)s; }
     QHeaderView::section {
         background: %(secondary)s; color: %(muted)s; padding: 4px 6px;
         border: none; border-bottom: 1px solid %(border)s;
@@ -130,11 +142,15 @@ def widget_styles(palette):
         color: %(disabled)s; background: %(secondary)s;
     }
     QLabel[sectionHeading="true"] { color: %(text)s; font-weight: 600; }
+    QWidget[formGroup="true"] { background: %(surface)s; border: 1px solid %(border)s; border-radius: 5px; }
+    QWidget[formGroupHeader="true"] { background: %(selection)s; border-radius: 3px; }
+    QWidget[formFieldSelected="true"] { border: 1px solid %(primary)s; border-radius: 3px; }
     QLabel[muted="true"], QStatusBar { color: %(muted)s; }
     QLabel[draftBadge="true"] {
         background: %(secondary)s; color: %(muted)s; font-weight: 600; border-radius: 8px; padding: 2px 8px;
     }
     QLabel[draftBadge="true"][saved="true"] { background: %(saved)s; color: %(success)s; }
+    QLabel[caseWaiting="true"] { background: %(waiting)s; color: %(waiting_text)s; }
     QLabel[validationError="true"], QLabel[requiredMark="true"] { color: %(error_text)s; }
     QProgressBar#fieldProgress {
         background: %(border)s; border: none; border-radius: 4px; min-height: 7px; max-height: 7px;

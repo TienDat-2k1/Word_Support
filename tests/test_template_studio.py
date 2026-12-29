@@ -1128,7 +1128,10 @@ class TemplateStudioTests(unittest.TestCase):
                   patch("src.ui_pyside.template_studio.tpl_path", return_value=self.target)):
                 dialog.save()
             self.assertEqual(dialog.saved_name, self.target.name)
-            self.assertEqual(window.store.template_required_fields, {self.target.name: ["Họ và tên"]})
+            required = window.store.template_required_fields
+            self.assertEqual(set(required), {self.target.name})
+            self.assertEqual(list(window.field_catalog.required_names(
+                dict.fromkeys(required[self.target.name]), ("Họ và tên",))), ["Họ và tên"])
             self.assertEqual(Document(self.source).paragraphs[0].text, "Họ tên: ....")
             self.assertEqual(Document(self.target).paragraphs[0].text, "Họ tên: {{Họ và tên}}")
 

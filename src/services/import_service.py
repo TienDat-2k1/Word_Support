@@ -6,7 +6,7 @@ import logging
 import os
 import re
 import unicodedata
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime, time
 
@@ -300,13 +300,13 @@ def xlsx_source_mapping(table, mapping):
     return None
 
 
-def auto_mapping(table, known_fields, aliases=None):
+def auto_mapping(table, known_fields, aliases=None, *, registry=None):
     """Tự ghép cột: lượt 1 theo tên (bỏ qua hoa/thường, dấu, ký tự lạ), lượt 2 theo các cách ghép đã nhớ."""
     known = list(known_fields)
     known_set = set(known)
-    index = {}
+    index = defaultdict(set)
     for f in known:
-        index.setdefault(norm(f), f)
+        index[norm(f)].add(f)
     mapping = {i: None for i, h in enumerate(table.headers) if h.strip()}
     used, name_taken = set(), False
     for i in mapping:
@@ -315,7 +315,10 @@ def auto_mapping(table, known_fields, aliases=None):
             mapping[i] = TARGET_NAME
             name_taken = True
             continue
-        f = index.get(n)
+        entry = registry.resolve(table.headers[i]) if registry is not None else None
+        matches = index[n]
+        f = entry.canonical_name if entry and entry.status == "active" else (
+            next(iter(matches)) if len(matches) == 1 else None)
         if f and f not in used:
             mapping[i] = f
             used.add(f)
@@ -323,6 +326,8 @@ def auto_mapping(table, known_fields, aliases=None):
         if mapping[i] is not None:
             continue
         f = (aliases or {}).get(norm(table.headers[i]))
+        if registry is not None and f and f != TARGET_NAME:
+            f = registry.canonical(f, active_only=True)
         if f == TARGET_NAME and not name_taken:   # cột từng được ghép tay làm "Tên hồ sơ"
             mapping[i] = TARGET_NAME
             name_taken = True
@@ -421,10 +426,10 @@ def sample_values(table, col, n=2, width=28):
     return " | ".join(out)
 
 
-def build_records(table, known_fields, mapping=None, aliases=None, *, task=None):
+def build_records(table, known_fields, mapping=None, aliases=None, *, registry=None, task=None):
     """Dựng hồ sơ từ bảng. Không truyền `mapping` thì tự ghép cột theo tên (và các cách ghép đã nhớ)."""
     if mapping is None:
-        mapping = auto_mapping(table, known_fields, aliases)
+        mapping = auto_mapping(table, known_fields, aliases, registry=registry)
     errors = validate_mapping(mapping)
     if errors:
         raise ValueError(". ".join(errors))
@@ -435,9 +440,11 @@ def build_records(table, known_fields, mapping=None, aliases=None, *, task=None)
     if name_col is not None:
         selected.add(name_col)
     identifier_cols = set()
+    definitions = {i: registry.resolve(field) for i, field in colmap.items()} if registry is not None else {}
     for i in selected:
         header, target = norm(table.headers[i]), norm(colmap.get(i, ""))
-        if any(key in header or key in target for key in LEADING_ZERO_KEYS):
+        entry = definitions.get(i)
+        if (entry and entry.effective_type == "identifier") or any(key in header or key in target for key in LEADING_ZERO_KEYS):
             identifier_cols.add(i)
     missing_headers = {i for i, header in enumerate(table.headers) if not header}
     result = ImportResult([], [(table.headers[i], f) for i, f in colmap.items()],
@@ -445,6 +452,14 @@ def build_records(table, known_fields, mapping=None, aliases=None, *, task=None)
                           warnings=list(table.warnings), scope_notice=table.scope_notice,
                           mapped_columns={name: (i, table.headers[i]) for i, name in colmap.items()},
                           numeric_cells=table.numeric_cells, zero_padded_cells=table.zero_padded_cells)
+    if registry is not None and registry.loaded:
+        for i, entry in definitions.items():
+            if entry is None or entry.status != "active":
+                result.warnings.append(f"Cột “{table.headers[i]}” ghép với trường chưa chuẩn hóa: {colmap[i]}.")
+    counts = Counter(norm(table.headers[i]) for i in cols)
+    duplicates = tuple(dict.fromkeys(table.headers[i] for i in cols if counts[norm(table.headers[i])] > 1))
+    if duplicates:
+        result.warnings.append("Tiêu đề cột trùng: " + ", ".join(duplicates))
     source_lines = table.row_numbers or range(2, len(table.rows) + 2)
     if task is not None:
         task.checkpoint()
@@ -470,13 +485,19 @@ def build_records(table, known_fields, mapping=None, aliases=None, *, task=None)
         for i, field_name in colmap.items():
             value = row[i].strip() if i < len(row) else ""
             if value:
-                vals[field_name] = normalize_date(value) if is_date_field(field_name) else value
+                entry = definitions.get(i)
+                if entry and (message := entry.validate(value)):
+                    result.issues.append(RowIssue(line, (i,), message))
+                date = entry.effective_type == "date" if entry else is_date_field(field_name)
+                vals[field_name] = normalize_date(value) if date else value
         if not vals:
             result.empty_rows += 1
             result.issues.append(RowIssue(line, (), "Bỏ dòng vì các cột đã ghép đều trống. "
                                                     "Hãy kiểm tra cách ghép cột."))
             continue
         name = row[name_col].strip() if name_col is not None and name_col < len(row) else ""
+        if not name and registry is not None:
+            name = registry.value(vals, "Họ và tên") or ""
         if not name:
             pick = next((field_name for field_name in vals if fold(field_name) in FULLNAME_KEYS), None)
             name = vals[pick] if pick else next(iter(vals.values()))

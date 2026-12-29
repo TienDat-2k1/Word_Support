@@ -22,7 +22,7 @@ _METADATA_KEYS = (*_IDENTIFIERS, *(key for _, key in _TIMESTAMPS))
 _INVALID_XML = re.compile(r"[\ud800-\udfff\ufffe\uffff]")
 
 
-def export_saved_records(source, destination, *, task=None):
+def export_saved_records(source, destination, *, registry=None, task=None):
     if Path(source).resolve() == Path(destination).resolve():
         raise XlsxError("Tệp Excel đích trùng với tệp dữ liệu hồ sơ.")
     if Path(destination).suffix.lower() != ".xlsx":
@@ -33,7 +33,7 @@ def export_saved_records(source, destination, *, task=None):
     store = Store(source)
     if store.load_error:
         raise XlsxError("Không đọc được kho hồ sơ. Kiểm tra tệp dữ liệu trước khi xuất.")
-    return export_all_records(store.records, destination, task=task)
+    return export_all_records(store.records, destination, registry=registry, task=task)
 
 
 def _cell(sheet, value, row, column, style):
@@ -55,7 +55,7 @@ def _cell(sheet, value, row, column, style):
     return cell
 
 
-def export_all_records(records, destination, *, task=None):
+def export_all_records(records, destination, *, registry=None, task=None):
     if len(records) >= MAX_ROWS:
         raise XlsxError(f"Một trang Excel chỉ chứa tối đa {MAX_ROWS - 1:,} hồ sơ và một dòng tiêu đề.")
     if task is not None:
@@ -69,6 +69,14 @@ def export_all_records(records, destination, *, task=None):
 
     # Counter giữ thứ tự xuất hiện. Đặt các trường chung trước những trường ít gặp hơn.
     fields = sorted(counts, key=lambda key: counts[key] != len(records))
+    if registry is not None:
+        positions = {entry.field_id: entry.sort_order for entry in registry.active}
+
+        def order(name):
+            entry = registry.resolve(name)
+            return positions.get(entry.field_id, len(positions)) if entry else len(positions)
+
+        fields.sort(key=order)
     identifiers = [(label, key) for label, key in zip(("Mã hồ sơ", "Mã hồ sơ phụ"), _IDENTIFIERS)
                    if key in metadata]
     if len(identifiers) == 1:

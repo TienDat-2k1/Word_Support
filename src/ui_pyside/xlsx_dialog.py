@@ -1,5 +1,6 @@
 """Ghép cột, chọn dòng và xem trước khi cập nhật Excel."""
 from collections import Counter
+from functools import partial
 from hashlib import sha256
 from pathlib import Path
 
@@ -112,6 +113,7 @@ class XlsxTargetDialog(QDialog):
             linked=linked,
             exact={column: exact.get(str(column)) for column in range(1, len(target.headers) + 1)}
             if isinstance(exact, dict) else {},
+            registry=self.window.field_catalog,
         )
         self.columns.clear()
         headers = [(column, title) for column, title in enumerate(target.headers, 1) if title]
@@ -296,7 +298,8 @@ def export_all_records(window):
             answer = QMessageBox.question(window, "Thay thế tệp Excel", f"Ghi đè tệp {path.name}?")
             if answer != QMessageBox.StandardButton.Yes:
                 return
-        count, fields = window._run_task("Đang xuất toàn bộ hồ sơ…", export_saved_records, window.store.path, path)
+        export = partial(export_saved_records, registry=window.field_catalog)
+        count, fields = window._run_task("Đang xuất toàn bộ hồ sơ…", export, window.store.path, path)
     except TaskCancelled:
         window.statusBar().showMessage("Đã hủy xuất toàn bộ hồ sơ")
         return
@@ -336,7 +339,8 @@ def export_xlsx(window):
         confirmed, row = _choose_row(window, target, rows)
         if not confirmed:
             return
-        plan = window._run_task("Đang chuẩn bị các ô cần điền…", prepare_xlsx_target_export,
+        prepare = partial(prepare_xlsx_target_export, registry=window.field_catalog)
+        plan = window._run_task("Đang chuẩn bị các ô cần điền…", prepare,
                                 store, target, record, setup.mapping, row)
         if not (plan.changes or plan.skipped):
             setup.remember_mapping(plan.path)

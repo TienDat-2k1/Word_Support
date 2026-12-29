@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from src.services.converter_service import convert_doc_to_docx
-from src.services.template_service import tpl_path
+from src.services.template_service import legacy_tpl_path, scan_pending_legacy_templates, tpl_path
 from src.services.template_validation_service import inspect_template
 from src.utils.file_utils import file_error_message, reserve_path, staged_file
 
@@ -74,4 +74,18 @@ def add_template_batch(jobs, *, task=None):
                 shutil.rmtree(temporary, ignore_errors=True)
         if task is not None:
             task.report(index + 1, total, f"Đã xử lý {index + 1}/{total} mẫu")
+    return result
+
+
+def sync_legacy_templates(*, task=None):
+    jobs, errors = [], []
+    for name, target in scan_pending_legacy_templates(task=task):
+        if task is not None:
+            task.checkpoint()
+        try:
+            jobs.append((legacy_tpl_path(name), target, False))
+        except (OSError, ValueError) as exc:
+            errors.append(f"{name} · {file_error_message(exc)}")
+    result = add_template_batch(jobs, task=task)
+    result.errors[:0] = errors
     return result

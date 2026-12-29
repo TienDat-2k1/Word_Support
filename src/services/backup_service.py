@@ -14,6 +14,9 @@ from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 
 from src.config import DATA_FILENAME, LEGACY_DATA_FILENAME, TEMPLATE_FOLDER
 from src.services.storage_service import decode_data
+from src.services.field_catalog_service import is_field_catalog
+from src.services.field_registry import REGISTRY_PATH, decode_registry
+from src.services.form_layout import FORMS_PATH, decode_library
 from src.services.template_service import iter_template_folders
 from src.utils.file_utils import reserve_path, safe_filename, staged_file
 
@@ -45,10 +48,14 @@ class BackupPreview:
     records: int
     selections: int
     entries: tuple[Entry, ...]
+    cases: int = 0
+    participants: int = 0
 
     @property
     def templates(self):
-        return len(self.entries) - 1
+        prefix = TEMPLATE_FOLDER + "/"
+        return sum(entry.path.startswith(prefix) and not is_field_catalog(entry.path.removeprefix(prefix))
+                   for entry in self.entries)
 
 
 def _source_info(path):
@@ -71,7 +78,7 @@ def _templates(root, *, task=None):
 
 
 def _safe_archive_name(name):
-    if name == DATA_FILENAME:
+    if name in {DATA_FILENAME, REGISTRY_PATH, FORMS_PATH}:
         return
     parts = name.split("/")
     if (len(parts) < 2 or parts[0] != TEMPLATE_FOLDER
@@ -100,6 +107,19 @@ def _source_data(root):
             raise BackupError(f"Tệp {filename} hỏng. Hãy giữ nguyên tệp để đối chiếu.") from exc
         return raw
     return b"{}"
+
+
+def _configuration_files(root):
+    resolved_root = root.resolve()
+    for relative in (REGISTRY_PATH, FORMS_PATH):
+        path = root / relative
+        try:
+            info, reparse = _source_info(path)
+        except FileNotFoundError:
+            continue
+        if reparse or not stat.S_ISREG(info.st_mode) or path.resolve() != resolved_root / relative:
+            raise BackupError(f"Tệp cấu hình {relative} phải nằm trong kho làm việc.")
+        yield path
 
 
 def _copy_entry(source, output, max_size, task):
@@ -136,7 +156,8 @@ def create_backup(work_dir, output, *, task=None):
     if task is not None:
         task.checkpoint()
     templates = list(islice(_templates(root / TEMPLATE_FOLDER, task=task), MAX_FILES))
-    if len(templates) >= MAX_FILES:
+    files = [*templates, *_configuration_files(root)]
+    if len(files) >= MAX_FILES:
         raise BackupError("Bản sao lưu vượt giới hạn số tệp.")
     raw = _source_data(root)
     total = len(raw)
@@ -148,10 +169,10 @@ def create_backup(work_dir, output, *, task=None):
                     task.checkpoint()
                     task.report(0, len(templates) + 1, "Đang sao lưu hồ sơ…")
                 archive.writestr(DATA_FILENAME, raw)
-                for index, path in enumerate(templates, 1):
+                for index, path in enumerate(files, 1):
                     if task is not None:
                         task.checkpoint()
-                        task.report(index, len(templates) + 1, f"Đang sao lưu mẫu {index}/{len(templates)}")
+                        task.report(index, len(files) + 1, f"Đang sao lưu tệp {index}/{len(files)}")
                     name = path.relative_to(root).as_posix()
                     entry = _write_template(archive, path, name, MAX_BACKUP_BYTES - total, task)
                     entries.append(entry)
@@ -231,8 +252,14 @@ def _read_backup(path, staging=None, expected=None, *, task=None):
                 created_at, entries = _manifest_entries(archive)
                 data = archive.read(DATA_FILENAME)
                 payload = decode_data(data)
+                if REGISTRY_PATH in archive.namelist():
+                    decode_registry(archive.read(REGISTRY_PATH))
+                if FORMS_PATH in archive.namelist():
+                    decode_library(archive.read(FORMS_PATH))
+                cases = payload.get("cases", {})
                 preview = BackupPreview(FORMAT_VERSION, created_at, len(payload.get("records", [])),
-                                        len(payload.get("ticked", [])), entries)
+                                        len(payload.get("ticked", [])), entries, len(cases),
+                                        sum(len(case["participants"]) for case in cases.values()))
                 if expected is not None and preview != expected:
                     raise BackupError("Bản sao lưu đã thay đổi sau khi xem trước. Hãy kiểm tra lại.")
 
@@ -256,7 +283,7 @@ def _read_backup(path, staging=None, expected=None, *, task=None):
                 return preview
     except BackupError:
         raise
-    except (BadZipFile, ValueError, RuntimeError, EOFError, zlib.error) as exc:
+    except (BadZipFile, ValueError, RuntimeError, EOFError, TypeError, KeyError, AttributeError, zlib.error) as exc:
         raise BackupError("Bản sao lưu hỏng hoặc có định dạng không hợp lệ.") from exc
 
 

@@ -25,7 +25,7 @@ from src.services.template_studio_document import (
 from src.services.template_validation_service import TemplateReport, bind_report, inspect_document
 from src.services.word_input_service import WordInput, inspect_input, prepare_document, source_revision
 from src.utils.date_utils import is_date_field
-from src.utils.file_utils import MAX_OFFICE_BYTES, validate_office_archive, write_lock
+from src.utils.file_utils import MAX_OFFICE_BYTES, read_office_bytes, validate_office_archive, write_lock
 from src.utils.text_utils import fold
 
 
@@ -218,7 +218,7 @@ def _single_tag(value):
 def existing_occurrences(snapshot, declared):
     report = bind_report(snapshot.report, declared)
     issues = {(issue.location, issue.start, issue.end): issue for issue in report.issues
-              if issue.start is not None and issue.category == "syntax"}
+              if issue.start is not None and issue.category in {"syntax", "formatter"}}
     occurrences = {}
     for index, location in enumerate(snapshot.locations):
         for start, end, raw, body, error, proposal in location.tags:
@@ -729,10 +729,7 @@ def recovery_snapshot(path, *, task=None):
     source = Path(path).resolve(strict=True)
     if task:
         task.checkpoint()
-    with source.open("rb") as stream:
-        payload = stream.read(128 * 1024 * 1024 + 1)
-    if len(payload) > 128 * 1024 * 1024:
-        raise ValueError("Tệp vượt giới hạn 128 MiB.")
+    payload = read_office_bytes(source, size_error="Tệp vượt giới hạn 128 MiB.")
     report = TemplateReport(readable=False)
     return Snapshot(source, payload, sha256(payload).hexdigest(), (), (), report, source_revision(source), "")
 
@@ -777,7 +774,7 @@ def restore_template(original, version, backup_dir, backup_settings, save_settin
     return True
 
 
-def export_trial(prepared, values, save_path, validation, *, task=None):
+def export_trial(prepared, values, save_path, validation, *, registry=None, task=None):
     from src.services.data_validation import REQUIRED, configured_rule
     from src.services.multi_record_service import RecordSource
     from src.services.placeholder_service import VariableResolver
@@ -792,7 +789,7 @@ def export_trial(prepared, values, save_path, validation, *, task=None):
     })
                for record, fields in report.record_fields}
     resolver = VariableResolver({key: value for key, value in values.items() if not split_record(key)[0]},
-                                declared=prepared.declared, records=records)
+                                declared=prepared.declared, records=records, registry=registry)
     required, fields, _ = validation
     rules = {field: configured_rule(split_record(field)[1], fields[field]["kind"], fields[field]["parameters"])
              if field in fields else REQUIRED for field in required}

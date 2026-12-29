@@ -21,7 +21,7 @@ def save_backup(window):
     try:
         window.store.ticked = window.selected_templates()
         window._run_task("Đang lưu lựa chọn biểu mẫu…", window.store.save, cancellable=False)
-        result = window._run_task("Đang sao lưu hồ sơ và mẫu…", create_backup,
+        result = window._run_task("Đang sao lưu dữ liệu và mẫu…", create_backup,
                                   window.store.path.parent, filename)
     except TaskCancelled:
         window.statusBar().showMessage("Đã hủy tạo bản sao lưu")
@@ -49,7 +49,9 @@ def restore_from_backup(window):
             raise BackupError("Nhập tên thư mục mới hợp lệ trên Windows.")
         target = Path(parent) / name
         text = (f"Phiên bản {preview.version} · {preview.records} hồ sơ · {preview.templates} mẫu Word"
-                f" · {preview.selections} lựa chọn.\n\nKhôi phục vào thư mục mới?\n{target}")
+                f" · {preview.selections} lựa chọn\n"
+                f"{preview.cases} vụ · {preview.participants} lượt tham gia"
+                f"\n\nKhôi phục vào thư mục mới?\n{target}")
         buttons = QMessageBox.StandardButton
         if QMessageBox.question(window, "Xem trước khôi phục", text,
                                 buttons.Yes | buttons.No, buttons.No) != buttons.Yes:

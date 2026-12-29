@@ -99,6 +99,31 @@ def _check_doc_conversion_progress(window, app, work, doc):
     assert not folder.exists()
     (work / "Templates" / converted.name).unlink()
 
+    group = work / "Templates" / "Đồng bộ DOC"
+    group.mkdir()
+    pending = group / "Cần chuyển.doc"
+    pending.write_bytes(b"Synthetic DOC")
+    window.refresh_templates()
+    assert window.legacy_template_count.text() == "Word 97–2003 chờ chuẩn hóa: 1"
+    window.statusBar().showMessage("Danh mục đã đồng bộ.")
+    assert window.legacy_template_count.isVisible()
+    staged_dir = work / "doc-sync-stage"
+    staged_dir.mkdir()
+    staged = staged_dir / "Cần chuyển.docx"
+    doc.save(staged)
+    menu = next(action.menu() for action in window.menuBar().actions() if action.text() == "Biểu mẫu")
+    action = next(action for action in menu.actions() if action.text() == "Đồng bộ sang Docx")
+    with patch("src.services.template_import_service.convert_doc_to_docx", return_value=str(staged)) as engine:
+        action.trigger()
+    engine.assert_called_once_with(pending)
+    assert pending.read_bytes() == b"Synthetic DOC"
+    assert "Đồng bộ DOC/Cần chuyển.docx" in window.template_items
+    assert window.legacy_template_count.text() == "Word 97–2003 chờ chuẩn hóa: 0"
+    pending.unlink()
+    pending.with_suffix(".docx").unlink()
+    group.rmdir()
+    window.refresh_templates()
+
 
 def _check_import(window, work):
     from src.services.import_service import build_records, norm, read_table
@@ -514,7 +539,7 @@ def _check_long_template_name(window, app, templates, doc):
     tree.scrollToItem(name, tree.ScrollHint.PositionAtBottom)
     rect = tree.visualItemRect(name)
     short_height = tree.visualItemRect(short).height()
-    assert rect.height() == wide == short_height
+    assert rect.height() == wide > short_height
     assert tree.columnWidth(0) < wide_column and tree.columnWidth(1) == 32
     assert tree.textElideMode() == Qt.TextElideMode.ElideRight
     visible = tree.visualRect(tree.indexFromItem(name)).intersected(tree.viewport().rect())
@@ -522,6 +547,14 @@ def _check_long_template_name(window, app, templates, doc):
     QTest.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton,
                      pos=QPoint(visible.center().x(), visible.bottom() - 3))
     assert window._current_template() == f"{group.name}/{filename}"
+    name.setCheckState(0, Qt.CheckState.Checked)
+    app.processEvents()
+    selected_list = window.selected_template_list
+    long_item = next(selected_list.item(row) for row in range(selected_list.count())
+                     if selected_list.item(row).text() == filename)
+    assert selected_list.visualItemRect(long_item).height() > short_height
+    name.setCheckState(0, Qt.CheckState.Unchecked)
+    app.processEvents()
     def confirm(*args):
         assert args[-1] == QMessageBox.StandardButton.No
         assert filename in args[2]
@@ -823,10 +856,10 @@ def _check_required_fields(window, app, output):
     assert original
     window.edits["Mã riêng"].clear()
     window._flush_validation()
-    assert window.completion_button.isEnabled()
+    assert window.completion_action.isEnabled()
     assert window.field_progress.maximum() == 1 and window.field_progress.value() == 0
     assert window.field_marks["Mã riêng"].isVisible()
-    assert window.completion_button.text() == "Cần hoàn tất (2)"
+    assert window.completion_action.text() == "Cần hoàn tất (2)"
     _check_template_status(window.template_items[short], "Cần sửa 1", "warning")
 
     def jump(dialog):
@@ -840,7 +873,7 @@ def _check_required_fields(window, app, output):
     window.activateWindow()
     app.processEvents()
     with patch.object(CompletionDialog, "exec", jump):
-        window.completion_button.click()
+        window.completion_action.trigger()
     assert window.focusWidget() is window.edits["Mã riêng"]
 
     with (
@@ -853,9 +886,9 @@ def _check_required_fields(window, app, output):
 
     window.edits["Mã riêng"].setText(original)
     window._flush_validation()
-    assert not window.completion_button.isEnabled()
+    assert not window.completion_action.isEnabled()
     assert window.field_progress.value() == 1 and window.field_percent.text() == "100%"
-    assert window.completion_button.text() == "Cần hoàn tất (0)"
+    assert window.completion_action.text() == "Cần hoàn tất (0)"
     with (
         patch.object(QFileDialog, "getExistingDirectory", return_value=str(output)),
         patch.object(window, "_show_export_results", return_value=[]) as result,
@@ -867,7 +900,10 @@ def _check_required_fields(window, app, output):
     assert window.validation_timer.isActive()
     from PySide6.QtTest import QTest
 
-    QTest.qWait(210)
+    deadline = perf_counter() + 2.0
+    while window.validation_timer.isActive() and perf_counter() < deadline:
+        QTest.qWait(20)
+    assert not window.validation_timer.isActive()
     assert "ASCII" in window.field_feedback["Mã riêng"].text()
     assert window._snapshot()[1]["Mã riêng"] == original + " "
     window.edits["Mã riêng"].setText(original)
@@ -890,6 +926,237 @@ def _check_required_fields(window, app, output):
     window._rebuild_validation()
 
 
+def _check_cases(window, app):
+    from PySide6.QtWidgets import QDialogButtonBox, QListView
+
+    from src.ui_pyside.cases import CaseEditor, CasesDialog
+    from src.ui_pyside.multi_record import ProfilePicker
+    from src.services.profile_identity import profile_codes
+
+    store = window.store
+    a, b, *_ = (record["profile_id"] for record in store.record_sources())
+    records = store.records
+    for index in (0, 1):
+        record = records[index]
+        store.save_record({"name": record["name"], "values": {**record["values"], "Họ và tên": "Nguyễn Văn An"}}, index)
+    window._load_draft(0)
+    window._update_record_list()
+
+    def save_case(dialog, code, name, kind="Vụ án", status="Đang xử lý"):
+        dialog.code.setText(code)
+        dialog.name.setText(name)
+        dialog.kind.setCurrentText(kind)
+        dialog.status.setCurrentText(status)
+        dialog.note.setPlainText("Ghi chú vụ thử")
+        dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Save).click()
+        return dialog.result()
+
+    def choose_profile(dialog, profile_id):
+        view = dialog.findChild(QListView)
+        model = view.model()
+        choices = [model.index(row, 0) for row in range(model.rowCount())]
+        picked = next(index for index in choices if profile_id[:8] in index.data())
+        assert "Nguyễn Văn An" in picked.data()
+        view.setCurrentIndex(picked)
+        dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Ok).click()
+        return dialog.result()
+
+    def fill_role(dialog, role):
+        from PySide6.QtWidgets import QComboBox
+
+        combo = dialog.findChild(QComboBox)
+        assert combo and combo.isEditable()
+        combo.lineEdit().setText(role)
+        assert dialog.textValue() == role
+        return QDialog.DialogCode.Accepted
+
+    def add_person(dialog, profile_id, role):
+        with (
+            patch.object(ProfilePicker, "exec", lambda picker: choose_profile(picker, profile_id)),
+            patch.object(QInputDialog, "exec", lambda prompt: fill_role(prompt, role)),
+        ):
+            next(button for button in dialog.findChildren(QPushButton) if button.text() == "Thêm người").click()
+
+    exercised = []
+
+    def exercise(dialog):
+        dialog.show()
+        app.processEvents()
+        create = next(button for button in dialog.findChildren(QPushButton) if button.text() == "Vụ mới")
+        with patch.object(CaseEditor, "exec", lambda editor: save_case(editor, "VA-0007", "Vụ án minh họa")):
+            create.click()
+        first = dialog.case_id
+        assert dialog.title.text() == "Vụ án minh họa" and dialog.note.toPlainText() == "Ghi chú vụ thử"
+        assert dialog.updated.text().startswith("Cập nhật ")
+        add_person(dialog, a, "Người liên quan")
+        add_person(dialog, b, "Người làm chứng")
+        codes = profile_codes(store.records)
+        assert [dialog.people.topLevelItem(i).text(1) for i in (0, 1)] == [codes[a], codes[b]]
+        dialog.people.setCurrentItem(dialog.people.topLevelItem(1))
+        with patch.object(QInputDialog, "exec", lambda prompt: fill_role(prompt, "Người chứng kiến")):
+            dialog.role_button.click()
+        assert dialog.people.topLevelItem(1).text(2) == "Người chứng kiến"
+        rename = next(button for button in dialog.findChildren(QPushButton) if button.text() == "Đổi tên / Sửa…")
+        with patch.object(CaseEditor, "exec", lambda editor: save_case(editor, "VA-0007", "Vụ án đã đổi tên")):
+            rename.click()
+        assert dialog.case_id == first and dialog.title.text() == "Vụ án đã đổi tên"
+        assert dialog.people.topLevelItem(1).text(2) == "Người chứng kiến"
+        with patch.object(CaseEditor, "exec", lambda editor: save_case(
+            editor, "VV-0014", "Tiếp nhận thông tin", "Vụ việc", "Chờ bổ sung"
+        )):
+            create.click()
+        second = dialog.case_id
+        add_person(dialog, a, "Người cung cấp thông tin")
+        for query in ("nguyen van an", "Nguyễn Văn An"):
+            dialog.search.setText(query)
+            assert dialog.case_list.count() == 2
+        dialog.status_filter.setCurrentText("Chờ bổ sung")
+        assert dialog.case_list.count() == 1 and dialog.case_id == second
+        dialog.search.setText("tiep nhan thong tin")
+        assert dialog.case_list.count() == 1
+        dialog.status_filter.setCurrentIndex(0)
+        dialog.search.setText("VA-0007")
+        assert dialog.case_list.count() == 1 and dialog.case_id == first
+        dialog.people.setCurrentItem(dialog.people.topLevelItem(1))
+        dialog.open_button.click()
+        assert window.record_index == 1
+        assert dialog.result() == QDialog.DialogCode.Accepted
+        exercised.append(True)
+
+    with patch.object(CasesDialog, "exec", exercise):
+        action = next(action for action in window.findChildren(QAction) if action.text() == "Vụ việc / Vụ án"
+                      and action.menu() is None)
+        action.trigger()
+    assert exercised
+    first = next(case_id for case_id, case in store.cases.items() if case["code"] == "VA-0007")
+    assert window.profile_case_list.topLevelItem(0).text(2) == "Người chứng kiến"
+    window._load_draft(0)
+    assert window.profile_case_list.topLevelItemCount() == 2
+
+    def unlink(dialog):
+        assert dialog.case_id == first
+        dialog.people.setCurrentItem(dialog.people.topLevelItem(0))
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+            dialog.remove_button.click()
+        assert dialog.people.topLevelItemCount() == 1
+
+    with patch.object(CasesDialog, "exec", unlink):
+        window.open_related_case.click()
+    assert window.profile_case_list.topLevelItemCount() == 1
+    assert window.profile_case_list.topLevelItem(0).text(2) == "Người cung cấp thông tin"
+    assert store.records[0]["profile_id"] == a
+
+    def check_delete(dialog):
+        create = next(button for button in dialog.findChildren(QPushButton) if button.text() == "Vụ mới")
+        delete = next(button for button in dialog.findChildren(QPushButton) if button.text() == "Xóa vụ…")
+        with patch.object(CaseEditor, "exec", lambda editor: save_case(editor, "VV-0099", "Vụ thử xóa")):
+            create.click()
+        disposable = dialog.case_id
+        add_person(dialog, a, "Người liên quan")
+
+        for role in (QMessageBox.ButtonRole.RejectRole, QMessageBox.ButtonRole.DestructiveRole):
+            def answer(role=role):
+                prompt = app.activeModalWidget()
+                assert isinstance(prompt, QMessageBox) and "VV-0099" in prompt.text()
+                button = next(button for button in prompt.buttons() if prompt.buttonRole(button) == role)
+                button.click()
+
+            QTimer.singleShot(0, answer)
+            delete.click()
+            assert (disposable in store.cases) == (role == QMessageBox.ButtonRole.RejectRole)
+        assert store.records[0]["profile_id"] == a
+        assert store.cases_for_profile(a)[0][1]["participants"][a] == "Người cung cấp thông tin"
+        exercised.append(True)
+
+    with patch.object(CasesDialog, "exec", check_delete):
+        window._show_cases()
+    assert len(exercised) == 2
+    assert window.profile_code.text() == f"Mã hồ sơ · TẠM-{a[:8]}"
+    window.edits["CCCD"].setText("001234567890")
+    assert window.save_record()
+    window.search.setText("001234567890")
+    assert window.names.rowCount() == 1 and window.names.source_row(window.names.index(0, 0)) == 0
+    assert window.profile_code.text() == "Mã hồ sơ · 001234567890"
+    window.search.clear()
+    assert window.profile_case_list.topLevelItem(0).text(2) == "Người cung cấp thông tin"
+
+
+def _check_field_catalog(window, templates):
+    from PySide6.QtWidgets import QDialogButtonBox
+
+    from src.services.field_catalog_service import FIELD_CATALOG_NAME
+    from src.ui_pyside.field_preferences import FieldPreferencesDialog
+    from src.ui_pyside.field_registry import RegistryDialog
+    from src.ui_pyside.import_dialog import make_sample
+    from src.ui_pyside.template_studio import TemplateStudioDialog
+
+    first, second = "Z trường danh mục", "A trường sau"
+    catalog = Document()
+    catalog.add_paragraph(f"{{{{{first}}}}} {{{{{second}}}}} {{{{today}}}}")
+    catalog.save(templates / FIELD_CATALOG_NAME)
+    window.refresh_templates()
+    assert FIELD_CATALOG_NAME not in window.template_items
+    assert window.known_fields()[:2] == [first, second]
+    assert {first, second} <= window.declared_fields()
+    studio = TemplateStudioDialog(window)
+    assert studio.catalog[:2] == [first, second]
+    studio.deleteLater()
+
+    def configure(dialog):
+        assert dialog.list.currentItem().text() == first
+        dialog.label.setText("Nội dung xác minh")
+        dialog.label.textEdited.emit(dialog.label.text())
+        dialog.input.setCurrentIndex(dialog.input.findData("multiline"))
+        dialog.input.activated.emit(dialog.input.currentIndex())
+        dialog.pinned.click()
+        assert dialog.preview_label.text() == "Nội dung xác minh"
+        dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Save).click()
+        return dialog.result()
+
+    with patch.object(FieldPreferencesDialog, "exec", configure):
+        window._configure_legacy_profile_fields()
+    assert window.field_labels[first].text() == "Nội dung xác minh"
+    assert isinstance(window.edits[first], QPlainTextEdit)
+    window.edits[first].setPlainText("Dữ liệu dòng 1\nDòng 2")
+    assert window.save_record()
+    assert window.store.records[window.record_index]["values"][first] == "Dữ liệu dòng 1\nDòng 2"
+    sample = templates.parent / "Danh mục nhập.xlsx"
+    with (
+        patch.object(window, "template_fields", return_value=[]),
+        patch.object(QFileDialog, "getSaveFileName", return_value=(str(sample), "")),
+        patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No),
+    ):
+        make_sample(window)
+    workbook = load_workbook(sample, read_only=True)
+    try:
+        assert tuple(next(workbook.active.values)) == ("Tên hồ sơ", first, second)
+    finally:
+        workbook.close()
+
+    edit_studio = TemplateStudioDialog(window, "Mẫu.docx")
+    assert edit_studio.catalog[:2] == [first, second]
+    settings = RegistryDialog(window)
+    settings.search.setText(second)
+    assert settings.table.rowCount() == 1
+    field_id = window.field_catalog.resolve(first).field_id
+    draft = window.edits[first]
+    draft.setPlainText("Nội dung đang nhập")
+    snapshot = window._snapshot()
+    added = "Trường đồng bộ trực tiếp"
+    catalog.add_paragraph(added, style="List Bullet")
+    with patch("src.ui_pyside.window.load_template_catalog", side_effect=AssertionError("Quét lại biểu mẫu")):
+        catalog.save(templates / FIELD_CATALOG_NAME)
+        deadline = perf_counter() + 5
+        while added not in window.field_catalog.fields and perf_counter() < deadline:
+            QTest.qWait(75)
+    assert added in edit_studio.catalog
+    assert window.field_catalog.resolve(first).field_id == field_id
+    assert window.edits[first] is draft and window._snapshot() == snapshot
+    settings.deleteLater()
+    edit_studio.deleteLater()
+    draft.setPlainText("Dữ liệu dòng 1\nDòng 2")
+
+
 def _check_backup(window, work):
     from src.services.backup_service import BACKUP_EXTENSION, preview_backup
     from src.ui_pyside import backup_dialog
@@ -903,6 +1170,7 @@ def _check_backup(window, work):
         info.assert_called_once()
     preview = preview_backup(archive)
     assert (preview.records, preview.templates, preview.selections) == (3, 2, 2)
+    assert (preview.cases, preview.participants) == (2, 2)
     original = window.store.path.read_bytes()
     with (
         patch.object(QFileDialog, "getOpenFileName", return_value=(str(archive), "")),
@@ -916,6 +1184,9 @@ def _check_backup(window, work):
     restored = work / "Phục hồi"
     assert (restored / "data.json").read_bytes() == original
     assert (restored / "Templates" / "Nhóm mới" / "Bổ sung.docx").is_file()
+    from src.services.field_catalog_service import FIELD_CATALOG_NAME
+
+    assert (restored / "Templates" / FIELD_CATALOG_NAME).is_file()
     assert window.store.path.read_bytes() == original
 
 
@@ -982,7 +1253,7 @@ def _check_theme(window, app, settings_file):
     from src.ui_pyside.appearance import contrast_ratio, widget_styles
 
     menu = next(action.menu() for action in window.menuBar().actions() if action.text() == "Giao diện")
-    system, light, dark = menu.actions()
+    system, light, dark = (action for action in menu.actions() if action.actionGroup() is not None)
     roles = QPalette.ColorRole
 
     def check_colors():
@@ -1093,7 +1364,7 @@ def main():
             resets = []
             on_reset = lambda: resets.append(True)
             window.names.modelReset.connect(on_reset)
-            window.names.refresh(window.store.records)
+            window._update_record_list()
             window.names.modelReset.disconnect(on_reset)
             assert not resets
             window.show()
@@ -1102,10 +1373,24 @@ def main():
             preflight_patch.start()
             try:
                 assert window.selected_templates() == []
+                window.new_record()
+                assert "CCCD" not in window.edits
+                assert window.hint.isVisible()
                 assert window.names.index(0, 0).data() == "Hồ sơ Bình"
                 window.record_sort.setCurrentIndex(window.record_sort.findData("descending"))
                 window.search.returnPressed.emit()
                 assert window.name.text() == "Hồ sơ Bình"
+                from PySide6.QtWidgets import QToolBar
+
+                bar = window.findChild(QToolBar, "mainActions")
+                assert [action.text() for action in bar.actions()] == ["Hồ sơ mới", "Xuất Word…", "Nhập Excel/CSV…"]
+                assert window.profile_details.isHidden()
+                assert not window.profile_code.isVisible() and not window.field_order.isVisible()
+                window.profile_details_action.trigger()
+                assert window.field_order.isVisible() and window.profile_code.isVisible()
+                window.profile_details_action.trigger()
+                assert window.profile_details.isHidden()
+                assert window.save_action.isEnabled() and window.save_action.shortcut().toString() == "Ctrl+S"
                 window.record_filter.setCurrentIndex(1)
                 assert window.names.rowCount() == 1
                 window.record_filter.setCurrentIndex(2)
@@ -1157,6 +1442,8 @@ def main():
                 _check_field_order(window, app, templates)
                 _check_template_sets(window, work, output)
                 _check_required_fields(window, app, output)
+                _check_cases(window, app)
+                _check_field_catalog(window, templates)
                 _check_backup(window, work)
                 assert window.template_dock.isVisible() and window.name.isVisible()
                 assert window.name.width() >= 90
@@ -1180,12 +1467,18 @@ def main():
                 assert Store().ticked == ["Nhóm mới/Bổ sung.docx", "Mẫu.docx"]
                 assert Store().active_template_set == "Tiếp nhận hồ sơ"
                 restored = Store(work / "Phục hồi" / "data.json")
+                assert restored.cases == Store().cases
+                assert restored.field_preferences == Store().field_preferences
                 assert restored.template_sets == Store().template_sets
                 assert restored.template_required_fields == Store().template_required_fields
                 assert restored.template_validation == Store().template_validation
                 assert restored.active_template_set == Store().active_template_set
                 reopened_window = MainWindow(settings=settings)
                 try:
+                    a = reopened_window.store.records[0]["profile_id"]
+                    b = reopened_window.store.records[1]["profile_id"]
+                    case_roles = {case["code"]: case["participants"] for case in reopened_window.store.cases.values()}
+                    assert case_roles == {"VA-0007": {b: "Người chứng kiến"}, "VV-0014": {a: "Người cung cấp thông tin"}}
                     reopened_window.refresh_templates()
                     assert reopened_window.names.index(0, 0).data() == "Hồ sơ mới nhất"
                     assert reopened_window.selected_templates() == []
@@ -1207,7 +1500,7 @@ def main():
                 gui.assert_called_once()
                 assert os.environ["WORD_SUPPORT_HOME"] == str(work / "Phục hồi")
         print(f"OK PySide6: mở dữ liệu cũ, tìm, giữ bản nháp, nhập CSV, tạo Excel mẫu, quản lý biểu mẫu, "
-              f"cập nhật Excel, xuất toàn bộ hồ sơ, sao lưu, khôi phục, hủy chuẩn bị và xuất Word. "
+              f"cập nhật Excel, xuất toàn bộ hồ sơ, quản lý vụ, danh mục trường Word, sao lưu, khôi phục và xuất Word. "
               f"Lọc 10.000 tên: trung vị {median:.1f} ms, p95 {p95:.1f} ms.")
 
 

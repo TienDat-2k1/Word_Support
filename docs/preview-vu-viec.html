@@ -1,0 +1,440 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Vụ việc / Vụ án · Word Support</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --paper: #fff;
+      --canvas: #f1f5f9;
+      --line: #dce4ed;
+      --ink: #17263a;
+      --muted: #536579;
+      --blue: #175a9d;
+      --blue-soft: #e9f2fc;
+      --green: #166548;
+      font-family: "Segoe UI", system-ui, sans-serif;
+      font-size: 14px;
+      color: var(--ink);
+      background: var(--canvas);
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    button, input, select { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible {
+      outline: 2px solid #2272bb; outline-offset: 3px;
+    }
+    .titlebar {
+      display: flex; align-items: center; justify-content: space-between; height: 58px;
+      padding: 0 28px; background: var(--paper); border-bottom: 1px solid var(--line);
+    }
+    .brand, .title-context { display: flex; gap: 11px; align-items: center; }
+    .brand { font-size: 15px; font-weight: 650; }
+    .brand img { width: 28px; height: 28px; }
+    .title-context { font-size: 12px; color: var(--muted); }
+    .title-context .dot { background: #47936f; }
+    .layout { display: grid; grid-template-columns: 310px minmax(0, 1fr); min-height: calc(100vh - 58px); }
+    aside { background: #f8fafc; border-right: 1px solid var(--line); padding: 27px 20px; }
+    .side-title { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 21px; }
+    h1, h2, h3, p { margin: 0; }
+    h1 { font-size: 31px; line-height: 1.2; letter-spacing: -.75px; font-weight: 670; }
+    h2 { font-size: 18px; letter-spacing: -.25px; font-weight: 650; }
+    h3 { font-size: 15px; font-weight: 650; }
+    .button {
+      display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+      min-height: 36px; padding: 7px 13px; border: 1px solid #ccd8e5;
+      background: var(--paper); border-radius: 7px; white-space: nowrap; font-weight: 600;
+    }
+    .button:hover { background: #f2f7fd; border-color: #a5bcd4; }
+    .primary { background: var(--blue); color: white; border-color: var(--blue); }
+    .primary:hover { background: #124c86; color: white; border-color: #124c86; }
+    .plus { font-size: 19px; line-height: .8; font-weight: 400; }
+    .search { position: relative; margin-bottom: 11px; }
+    .search::before {
+      content: ""; width: 10px; height: 10px; border: 1.5px solid #647b92; border-radius: 100%;
+      position: absolute; left: 13px; top: 13px; pointer-events: none;
+    }
+    .search::after {
+      content: ""; height: 1.5px; width: 5px; position: absolute; left: 23px; top: 24px;
+      background: #647b92; transform: rotate(45deg); pointer-events: none;
+    }
+    input, select {
+      min-height: 38px; width: 100%; padding: 7px 11px; background: var(--paper);
+      border: 1px solid #ccd8e4; border-radius: 7px;
+    }
+    input::placeholder { color: #607388; }
+    .search input { padding-left: 34px; }
+    .filter { margin-bottom: 20px; }
+    .side-count { color: var(--muted); font-size: 12px; font-weight: 620; margin: 0 2px 10px; }
+    .case-list { display: grid; gap: 9px; }
+    .case {
+      text-align: left; width: 100%; border: 1px solid #dde6f0; border-radius: 9px;
+      background: var(--paper); padding: 12px 13px 11px;
+    }
+    .case:hover { border-color: #9dbbd7; }
+    .case[aria-pressed="true"] { background: var(--blue-soft); border-color: #8bb5dd; box-shadow: inset 3px 0 var(--blue); }
+    .case-id { color: var(--blue); font-size: 11px; font-weight: 700; letter-spacing: .55px; }
+    .case-title { margin-top: 4px; font-size: 14px; font-weight: 650; }
+    .case-foot { margin-top: 9px; color: var(--muted); font-size: 11px; display: flex; align-items: center; gap: 7px; }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: #8999aa; flex: none; }
+    .dot.live { background: #228562; }
+    .dot.ready { background: #b67220; }
+    main { padding: 27px 32px 36px; min-width: 0; }
+    .breadcrumb { display: flex; gap: 10px; align-items: center; font-size: 12px; margin-bottom: 15px; color: var(--muted); }
+    .breadcrumb strong { color: var(--ink); font-weight: 650; }
+    .hero {
+      border: 1px solid var(--line); border-radius: 12px; background: var(--paper); padding: 24px 25px 0;
+      box-shadow: 0 2px 5px #192f4610;
+    }
+    .hero-top { display: flex; justify-content: space-between; gap: 18px; align-items: flex-start; }
+    .identity { display: flex; align-items: flex-start; gap: 15px; }
+    .folder-icon {
+      background: #e8f1fc; border: 1px solid #d6e7fa; border-radius: 11px;
+      width: 53px; height: 53px; flex: none; position: relative;
+    }
+    .folder-icon::before {
+      content: ""; width: 24px; height: 15px; border: 2px solid #2366a5; border-radius: 3px;
+      position: absolute; top: 19px; left: 12px;
+    }
+    .folder-icon::after {
+      content: ""; width: 10px; height: 5px; border: 2px solid #2366a5; border-bottom: 0;
+      border-radius: 3px 3px 0 0; position: absolute; top: 14px; left: 12px;
+    }
+    .hero-code { font-size: 12px; letter-spacing: .5px; font-weight: 700; color: var(--blue); margin-bottom: 5px; }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+    .meta { margin-top: 12px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; color: var(--muted); font-size: 12px; }
+    .status {
+      display: inline-flex; gap: 7px; align-items: center; padding: 4px 9px; border-radius: 5px; font-weight: 620;
+      color: #4d6276; background: #edf2f7;
+    }
+    .status.live { color: var(--green); background: #e8f5ee; }
+    .status.ready { color: #86500f; background: #fff3e2; }
+    .tabs { display: flex; gap: 24px; margin-top: 22px; overflow-x: auto; }
+    .tab {
+      background: none; border: 0; border-bottom: 3px solid transparent; padding: 13px 1px 12px;
+      color: var(--muted); font-weight: 600; white-space: nowrap;
+    }
+    .tab[aria-selected="true"] { color: var(--blue); border-bottom-color: var(--blue); }
+    .number { margin-left: 5px; color: #465d77; background: #eef2f7; padding: 2px 6px; border-radius: 5px; font-size: 11px; }
+    .tab[aria-selected="true"] .number { color: var(--blue); background: #e7f0fa; }
+    .content { display: grid; grid-template-columns: minmax(0, 1fr) 275px; gap: 17px; margin-top: 19px; align-items: start; }
+    .card { background: var(--paper); border: 1px solid var(--line); border-radius: 11px; min-width: 0; }
+    .card-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 17px 19px; }
+    .table-area { overflow-x: auto; }
+    table { border-collapse: collapse; width: 100%; text-align: left; }
+    th { background: #f7f9fc; color: #4d6177; font-weight: 650; font-size: 12px; white-space: nowrap; }
+    th, td { padding: 12px 17px; border-top: 1px solid #e4ebf2; }
+    td:last-child { white-space: nowrap; }
+    .person { display: flex; align-items: center; gap: 9px; min-width: 148px; }
+    .avatar {
+      width: 33px; height: 33px; border-radius: 50%; background: #e8f0fb; color: #255c95;
+      font-size: 11px; font-weight: 700; display: grid; place-items: center; flex: none;
+    }
+    .avatar.alt { background: #e8f4ef; color: #27614c; }
+    .person-name { font-weight: 640; }
+    .sub { color: var(--muted); font-size: 11px; margin-top: 3px; }
+    .role { white-space: nowrap; color: #374f68; font-size: 12px; }
+    .link { border: 0; background: none; color: var(--blue); padding: 5px 3px; font-weight: 625; }
+    .link:hover { text-decoration: underline; }
+    .card-foot { border-top: 1px solid #e4ebf2; color: var(--muted); font-size: 12px; padding: 12px 19px; }
+    .info { padding: 17px 17px 19px; }
+    .info h3 { margin-bottom: 14px; }
+    dl { margin: 0; display: grid; gap: 9px; }
+    .info dl > div { display: flex; gap: 12px; justify-content: space-between; align-items: baseline; }
+    dt { color: var(--muted); font-size: 12px; }
+    dd { margin: 0; text-align: right; font-size: 12px; font-weight: 620; }
+    .right { display: grid; gap: 13px; }
+    .note { border-top: 1px solid #e4ebf2; padding-top: 12px; margin-top: 14px; }
+    .note p, .overview p, .empty { line-height: 1.6; color: var(--muted); font-size: 13px; }
+    .empty { padding: 12px 14px; }
+    .overview { padding: 0 19px 20px; }
+    .overview dl { margin-top: 15px; }
+    .overview dl > div { display: grid; grid-template-columns: 145px 1fr; align-items: baseline; }
+    .overview dd { text-align: left; }
+    dialog {
+      width: min(480px, calc(100% - 32px)); border: 1px solid var(--line); border-radius: 13px;
+      padding: 22px; box-shadow: 0 24px 70px #12284138;
+    }
+    dialog::backdrop { background: #152b425c; }
+    dialog p { color: var(--muted); line-height: 1.55; margin-top: 10px; }
+    dialog label { display: grid; gap: 5px; margin-top: 15px; font-weight: 620; font-size: 13px; }
+    dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+    .related { margin: 13px 0 0; padding: 0; list-style: none; }
+    .related li { border-top: 1px solid var(--line); padding: 9px 0; display: flex; justify-content: space-between; gap: 12px; }
+    .related li span { margin: auto 0; color: var(--muted); font-size: 12px; }
+    @media (max-width: 1100px) {
+      .layout { grid-template-columns: 270px minmax(0, 1fr); }
+      main { padding-inline: 20px; }
+      .content { grid-template-columns: minmax(0, 1fr); }
+      .right { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 760px) {
+      .titlebar { padding-inline: 16px; }
+      .layout { grid-template-columns: 1fr; }
+      aside { padding: 17px; border-right: 0; border-bottom: 1px solid var(--line); }
+      .case-list { grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); }
+      main { padding: 17px; }
+      .hero { padding: 16px 15px 0; }
+      .hero-top { flex-wrap: wrap; }
+      h1 { font-size: 24px; }
+      .right { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header class="titlebar">
+    <div class="brand"><img src="../src/ui_pyside/app_icon.png" alt="">Word Support</div>
+    <div class="title-context"><span class="dot"></span> Dữ liệu minh họa</div>
+  </header>
+  <div class="layout">
+    <aside aria-label="Danh sách vụ việc">
+      <div class="side-title">
+        <h2>Vụ việc / Vụ án</h2>
+        <button class="button primary" id="new-case"><span class="plus" aria-hidden="true">+</span> Vụ mới</button>
+      </div>
+      <div class="search"><input id="search" type="search" placeholder="Tìm mã vụ hoặc tên người" aria-label="Tìm mã vụ hoặc tên người"></div>
+      <select class="filter" id="filter" aria-label="Lọc theo trạng thái">
+        <option value="">Tất cả trạng thái</option>
+        <option>Đang xử lý</option><option>Chờ bổ sung</option><option>Đã lưu trữ</option>
+      </select>
+      <p class="side-count" id="case-count"></p>
+      <div class="case-list" id="case-list"></div>
+    </aside>
+    <main id="main"></main>
+  </div>
+  <dialog id="modal" aria-labelledby="dialog-title">
+    <form method="dialog" id="dialog-form"></form>
+  </dialog>
+  <script>
+    const people = {
+      'HS-0012': 'Nguyễn Văn A',
+      'HS-0028': 'Nguyễn Văn B',
+      'HS-0041': 'Trần Thị C'
+    };
+    const cases = [
+      { id: 'VA-0007', name: 'Vụ án minh họa', status: 'Đang xử lý', kind: 'Vụ án', date: '28/12/2026',
+        note: 'Đối chiếu thông tin người tham gia trước khi lập tài liệu.',
+        people: [{ id: 'HS-0012', role: 'Người liên quan' }, { id: 'HS-0028', role: 'Người làm chứng' }],
+        docs: [{ title: 'Biên bản làm việc.docx', date: '28/12/2026' }, { title: 'Danh sách người tham gia.xlsx', date: '27/12/2026' }] },
+      { id: 'VV-0014', name: 'Vụ việc tiếp nhận thông tin', status: 'Chờ bổ sung', kind: 'Vụ việc', date: '27/12/2026',
+        note: 'Bổ sung danh sách người liên quan.', people: [{ id: 'HS-0012', role: 'Người cung cấp thông tin' }], docs: [] },
+      { id: 'VA-0005', name: 'Hồ sơ đã bàn giao', status: 'Đã lưu trữ', kind: 'Vụ án', date: '20/12/2026',
+        note: 'Đã bàn giao bộ tài liệu.', people: [{ id: 'HS-0041', role: 'Người liên quan' }],
+        docs: [{ title: 'Biên bản bàn giao.docx', date: '20/12/2026' }] }
+    ];
+    const $ = id => document.getElementById(id);
+    const esc = value => String(value).replace(/[&<>"']/g, char => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    })[char]);
+    const fold = value => value.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replaceAll('đ', 'd');
+    const statusColor = status => ({ 'Đang xử lý': 'live', 'Chờ bổ sung': 'ready' })[status] || '';
+    const today = () => new Intl.DateTimeFormat('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date());
+    let currentId = 'VA-0007';
+    let currentTab = 'people';
+    let onConfirm;
+
+    function showCases() {
+      const key = fold($('search').value.trim());
+      const status = $('filter').value;
+      const filtered = cases.filter(item => (!status || item.status === status) &&
+        fold([item.id, item.name, ...item.people.map(person => people[person.id])].join(' ')).includes(key));
+      $('case-count').textContent = key || status ? `${filtered.length} / ${cases.length} vụ` : `${cases.length} vụ`;
+      $('case-list').innerHTML = filtered.map(item => `
+        <button class="case" data-case="${esc(item.id)}" aria-pressed="${currentId === item.id}">
+          <div class="case-id">${esc(item.id)}</div>
+          <div class="case-title">${esc(item.name)}</div>
+          <div class="case-foot"><span class="dot ${statusColor(item.status)}"></span>${esc(item.status)} · ${item.people.length} người</div>
+        </button>`).join('') || '<p class="empty">Không tìm thấy vụ phù hợp.</p>';
+    }
+
+    function showCurrent() {
+      const item = cases.find(entry => entry.id === currentId);
+      const tabs = [['overview', 'Tổng quan'], ['people', 'Người tham gia', item.people.length], ['docs', 'Tài liệu', item.docs.length]];
+      let panel;
+      if (currentTab === 'people') {
+        panel = `
+          <section class="card" role="tabpanel" aria-label="Người tham gia">
+            <div class="card-head"><h2>Người tham gia</h2><button class="button primary" data-action="add"><span class="plus" aria-hidden="true">+</span> Thêm người</button></div>
+            <div class="table-area"><table>
+              <thead><tr><th scope="col">Hồ sơ cá nhân</th><th scope="col">Vai trò trong vụ</th><th scope="col">Thao tác</th></tr></thead>
+              <tbody>${item.people.map((entry, index) => `
+                <tr><td><div class="person"><span class="avatar ${index % 2 ? 'alt' : ''}" aria-hidden="true">N${esc(people[entry.id].slice(-1))}</span>
+                <div><div class="person-name">${esc(people[entry.id])}</div><div class="sub">${esc(entry.id)}</div></div></div></td>
+                <td><span class="role">${esc(entry.role)}</span></td><td><button class="link" data-person="${esc(entry.id)}">Xem hồ sơ <span aria-hidden="true">↗</span></button></td></tr>
+              `).join('') || '<tr><td colspan="3" class="empty">Chưa có người tham gia.</td></tr>'}</tbody>
+            </table></div>
+            <p class="card-foot">Đã liên kết ${item.people.length} hồ sơ cá nhân vào vụ này.</p>
+          </section>`;
+      } else if (currentTab === 'docs') {
+        panel = `<section class="card" role="tabpanel" aria-label="Tài liệu">
+          <div class="card-head"><h2>Tài liệu</h2></div>
+          <div class="table-area"><table><thead><tr><th scope="col">Tên tệp</th><th scope="col">Ngày thêm</th></tr></thead>
+          <tbody>${item.docs.map(doc => `<tr><td>${esc(doc.title)}</td><td>${esc(doc.date)}</td></tr>`).join('') ||
+          '<tr><td colspan="2" class="empty">Vụ này chưa có tài liệu.</td></tr>'}</tbody></table></div>
+        </section>`;
+      } else {
+        panel = `<section class="card" role="tabpanel" aria-label="Tổng quan">
+          <div class="card-head"><h2>Tổng quan</h2></div>
+          <div class="overview"><p>${esc(item.note || 'Chưa có ghi chú.')}</p><dl>
+            <div><dt>Người tham gia</dt><dd>${item.people.length} hồ sơ</dd></div>
+            <div><dt>Tài liệu</dt><dd>${item.docs.length} tệp</dd></div>
+          </dl></div>
+        </section>`;
+      }
+      $('main').innerHTML = `
+        <div class="breadcrumb">Vụ việc / Vụ án <span aria-hidden="true">›</span> <strong>${esc(item.id)}</strong></div>
+        <section class="hero">
+          <div class="hero-top">
+            <div class="identity">
+              <div class="folder-icon" aria-hidden="true"></div>
+              <div><div class="hero-code">${esc(item.id)}</div><h1>${esc(item.name)}</h1>
+                <div class="meta">
+                  <span class="status ${statusColor(item.status)}"><span class="dot ${statusColor(item.status)}"></span>${esc(item.status)}</span>
+                  <span>Cập nhật ${esc(item.date)}</span>
+                </div>
+              </div>
+            </div>
+            <div class="actions"><button class="button" data-action="edit">Sửa thông tin</button><button class="button primary" data-action="export">Xuất Word…</button></div>
+          </div>
+          <div class="tabs" role="tablist" aria-label="Chi tiết vụ">
+            ${tabs.map(([id, title, count]) => `<button class="tab" role="tab" aria-selected="${currentTab === id}" data-tab="${id}">${title}${count === undefined ? '' : ` <span class="number">${count}</span>`}</button>`).join('')}
+          </div>
+        </section>
+        <div class="content">
+          ${panel}
+          <div class="right">
+            <section class="card info">
+              <h3>Thông tin vụ</h3>
+              <dl><div><dt>Mã vụ</dt><dd>${esc(item.id)}</dd></div><div><dt>Loại hồ sơ</dt><dd>${esc(item.kind)}</dd></div>
+                <div><dt>Cập nhật gần nhất</dt><dd>${esc(item.date)}</dd></div></dl>
+              ${currentTab !== 'overview' && item.note ? `<div class="note"><p>${esc(item.note)}</p></div>` : ''}
+            </section>
+          </div>
+        </div>`;
+    }
+
+    function openCase(id) {
+      currentId = id;
+      currentTab = 'people';
+      showCases();
+      showCurrent();
+    }
+
+    function openDialog(title, content, confirmLabel, callback) {
+      onConfirm = callback;
+      $('dialog-form').innerHTML = `<h2 id="dialog-title">${title}</h2>${content}<footer>
+        <button class="button" value="cancel" formnovalidate>${confirmLabel ? 'Hủy' : 'Đóng'}</button>
+        ${confirmLabel ? `<button class="button primary" value="confirm">${confirmLabel}</button>` : ''}
+      </footer>`;
+      $('modal').showModal();
+    }
+
+    function editCase(item) {
+      openDialog(item ? 'Sửa thông tin vụ' : 'Tạo vụ mới', `
+        <label>Mã vụ<input name="id" required value="${esc(item?.id || '')}" ${item ? 'readonly' : ''}></label>
+        <label>Tên vụ<input name="name" required value="${esc(item?.name || '')}"></label>
+        <label>Loại hồ sơ<select name="kind">${['Vụ việc', 'Vụ án'].map(kind => `<option ${item?.kind === kind ? 'selected' : ''}>${kind}</option>`).join('')}</select></label>
+        <label>Trạng thái<select name="status">${['Đang xử lý', 'Chờ bổ sung', 'Đã lưu trữ'].map(status => `<option ${item?.status === status ? 'selected' : ''}>${status}</option>`).join('')}</select></label>
+      `, item ? 'Lưu' : 'Tạo vụ', (data, form) => {
+        const id = data.get('id').trim();
+        const name = data.get('name').trim();
+        if (!id || !name || (!item && cases.some(entry => fold(entry.id) === fold(id)))) {
+          const input = form.elements[!name ? 'name' : 'id'];
+          input.setCustomValidity(!name || !id ? 'Nhập nội dung cho trường này.' : 'Mã vụ đã tồn tại.');
+          input.reportValidity();
+          input.addEventListener('input', () => input.setCustomValidity(''), { once: true });
+          return false;
+        }
+        const fields = { id, name, status: data.get('status'), kind: data.get('kind'), date: today() };
+        if (item) Object.assign(item, fields);
+        else cases.unshift({ ...fields, note: '', people: [], docs: [] });
+        $('search').value = '';
+        $('filter').value = '';
+        openCase(id);
+      });
+    }
+
+    function editPerson(item, existing) {
+      const available = Object.entries(people).filter(([id]) => !item.people.some(entry => entry.id === id));
+      if (!existing && !available.length) {
+        openDialog('Thêm người', '<p>Tất cả hồ sơ cá nhân mẫu đã được liên kết vào vụ này.</p>');
+        return;
+      }
+      const control = existing ? `<p>${esc(people[existing.id])} · ${esc(existing.id)}</p>` :
+        `<label>Hồ sơ cá nhân<select name="person">${available.map(([id, name]) => `<option value="${esc(id)}">${esc(name)} · ${esc(id)}</option>`).join('')}</select></label>`;
+      openDialog(existing ? 'Đổi vai trò trong vụ' : 'Thêm người tham gia', control +
+        `<label>Vai trò trong vụ<input name="role" required value="${esc(existing?.role || '')}" placeholder="Ví dụ: Người làm chứng"></label>`,
+        existing ? 'Lưu vai trò' : 'Thêm vào vụ', (data, form) => {
+          const role = data.get('role').trim();
+          if (!role) {
+            form.elements.role.setCustomValidity('Nhập vai trò.');
+            form.elements.role.reportValidity();
+            form.elements.role.addEventListener('input', () => form.elements.role.setCustomValidity(''), { once: true });
+            return false;
+          }
+          if (existing) existing.role = role;
+          else item.people.push({ id: data.get('person'), role });
+          item.date = today();
+          showCases();
+          showCurrent();
+        });
+    }
+
+    function showPerson(item, person) {
+      const links = cases.flatMap(entry => entry.people.filter(link => link.id === person).map(link => ({ entry, link })));
+      const current = item.people.find(link => link.id === person);
+      openDialog(esc(people[person]), `<p>Mã hồ sơ ${esc(person)}</p><ul class="related">${links.map(({ entry, link }) => `
+        <li><button type="button" class="link" data-open="${esc(entry.id)}">${esc(entry.id)} · ${esc(entry.name)}</button><span>${esc(link.role)}</span></li>`).join('')}</ul>`,
+        'Đổi vai trò trong vụ này', () => {
+          $('modal').close();
+          editPerson(item, current);
+          return false;
+        });
+    }
+
+    $('search').addEventListener('input', showCases);
+    $('filter').addEventListener('change', showCases);
+    $('new-case').addEventListener('click', () => editCase());
+    $('case-list').addEventListener('click', event => {
+      const button = event.target.closest('[data-case]');
+      if (button) openCase(button.dataset.case);
+    });
+    $('main').addEventListener('click', event => {
+      const button = event.target.closest('button');
+      if (!button) return;
+      const item = cases.find(entry => entry.id === currentId);
+      if (button.dataset.tab) {
+        currentTab = button.dataset.tab;
+        showCurrent();
+        $('main').querySelector('[aria-selected="true"]').focus();
+      } else if (button.dataset.person) {
+        showPerson(item, button.dataset.person);
+      } else if (button.dataset.action === 'add') {
+        editPerson(item);
+      } else if (button.dataset.action === 'edit') {
+        editCase(item);
+      } else if (button.dataset.action === 'export') {
+        openDialog('Xem trước nguồn xuất Word', `<p>${esc(item.id)} · ${esc(item.name)}</p>
+          <ul class="related">${item.people.map(entry => `<li><strong>${esc(people[entry.id])}</strong><span>${esc(entry.role)}</span></li>`).join('')}</ul>
+          <p>Bản xem thử chỉ minh họa bước chọn nguồn trước khi xuất.</p>`);
+      }
+    });
+    $('dialog-form').addEventListener('submit', event => {
+      if (event.submitter?.value === 'confirm' && onConfirm?.(new FormData(event.target), event.target) === false) {
+        event.preventDefault();
+      }
+    });
+    $('dialog-form').addEventListener('click', event => {
+      const button = event.target.closest('[data-open]');
+      if (button) {
+        $('modal').close();
+        openCase(button.dataset.open);
+      }
+    });
+    openCase(currentId);
+  </script>
+</body>
+</html>

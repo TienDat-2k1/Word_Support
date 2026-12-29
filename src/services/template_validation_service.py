@@ -8,6 +8,7 @@ from docx.oxml.ns import qn
 from lxml import etree
 
 from src.services.data_validation import REQUIRED, RULES, check_rule
+from src.services.formatter_registry import FORMATTERS
 from src.services.placeholder_service import (
     Expression, FieldValueError, PlaceholderError, VariableResolver, is_blank, parse_expression,
     potential_declarations, scan_tags, source_text, split_record,
@@ -154,7 +155,8 @@ def _bind(report, declared):
             expression = parse_expression(use.body, declared)
         except PlaceholderError as exc:
             issues.append(TemplateIssue(use.location, str(exc), raw=use.raw, excerpt=use.excerpt,
-                                        suggestion=exc.suggestion, order=use.order, start=use.start, end=use.end))
+                                        suggestion=exc.suggestion, order=use.order, start=use.start, end=use.end,
+                                        category=exc.category))
             continue
         expressions.append((use, expression))
         if not expression.system:
@@ -247,6 +249,13 @@ def inspect_document(doc, *, plans=None, declared=()):
 
 
 def expression_issue(use, expression, resolver):
+    if resolver.registry is not None:
+        fields = expression.references if expression.system else (expression.source, *expression.references)
+        for field in fields:
+            if entry := resolver.registry.resolve(field):
+                if message := entry.validate(resolver.get(field)):
+                    return TemplateIssue(field, f"{use.location}: {message}", category="data",
+                                         raw=use.raw, excerpt=use.excerpt)
     try:
         resolver.evaluate(expression)
     except ValueError as exc:
@@ -291,6 +300,8 @@ def check_required_fields(report, values, required, *, invalid=None, resolver=No
     rules = required if isinstance(required, Mapping) else dict.fromkeys(required, REQUIRED)
     get = resolver.get if resolver is not None else values.get
     fields = frozenset(report.scoped_fields)
+    if resolver is not None and resolver.registry is not None:
+        rules = resolver.registry.required_names(rules, fields)
     issues = []
     for field, rule in rules.items():
         record, _ = split_record(field)
@@ -309,22 +320,58 @@ def check_required_fields(report, values, required, *, invalid=None, resolver=No
     return tuple(issues)
 
 
-def check_values(report, values, required=(), *, resolver=None, allow_shared=False, preview_sources=False):
+def registry_report(report, registry):
+    if registry is None or not registry.loaded or not report.checked or not report.readable:
+        return report
+    issues = []
+    seen = set()
+    for use, expression in report.expressions:
+        fields = expression.references if expression.system else (expression.source, *expression.references)
+        definition = registry.resolve(expression.source) if not expression.system else None
+        if (definition is not None and definition.effective_type == "identifier"
+                and any(FORMATTERS[call.name].value_type == "number" for call in expression.formatters)):
+            issues.append(TemplateIssue(use.location, "Trường mã định danh phải được giữ dưới dạng văn bản.",
+                                        raw=use.raw, excerpt=use.excerpt, category="registry",
+                                        order=use.order, start=use.start, end=use.end))
+        for field in fields:
+            entry = registry.resolve(field)
+            if field not in seen and (entry is None or entry.status != "active"):
+                seen.add(field)
+                issues.append(TemplateIssue(use.location,
+                    f"Trường “{field}” " + ("chưa khai báo trong danh mục." if entry is None else "đã ngừng sử dụng."),
+                    error=False, raw=use.raw, excerpt=use.excerpt,
+                    category="registry", order=use.order, start=use.start, end=use.end))
+    return replace(report, issues=(*[issue for issue in report.issues if issue.category != "registry"], *issues))
+
+
+def check_values(report, values, required=(), *, resolver=None, allow_shared=False, preview_sources=False,
+                 form_check=None):
     resolver = resolver or VariableResolver(values, declared=report.declarations.union(
         field for field in required if not split_record(field)[0]))
     report = bind_report(report, resolver.declared)
+    report = registry_report(report, resolver.registry)
     needed = {expression.source for _, expression in report.expressions
               if not expression.system and not expression.has_fallback}
     invalid = _invalid_values(report, resolver)
     # Một ngày tham chiếu chỉ cần nhập khi bộ định dạng thực sự dùng đến nó.
     needed.update(invalid)
-    missing = tuple(field for field in report.fields if field in needed and is_blank(values.get(field)))
+    missing = tuple(field for field in report.fields if field in needed and is_blank(resolver.get(field)))
     if report.record_fields:
         missing += tuple(f"{record}.{field}" for record, fields in report.record_fields
                          if (source := resolver.records.get(record)) is not None for field in fields
-                         if f"{record}.{field}" in needed and is_blank(source.values.get(field)))
+                         if f"{record}.{field}" in needed and is_blank(resolver.get(f"{record}.{field}")))
     value_issues = tuple(invalid.values())
     required_issues = check_required_fields(report, values, required, invalid=invalid, resolver=resolver)
+    if form_check is not None:
+        form_issues = []
+        for field in report.scoped_fields:
+            slot, _ = split_record(field)
+            if slot and slot not in resolver.records:
+                continue
+            for message in form_check(field, resolver.get(field)):
+                if not any(issue.location == field and issue.message == message for issue in required_issues):
+                    form_issues.append(TemplateIssue(field, message, category="form"))
+        required_issues += tuple(form_issues)
     source_issues = []
     seen = {}
     for record, _ in report.record_fields:

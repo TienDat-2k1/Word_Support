@@ -113,6 +113,20 @@ def open_path(path):
 
 
 
+def read_office_bytes(path, *, size_error="Tệp Office vượt quá 128 MiB."):
+    """Đọc bản chụp với bộ đệm theo kích thước thực tế của tệp đang mở."""
+    with Path(path).open("rb") as stream:
+        size = os.fstat(stream.fileno()).st_size
+        if size > MAX_OFFICE_BYTES:
+            raise ValueError(size_error)
+        payload = stream.read(size + 1)
+    if len(payload) > MAX_OFFICE_BYTES:
+        raise ValueError(size_error)
+    if len(payload) != size:
+        raise ValueError("Tệp đã thay đổi kích thước trong lúc đọc. Hãy thử lại.")
+    return payload
+
+
 def validate_office_archive(stream):
     """Chặn tài liệu Office nén vượt giới hạn trước khi phân tích XML."""
     stream.seek(0, os.SEEK_END)

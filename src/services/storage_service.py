@@ -5,11 +5,13 @@ import logging
 import os
 from dataclasses import dataclass
 from copy import deepcopy
+from datetime import datetime, timezone
 from itertools import chain
 from pathlib import Path
 from uuid import uuid4
 
 from src.config import DATA_FILE, LEGACY_DATA_FILENAME
+from src.services.profile_identity import require_unique_cccd, require_unique_record_cccd
 from src.services.template_service import valid_template_path
 from src.utils.file_utils import file_error_message, reserve_path, staged_file, write_lock
 from src.utils.text_utils import fold
@@ -19,8 +21,13 @@ logger = logging.getLogger(__name__)
 _STORED_FIELDS = (
     "records", "history", "ticked", "out_dir", "template_sets", "active_template_set",
     "template_required_fields", "template_validation", "template_metadata", "aliases", "ignored_cols", "xlsx_writebacks",
-    "composition_session",
+    "composition_session", "cases", "field_preferences",
 )
+
+CASE_KINDS = ("Vụ việc", "Vụ án")
+CASE_STATUSES = ("Đang xử lý", "Chờ bổ sung", "Đã lưu trữ")
+FIELD_INPUT_TYPES = ("auto", "line", "multiline")
+FIELD_WIDTHS = ("auto", "half", "full")
 
 
 # Cách xử lý khi tên hồ sơ nhập vào trùng với hồ sơ đã có
@@ -155,6 +162,34 @@ def _valid_profile_id(value):
     return isinstance(value, str) and len(value) == 32 and all(char in "0123456789abcdef" for char in value)
 
 
+def _case_timestamp():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _valid_cases(cases, profile_ids):
+    if not isinstance(cases, dict):
+        return False
+    codes = set()
+    for case_id, case in cases.items():
+        if not _valid_profile_id(case_id) or not isinstance(case, dict):
+            return False
+        code, name = case.get("code"), case.get("name")
+        people = case.get("participants")
+        if (not all(isinstance(value, str) and value.strip() for value in (code, name))
+                or code.casefold() in codes or case.get("kind") not in CASE_KINDS
+                or case.get("status") not in CASE_STATUSES or not isinstance(case.get("note"), str)
+                or not isinstance(people, dict) or not people.keys() <= profile_ids
+                or not all(isinstance(role, str) and role.strip() for role in people.values())):
+            return False
+        try:
+            if datetime.fromisoformat(case.get("updated_at")).utcoffset() is None:
+                return False
+        except (TypeError, ValueError):
+            return False
+        codes.add(code.casefold())
+    return True
+
+
 def _valid_composition_session(session):
     if session is None:
         return True
@@ -230,6 +265,19 @@ def _valid_data(data):
         and _valid_template_metadata(data.get("template_metadata", {}))
         and _valid_xlsx_writebacks(data.get("xlsx_writebacks", {}))
         and _valid_composition_session(data.get("composition_session"))
+        and _valid_cases(data.get("cases", {}), set(ids))
+        and _valid_field_preferences(data.get("field_preferences", {}))
+    )
+
+
+def _valid_field_preferences(preferences):
+    return isinstance(preferences, dict) and all(
+        isinstance(field, str) and bool(field.strip()) and isinstance(entry, dict)
+        and all(isinstance(entry.get(key, ""), str) for key in ("label", "hint"))
+        and entry.get("input", "auto") in FIELD_INPUT_TYPES
+        and entry.get("width", "auto") in FIELD_WIDTHS
+        and isinstance(entry.get("pinned", False), bool)
+        for field, entry in preferences.items()
     )
 
 
@@ -271,6 +319,7 @@ def decode_data(raw):
 
 class Store:
     def __init__(self, path=None):
+        self.field_registry = None
         self.path = Path(DATA_FILE if path is None else path)
         self.load_error = None
         self._revision = None
@@ -291,6 +340,8 @@ class Store:
         self.ignored_cols = [] # tên cột chuẩn hóa mà người dùng đã chủ động bỏ qua
         self.xlsx_writebacks = {}
         self.composition_session = None
+        self.cases = {}
+        self.field_preferences = {}
         self.load()
 
     def load(self):
@@ -329,6 +380,8 @@ class Store:
         self.ignored_cols = data.get("ignored_cols", [])
         self.xlsx_writebacks = data.get("xlsx_writebacks", {})
         self.composition_session = data.get("composition_session")
+        self.cases = data.get("cases", {})
+        self.field_preferences = data.get("field_preferences", {})
 
     @property
     def revision(self):
@@ -416,6 +469,76 @@ class Store:
             self.save()
         except OSError:
             self.composition_session = previous
+            raise
+
+    def cases_for_profile(self, profile_id):
+        return [(case_id, case) for case_id, case in self.cases.items()
+                if profile_id in case["participants"]]
+
+    def save_case(self, *, code, name, kind, status, note, case_id=None):
+        code, name = code.strip(), name.strip()
+        if not code or not name:
+            raise ValueError("Nhập mã vụ và tên vụ.")
+        if kind not in CASE_KINDS or status not in CASE_STATUSES:
+            raise ValueError("Chọn loại và trạng thái hợp lệ.")
+        if any(other_id != case_id and case["code"].casefold() == code.casefold()
+               for other_id, case in self.cases.items()):
+            raise ValueError("Mã vụ này đã được sử dụng.")
+        if case_id is None:
+            case_id = uuid4().hex
+            previous = {"participants": {}}
+        else:
+            previous = self.cases[case_id]
+        case = {**previous, "code": code, "name": name, "kind": kind, "status": status, "note": note.strip()}
+        if case != previous:
+            self._save_cases({**self.cases, case_id: {**case, "updated_at": _case_timestamp()}})
+        return case_id
+
+    def set_case_role(self, case_id, profile_id, role):
+        role = role.strip()
+        if not role:
+            raise ValueError("Nhập vai trò trong vụ.")
+        if not any(record.get("profile_id") == profile_id for record in self.records):
+            raise ValueError("Không tìm thấy hồ sơ cá nhân.")
+        self._update_case_participant(case_id, profile_id, role)
+
+    def delete_case(self, case_id):
+        cases = self.cases.copy()
+        del cases[case_id]
+        self._save_cases(cases)
+
+    def remove_case_participant(self, case_id, profile_id):
+        self._update_case_participant(case_id, profile_id, None)
+
+    def _update_case_participant(self, case_id, profile_id, role):
+        case = self.cases[case_id]
+        people = case["participants"].copy()
+        if role is None:
+            people.pop(profile_id, None)
+        else:
+            people[profile_id] = role
+        if people != case["participants"]:
+            self._save_cases({**self.cases, case_id: {**case, "participants": people,
+                                                     "updated_at": _case_timestamp()}})
+
+    def _save_cases(self, cases):
+        previous = self.cases
+        self.cases = cases
+        try:
+            self.save()
+        except OSError:
+            self.cases = previous
+            raise
+
+    def save_field_preferences(self, preferences):
+        if not _valid_field_preferences(preferences):
+            raise ValueError("Cấu hình trường nhập không hợp lệ.")
+        previous = self.field_preferences
+        self.field_preferences = deepcopy(preferences)
+        try:
+            self.save()
+        except OSError:
+            self.field_preferences = previous
             raise
 
     def save_required_fields(self, rules):
@@ -535,14 +658,16 @@ class Store:
 
     def save_record(self, record, index=None):
         records, history = self.records, self.history
-        self.records = records.copy()
-        self.history = history.copy()
+        updated = records.copy()
+        previous = None
         if index is None:
             index = len(records)
-            self.records.append(record)
+            updated.append(record)
         else:
             previous = records[index]
             record = {**previous, **record}
+            if "profile_id" in previous:
+                record["profile_id"] = previous["profile_id"]
             source = previous.get("xlsx_source")
             if source:
                 edited = set(source["edited"])
@@ -552,7 +677,10 @@ class Store:
                     if old != new:
                         edited.add(key)
                 record = {**record, "xlsx_source": {**source, "edited": sorted(edited)}}
-            self.records[index] = record
+            updated[index] = record
+        require_unique_record_cccd(records, record, previous, self.field_registry)
+        self.records = updated
+        self.history = history.copy()
         for field, value in record["values"].items():
             if field in history:
                 self.history[field] = history[field].copy()
@@ -566,11 +694,21 @@ class Store:
 
     def delete_record(self, index):
         records = self.records
+        cases = self.cases
+        profile_id = records[index].get("profile_id")
+        linked_cases = self.cases_for_profile(profile_id)
+        if linked_cases:
+            self.cases = cases.copy()
+            updated_at = _case_timestamp()
+            for case_id, case in linked_cases:
+                people = case["participants"].copy()
+                del people[profile_id]
+                self.cases[case_id] = {**case, "participants": people, "updated_at": updated_at}
         self.records = records[:index] + records[index + 1:]
         try:
             self.save()
         except OSError:
-            self.records = records
+            self.records, self.cases = records, cases
             raise
 
     def add_history(self, field, value):
@@ -696,6 +834,7 @@ class Store:
         if not (out["added"] or out["updated"] or out["renamed"]):
             return out
 
+        require_unique_cccd(old_records, work, self.field_registry)
         self.records = work
         self.aliases, self.ignored_cols = self._merge_columns(aliases, ignored)
         try:

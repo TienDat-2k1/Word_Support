@@ -1,5 +1,18 @@
 # Ghi chú phát hành Word Support
 
+## 1.9.2
+
+- Dùng `Templates/Các trường.docx` làm danh mục chuẩn. Kho chỉ có `Fields.docx` vẫn đồng bộ được. Đồng bộ bỏ qua các dòng trống trong bảng khai báo và giữ bản đang dùng khi tệp nguồn tạm thời bị lỗi.
+- Tái sử dụng kết quả xem trước danh mục khi nguồn và cấu hình giữ nguyên. Giảm thao tác phân giải đường dẫn khi kiểm tra lô Word và giữ cùng thời điểm hệ thống cho các mẫu dùng nhiều nguồn hồ sơ.
+- Bản Portable mới dùng danh mục mặc định gồm 25 khai báo trường. Gói cập nhật ứng dụng dùng trực tiếp với kho cũ qua `--workspace`.
+
+## 1.9.1
+
+- Tích hợp Field Registry và Form Designer vào kho Portable. Mở **Hồ sơ → Cấu hình trường nhập…** để thiết kế và áp dụng bố cục.
+- Cho phép sửa ô chỉ đọc khi giá trị thiếu hoặc sai theo quy tắc đang áp dụng. Làm mới các mẫu liên quan khi sửa một trường qua alias trong bước kiểm tra trước khi xuất.
+- Kiểm tra cấu trúc kho bố cục và Field Registry trước khi tải. Khôi phục bố cục đã lưu từ bản sao gần nhất, với chế độ nhập mặc định khi tệp chính lỗi.
+- Chỉ tổng hợp quy tắc Form Designer có hiệu lực trong luồng nhập liệu và kiểm tra trước khi xuất. Kiểm thử mở lại hồ sơ, cấu hình và cập nhật ứng dụng bằng EXE Portable.
+
 ## 1.9.0
 
 - Chọn cột định danh đã ghép trong bản xem trước nhập Excel/CSV. Hiển thị dòng thêm mới, cập nhật và dòng cần xử lý.

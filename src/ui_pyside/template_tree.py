@@ -6,6 +6,7 @@ from PySide6.QtGui import QColor, QPainter, QPalette
 from PySide6.QtWidgets import QAbstractItemView, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTreeWidget
 
 from src.ui_pyside.appearance import contrast_ratio
+from src.ui_pyside.file_name_delegate import FileNameDelegate
 
 
 _STATUS_COLORS = {
@@ -50,11 +51,13 @@ class TemplateTree(QTreeWidget):
         self.setObjectName("templateTree")
         self.setIndentation(13)
         self.setIconSize(QSize(14, 14))
-        self.setUniformRowHeights(True)
+        self.setUniformRowHeights(False)
         self.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setItemDelegateForColumn(0, FileNameDelegate(self))
         self.setItemDelegateForColumn(1, TemplateStatusDelegate(self))
+        self.header().sectionResized.connect(self.scheduleDelayedItemsLayout)
 
     def mouseReleaseEvent(self, event):
         index = self.indexAt(event.position().toPoint())

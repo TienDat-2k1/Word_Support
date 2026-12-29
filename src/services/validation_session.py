@@ -7,13 +7,15 @@ from src.services.template_validation_service import bind_report, expression_iss
 
 
 class ValidationSession:
-    def __init__(self, reports, selected, active, values, declared):
+    def __init__(self, reports, selected, active, values, declared, registry=None):
         self.selected = frozenset(selected)
-        self.active = active
+        self.active = {}
         self.declared = declared
+        self.registry = registry
         self.rules = defaultdict(dict)
         self.expressions = {}
         self.triggered = defaultdict(dict)
+        self.spellings = defaultdict(set)
         self.required_errors = {}
         self.format_errors = {}
         self.errors_by_field = defaultdict(dict)
@@ -24,6 +26,9 @@ class ValidationSession:
                 continue
             report = bind_report(report, declared)
             rules = active.get(name, {})
+            if self.registry is not None:
+                rules = self.registry.required_names(rules, report.scoped_fields)
+            self.active[name] = rules
             fields = frozenset(report.fields)
             for field, rule in rules.items():
                 if split_record(field)[0]:
@@ -42,19 +47,25 @@ class ValidationSession:
             selected_entries = [(name, rule) for name, (_, rule) in entries.items() if name in self.selected]
             if conflict := conflicting_templates(selected_entries):
                 self.conflicts[field] = conflict
+        if registry is not None:
+            for field in self.rules.keys() | self.triggered.keys():
+                self.spellings[registry.identity(field)].add(field)
         self.update(self.rules.keys() | self.triggered.keys(), values)
 
     def update(self, fields, values):
         affected = set(fields)
         checks = {}
         evaluated = {}
-        for field in sorted(fields):
+        if self.registry is not None:
+            fields = {name for field in fields for name in (field, *self.spellings.get(self.registry.identity(field), ()))}
+        resolver = VariableResolver(values, declared=self.declared, registry=self.registry)
+        for field in sorted(set(fields)):
             checks.update(self.triggered.get(field, {}))
             for name, (available, rule) in self.rules.get(field, {}).items():
                 key = name, field
                 scoped = field, rule, field in available
                 if scoped not in evaluated:
-                    evaluated[scoped] = required_issue(field, rule, available, values)
+                    evaluated[scoped] = required_issue(field, rule, available, {field: resolver.get(field)})
                 issue = evaluated[scoped]
                 if issue:
                     self.required_errors[key] = issue
@@ -63,7 +74,6 @@ class ValidationSession:
         if not checks:
             return affected
 
-        resolver = VariableResolver(values, declared=self.declared)
         for key in checks:
             if previous := self.format_errors.pop(key, None):
                 self.errors_by_field[previous.location].pop(key, None)

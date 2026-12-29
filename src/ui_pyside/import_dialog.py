@@ -1,4 +1,5 @@
 """Ghép cột, xem trước và xác nhận lô nhập trên Qt."""
+from functools import partial
 from pathlib import Path
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt
@@ -10,6 +11,7 @@ from PySide6.QtWidgets import (
 )
 
 from src.services import import_service as services
+from src.services.profile_identity import profile_codes
 from src.services.task_service import TaskCancelled
 from src.ui_pyside.messages import show_report
 from src.utils.file_utils import file_error_message, open_path
@@ -288,12 +290,13 @@ class ImportDialog(QDialog):
             return
         row, decision = selected
         matcher = self.model.matcher
+        codes = profile_codes(matcher.existing)
         labels = []
         for index in decision.candidates:
             record = matcher.existing[index]
             birth = record["values"].get("Ngày sinh")
             profile_id = record.get("profile_id")
-            labels.append(" · ".join(part for part in (record["name"], birth, profile_id[:8] if profile_id else "",
+            labels.append(" · ".join(part for part in (record["name"], birth, codes.get(profile_id, ""),
                                                        f"hồ sơ #{index + 1}") if part))
         current = decision.candidates.index(decision.target_index) if decision.target_index is not None else 0
         line = self.model.result.row_numbers[row]
@@ -322,8 +325,8 @@ class ImportDialog(QDialog):
 
 def import_records(window):
     store = window.store
-    known = window.known_fields()
-    known.extend(sorted(window.declared_fields() - set(known)))
+    known = window.field_choices()
+    registry = window.field_catalog
     if store.load_error or not known:
         QMessageBox.warning(window, "Không nhập được hồ sơ",
                             store.load_error or "Thêm biểu mẫu có trường cần điền trước khi nhập.")
@@ -334,7 +337,7 @@ def import_records(window):
         return
     try:
         table = window._run_task("Đang đọc bảng dữ liệu…", services.read_table, filename)
-        mapping = services.auto_mapping(table, known, store.aliases)
+        mapping = services.auto_mapping(table, known, store.aliases, registry=registry)
         remap = bool(services.unmapped_columns(table, mapping, store.ignored_cols))
         identifier = None
         while True:
@@ -344,7 +347,8 @@ def import_records(window):
                     return
                 mapping = dialog.result_mapping
                 remap = False
-            result = window._run_task("Đang chuẩn bị xem trước…", services.build_records, table, known, mapping)
+            result = window._run_task("Đang chuẩn bị xem trước…", partial(services.build_records, registry=registry),
+                                      table, known, mapping)
             if not result.records:
                 report = "\n\n".join(filter(None, (services.format_nothing(result), services.format_row_issues(result))))
                 if result.unmatched and show_report(window, "Ghép lại cột?", report, confirm=True):
@@ -391,7 +395,7 @@ def import_records(window):
 
 
 def make_sample(window):
-    fields = window.template_fields() or window.known_fields()
+    fields = window.field_catalog.choices(window.template_fields()) or window.known_fields()
     if not fields:
         QMessageBox.information(window, "Chưa có biểu mẫu", "Thêm biểu mẫu có trường trước khi tạo tệp Excel mẫu.")
         return

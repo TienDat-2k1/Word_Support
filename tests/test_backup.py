@@ -7,12 +7,14 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 from zipfile import ZipFile, ZipInfo
 
 from docx import Document
 
 from src.config import resolve_work_dir
 from src.services.backup_service import BackupError, create_backup, preview_backup, restore_backup
+from src.services.field_registry import REGISTRY_PATH
 from src.services.storage_service import Store
 
 
@@ -172,6 +174,23 @@ class BackupTests(unittest.TestCase):
         with self.assertRaisesRegex(BackupError, "data.json"):
             create_backup(self.source, self.archive)
         self.assertEqual(current.read_bytes(), b"{")
+        self.assertFalse(self.archive.exists())
+
+    def test_configuration_must_resolve_inside_workspace(self):
+        self.write_source()
+        path = self.source / REGISTRY_PATH
+        path.parent.mkdir()
+        path.write_text('{"version": 1, "fields": []}', encoding="utf-8")
+        resolve = Path.resolve
+
+        def redirected(candidate, *args, **kwargs):
+            if candidate == path:
+                return self.root / "outside" / path.name
+            return resolve(candidate, *args, **kwargs)
+
+        with patch.object(Path, "resolve", redirected):
+            with self.assertRaisesRegex(BackupError, "kho làm việc"):
+                create_backup(self.source, self.archive)
         self.assertFalse(self.archive.exists())
 
     def test_new_install_is_per_user_and_explicit_home_wins(self):

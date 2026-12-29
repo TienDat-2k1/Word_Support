@@ -11,7 +11,7 @@ from docx.blkcntnr import BlockItemContainer
 from docx.table import Table
 
 from src.services.placeholder_service import VariableResolver
-from src.utils.file_utils import MAX_OFFICE_BYTES, validate_office_archive
+from src.utils.file_utils import read_office_bytes, validate_office_archive
 
 
 def iter_paragraphs(container):
@@ -75,10 +75,7 @@ def open_document(path):
 
 
 def open_versioned_document(path, expected_digest):
-    with open(path, "rb") as stream:
-        payload = stream.read(MAX_OFFICE_BYTES + 1)
-    if len(payload) > MAX_OFFICE_BYTES:
-        raise ValueError("Tệp Office vượt quá 128 MiB.")
+    payload = read_office_bytes(path)
     digest = sha256(payload).hexdigest()
     if expected_digest is not None and digest != expected_digest:
         raise TemplateRevisionChanged

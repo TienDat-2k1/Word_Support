@@ -16,10 +16,9 @@ from xml.etree.ElementTree import ParseError, tostring
 from lxml.etree import XMLSyntaxError
 
 from src.services.word_compound_file import SIGNATURE, inspect_doc
-from src.utils.file_utils import validate_office_archive
+from src.utils.file_utils import read_office_bytes, validate_office_archive
 
 
-_LIMIT = 128 * 1024 * 1024
 _TYPES_NAME = "[Content_Types].xml"
 _TYPES_NS = "{http://schemas.openxmlformats.org/package/2006/content-types}"
 _REL_NS = "{http://schemas.openxmlformats.org/package/2006/relationships}"
@@ -53,12 +52,9 @@ def source_revision(path):
 
 
 def _read(path):
-    with path.open("rb") as stream:
-        payload = stream.read(_LIMIT + 1)
+    payload = read_office_bytes(path, size_error="Tệp vượt giới hạn 128 MiB. Hãy chia tài liệu thành các phần nhỏ hơn.")
     if not payload:
         raise ValueError("Tệp rỗng. Hãy chọn một tài liệu Word có nội dung.")
-    if len(payload) > _LIMIT:
-        raise ValueError("Tệp vượt giới hạn 128 MiB. Hãy chia tài liệu thành các phần nhỏ hơn.")
     return payload
 
 

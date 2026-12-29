@@ -15,13 +15,15 @@ class RecordNames(QAbstractListModel):
         self._linked = None
         self._order = "stored"
 
-    def refresh(self, records, label=None):
-        previous = {name: key for name, key, _ in self._records}
+    def refresh(self, records, label=None, search_label=None):
+        previous = {name: key for name, key, _, _ in self._records}
         entries = []
         for record in records:
             name = record["name"] if label is None else label(record)
             key = previous.get(name)
-            entries.append((name, fold(name) if key is None else key, bool(record.get("xlsx_source"))))
+            key = fold(name) if key is None else key
+            search = f"{key} {fold(search_label(record))}" if search_label is not None else key
+            entries.append((name, key, bool(record.get("xlsx_source")), search))
         if entries == self._records:
             return
         self.beginResetModel()
@@ -53,8 +55,8 @@ class RecordNames(QAbstractListModel):
         if not query and linked is None:
             return self._ordered
         if linked is None:
-            return [row for row in self._ordered if query in self._records[row][1]]
-        return [row for row in self._ordered if query in self._records[row][1]
+            return [row for row in self._ordered if query in self._records[row][3]]
+        return [row for row in self._ordered if query in self._records[row][3]
                 and self._records[row][2] == linked]
 
     def _update_visible(self):

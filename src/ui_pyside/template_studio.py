@@ -24,10 +24,10 @@ from PySide6.QtWidgets import (
 from src.services.formatter_registry import FORMATTERS
 from src.services.task_service import TaskCancelled, TaskContext
 from src.config import BACKUP_DIR
-from src.services.placeholder_service import _split_formatters, split_record
+from src.services.placeholder_service import PlaceholderError, _split_formatters, parse_expression, split_record
 from src.services.storage_service import with_template_validation
 from src.services.template_service import tpl_folder, tpl_group, tpl_path, tpl_title
-from src.services.template_validation_service import bind_report
+from src.services.template_validation_service import bind_report, registry_report
 from src.services.template_studio_transaction import TemplateSave
 from src.services.template_studio_document import Span, overlaps
 from src.services.template_studio_service import (
@@ -168,11 +168,12 @@ class AliasDialog(QDialog):
 
 
 class FieldCatalogDialog(QDialog):
-    def __init__(self, parent, catalog, declared, fields, groups, current_source):
+    def __init__(self, parent, catalog, declared, fields, groups, current_source, registry):
         super().__init__(parent)
         self.setWindowTitle("Chọn trường cần ánh xạ")
         self.resize(530, 560)
         self.catalog = catalog
+        self.registry = registry
         self.declared = declared
         self.existing = {field.identity for field in fields}
         self.checked = defaultdict(set)
@@ -183,9 +184,9 @@ class FieldCatalogDialog(QDialog):
         for group in groups:
             self.sources.addItem(group, group)
         self.sources.setCurrentIndex(max(0, self.sources.findData(current_source)))
-        self.table = QTableWidget(0, 2)
+        self.table = QTableWidget(0, 3)
         self.table.setAccessibleName("Danh mục trường có ô chọn")
-        self.table.setHorizontalHeaderLabels(("Chọn", "Trường dữ liệu"))
+        self.table.setHorizontalHeaderLabels(("Chọn", "Trường dữ liệu", "Nhóm"))
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
@@ -223,6 +224,7 @@ class FieldCatalogDialog(QDialog):
         self.table.blockSignals(True)
         self.table.setRowCount(len(fields))
         for row, field in enumerate(fields):
+            definition = self.registry.resolve(field.name)
             existing = field.identity in self.existing
             check = QTableWidgetItem()
             check.setData(_DATA, field.name)
@@ -231,9 +233,13 @@ class FieldCatalogDialog(QDialog):
             check.setCheckState(Qt.CheckState.Checked if existing or field.name in self.checked[source]
                                 else Qt.CheckState.Unchecked)
             name = QTableWidgetItem(field.name + (" · Đã có" if existing else ""))
-            name.setData(_SEARCH, fold(field.name))
+            group = definition.group if definition else "Chưa khai báo"
+            if definition and definition.status == "retired":
+                group += " · Ngừng sử dụng"
+            name.setData(_SEARCH, fold(" ".join((field.name, group, *(definition.alternate_names if definition else ())))))
             self.table.setItem(row, 0, check)
             self.table.setItem(row, 1, name)
+            self.table.setItem(row, 2, QTableWidgetItem(group))
         self.table.blockSignals(False)
         self._filter(self.search.text())
         self._update_count()
@@ -245,7 +251,7 @@ class FieldCatalogDialog(QDialog):
 
     def _click_name(self, row, column):
         check = self.table.item(row, 0)
-        if column == 1 and check.flags() & Qt.ItemFlag.ItemIsEnabled:
+        if column and check.flags() & Qt.ItemFlag.ItemIsEnabled:
             check.setCheckState(Qt.CheckState.Unchecked if check.checkState() == Qt.CheckState.Checked
                                 else Qt.CheckState.Checked)
 
@@ -323,7 +329,7 @@ class TemplateStudioDialog(QDialog):
         self.control_drafts = {}
         self.saving = False
         self.declared = frozenset(window.declared_fields())
-        self.catalog = sorted(self.declared.union(window.known_fields()), key=key)
+        self.catalog = window.field_choices()
         self.aliases = self._read_aliases()
 
         layout = QVBoxLayout(self)
@@ -341,6 +347,8 @@ class TemplateStudioDialog(QDialog):
             self.documents.setMenu(documents)
             toolbar.addWidget(self.documents)
             _button(toolbar, "Thông tin…", self.edit_metadata).setAccessibleName("Thông tin biểu mẫu")
+            _button(toolbar, "Trường nhập…",
+                    lambda: window._open_form_designer(self.template_name, self._report(), parent=self))
         else:
             _button(toolbar, "Mở file Word", self.open_file)
         _button(toolbar, "Đọc lại tệp", lambda: self.analyze_fields(reload=True))
@@ -485,12 +493,16 @@ class TemplateStudioDialog(QDialog):
         menu.addAction("Tìm ứng viên trong đoạn đang xem", self.find_position)
         menu.addAction("Phạm vi nguồn dữ liệu", self.set_range)
         menu.addAction("Sao chép placeholder", self.copy_placeholder)
+        menu.addAction("Dùng tên trường chuẩn đã ánh xạ", self._use_canonical_name)
+        menu.addAction("Đề xuất trường mới…", self._propose_registry_field)
+        menu.addAction("Mở danh mục trường…", self.window._show_field_registry)
         menu.addAction("Trường bắt buộc và kiểm tra dữ liệu", self.configure_validation)
         if template_name:
             menu.addAction("Quy tắc ánh xạ", self.manage_aliases)
             menu.addAction("Giá trị mặc định…", self.edit_default)
             menu.addAction("Tên hiển thị của trường…", self.edit_field_label)
         more.setMenu(menu)
+        self.window.field_registry_changed.connect(self._refresh_registry)
         right.addWidget(more)
         self.feedback = _label()
         right.addWidget(self.feedback)
@@ -624,6 +636,57 @@ class TemplateStudioDialog(QDialog):
             pass
         return DEFAULT_ALIASES
 
+    def _refresh_registry(self):
+        self.catalog = self.window.field_choices()
+        self.declared = frozenset(self.window.declared_fields())
+        old = self.field_name.currentText()
+        with QSignalBlocker(self.field_name):
+            self.field_name.clear()
+            self.field_name.addItems(self.catalog)
+            self.field_name.setEditText(old)
+        self.refresh_fields()
+
+    def _use_canonical_name(self):
+        current = self.field_name.currentText().strip()
+        canonical = self.window.field_catalog.canonical(current, active_only=True)
+        if canonical == current:
+            self.feedback.setText("Chọn trường chuẩn hoặc khai báo alias trong Danh mục trường.")
+        else:
+            self.field_name.setCurrentText(canonical)
+
+    def _propose_registry_field(self):
+        name = self.field_name.currentText().strip()
+        if not name or any(char in name for char in "{}|\r\n"):
+            self.feedback.setText("Nhập tên trường muốn bổ sung trước.")
+            return
+        registry = self.window.field_catalog
+        if (entry := registry.resolve(name)) and entry.status == "active":
+            self.feedback.setText(f"Trường đã có trong danh mục với tên {entry.canonical_name}.")
+            return
+        declaration = "{{" + name + "}}"
+        show_report(self, "Đề xuất trường mới",
+                    f"Thêm khai báo sau vào nhóm phù hợp trong tài liệu danh mục trường, rồi lưu và đồng bộ.\n\n{declaration}",
+                    actions=(("Sao chép khai báo", lambda: QApplication.clipboard().setText(declaration)),
+                             ("Mở tài liệu Word", self.window._open_field_catalog)))
+
+    def _registry_status(self, source, formatter=""):
+        registry = self.window.field_catalog
+        if not registry.loaded:
+            return ""
+        try:
+            expression = parse_expression(source + (f" | {formatter}" if formatter else ""), self.declared)
+        except PlaceholderError:
+            return ""
+        if expression.system:
+            return ""
+        entry = registry.resolve(expression.source)
+        if entry is None:
+            return "Chưa khai báo"
+        if entry.status == "retired":
+            return "Ngừng sử dụng"
+        canonical = registry.canonical(expression.source)
+        return f"Đề xuất {canonical}" if canonical != expression.source else ""
+
     def _task(self, label, operation, *args):
         self.task_cancelled = False
         try:
@@ -740,7 +803,11 @@ class TemplateStudioDialog(QDialog):
     def _load_settings(self):
         self.saved_settings = self.window.store.template_settings(self.template_name)
         validation = self.saved_settings["validation"] or {}
-        self.validation = (tuple(self.saved_settings["required"] or ()), deepcopy(validation.get("fields", {})),
+        registry = self.window.field_catalog
+        present = self.snapshot.report.scoped_fields
+        required = registry.required_names(dict.fromkeys(self.saved_settings["required"] or ()), present)
+        rules = registry.required_names(deepcopy(validation.get("fields", {})), present)
+        self.validation = (tuple(required), rules,
                            validation.get("allow_shared_records", False))
         self.metadata = deepcopy(self.saved_settings["metadata"] or {})
 
@@ -1016,7 +1083,8 @@ class TemplateStudioDialog(QDialog):
                 self.status.setText("Hãy chọn một tệp DOCX khác ở ngoài thư mục biểu mẫu.")
                 return
             values = {field: entry.text() for field, entry in entries.items()}
-            if self._task("Đang xuất Word thử…", export_trial, self.prepared, values, destination, self.validation):
+            trial = partial(export_trial, registry=self.window.field_catalog)
+            if self._task("Đang xuất Word thử…", trial, self.prepared, values, destination, self.validation):
                 open_path(destination)
                 self.status.setText(f"Đã xuất thử {destination.name}.")
                 return
@@ -1055,7 +1123,8 @@ class TemplateStudioDialog(QDialog):
                                      *[field.record for field in fields if field.record])))
         cursor = self.field_input.textCursor()
         source = next((group for row, group in reversed(headers) if row <= cursor.blockNumber()), "")
-        dialog = FieldCatalogDialog(self, self.catalog, self.declared, fields, groups, source)
+        dialog = FieldCatalogDialog(self, self.catalog, self.declared, fields, groups, source,
+                                    self.window.field_catalog)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         lines = []
@@ -1106,7 +1175,11 @@ class TemplateStudioDialog(QDialog):
             self.issue_hint.setText(issues[0])
         self.matches = {}
         if self.snapshot and fields:
-            matches = self._task("Đang nhận diện nhãn…", find_candidates, self.snapshot, fields, self.aliases, self.ranges)
+            registry = self.window.field_catalog
+            aliases = (*self.aliases, *((alias, field.name, True) for field in fields
+                        if (definition := registry.resolve(field.name))
+                        for alias in (definition.canonical_name, *definition.alternate_names) if alias != field.name))
+            matches = self._task("Đang nhận diện nhãn…", find_candidates, self.snapshot, fields, aliases, self.ranges)
             if matches is not None:
                 self.matches = matches
         self.manual = None
@@ -1199,7 +1272,8 @@ class TemplateStudioDialog(QDialog):
             tag = current or occurrence.raw
             field = tag.removeprefix("{{").removesuffix("}}").partition("|")[0].strip()
             title = f"{labels[field]} · {tag}" if field in labels else tag
-            item = QListWidgetItem(f"{title}\n{status} · {label}")
+            registry_status = self._registry_status(field, tag.partition("|")[2].removesuffix("}}").strip())
+            item = QListWidgetItem(" · ".join(filter(None, (f"{title}\n{status}", label, registry_status))))
             item.setData(_DATA, span)
             item.setData(_SEARCH, fold(f"{item.text()} {occurrence.raw} {occurrence.message}"))
             item.setData(_COMPLETE, current is not None or not occurrence.message)
@@ -1230,7 +1304,8 @@ class TemplateStudioDialog(QDialog):
             details = f"{counts[identity]} đã chọn · {len(candidates)} gợi ý" if counts[identity] else (
                 f"{len(candidates)} gợi ý"
             )
-            item = QListWidgetItem(f"{text}\n{status} · {details}")
+            item = QListWidgetItem(" · ".join(filter(None, (f"{text}\n{status}", details,
+                                       self._registry_status(field.source, field.formatter)))))
             if self.palette().color(QPalette.ColorRole.Window).lightness() < 128:
                 color = {"#178344": "#92d9a5", "#146ca5": "#a0ccff", "#996000": "#ffc979",
                          "#657180": "#c3cddb"}[color]
@@ -2296,7 +2371,7 @@ class TemplateStudioDialog(QDialog):
         edits = self.edits()
         if self.prepared is None or self.prepared.edits != edits:
             self.prepared = self._task("Đang kiểm tra biểu mẫu…", prepare_template, self.snapshot, edits, self.declared)
-        return self.prepared.report if self.prepared else None
+        return registry_report(self.prepared.report, self.window.field_catalog) if self.prepared else None
 
     def _unresolved(self, report):
         mapped = {mapping.owner for mapping in self.confirmed}
@@ -2369,6 +2444,9 @@ class TemplateStudioDialog(QDialog):
             self._show_report(report)
             return
         required, fields, shared = self.validation
+        registry = self.window.field_catalog
+        required = tuple(registry.required_names(dict.fromkeys(required), report.scoped_fields))
+        fields = registry.required_names(fields, report.scoped_fields)
         stale_rules = (set(required) | fields.keys()) - set(report.scoped_fields)
         if stale_rules:
             self.feedback.setText("Cập nhật cấu hình kiểm tra cho các trường sau:\n" + "\n".join(sorted(stale_rules)))
@@ -2416,6 +2494,7 @@ class TemplateStudioDialog(QDialog):
                 raise ValueError("Tên biểu mẫu đã được sử dụng trong cấu hình. Hãy chọn tên khác.")
             settings = deepcopy(self.saved_settings or existing_settings)
             if not replacing or self.validation != self.clean_state[2]:
+                required, fields = registry.encode_settings(required, fields, report.scoped_fields)
                 settings = with_template_validation(settings, required, fields, shared)
             if self.template_name:
                 settings["metadata"] = self.metadata or None

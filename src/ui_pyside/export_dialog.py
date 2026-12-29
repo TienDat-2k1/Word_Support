@@ -10,10 +10,12 @@ from PySide6.QtWidgets import (
 from src.services.export_service import check_export
 from src.services.multi_record_service import RecordSource, profile_label
 from src.services.placeholder_service import split_record
+from src.services.profile_identity import profile_codes
 from src.services.task_service import TaskCancelled
 from src.services.template_service import template_digests
 from src.services.template_validation_service import TemplateIssue
 from src.ui_pyside import templates as template_actions
+from src.ui_pyside.file_name_delegate import FileNameDelegate
 from src.utils.date_utils import is_date_field, normalize_date
 from src.utils.file_utils import file_error_message
 
@@ -36,6 +38,8 @@ class BatchPreflightDialog(QDialog):
         self.tree = QTreeWidget()
         self.tree.setAccessibleName("Trạng thái từng biểu mẫu")
         self.tree.setHeaderLabels(["Biểu mẫu / Vị trí", "Trạng thái / Vấn đề"])
+        self.tree.setItemDelegateForColumn(0, FileNameDelegate(self.tree))
+        self.tree.header().sectionResized.connect(self.tree.scheduleDelayedItemsLayout)
         self.tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
         self.tree.setColumnWidth(0, 320)
         layout.addWidget(self.tree, 3)
@@ -72,12 +76,14 @@ class BatchPreflightDialog(QDialog):
 
     def _sources(self, assignments):
         current, profiles = self._profiles()
+        registry = self.window.field_catalog
+        codes = profile_codes(profiles.values(), registry)
         snapshots = {}
         for profile_id in {value for slots in assignments.values() for value in slots.values()} & profiles.keys():
             record = profiles[profile_id]
             if profile_id == current:
                 record = {**record, "values": self.window._snapshot()[1]}
-            snapshots[profile_id] = RecordSource.snapshot(record)
+            snapshots[profile_id] = RecordSource.snapshot(record, codes[profile_id], registry)
         return {name: {slot: snapshots[value] for slot, value in slots.items() if value in snapshots}
                 for name, slots in assignments.items()}
 
@@ -89,6 +95,8 @@ class BatchPreflightDialog(QDialog):
         required = window.store.active_validation()
         declared = window.declared_fields()
         shared = window._shared_record_templates()
+        registry = window.field_catalog
+        form_validation = window._form_validation(names)
         if self.allow_empty.isChecked():
             self.allow_empty.setChecked(False)
         choices = {name: self.assignments.get(name, {"record1": current} if current else {}) for name in names}
@@ -100,7 +108,8 @@ class BatchPreflightDialog(QDialog):
                        and self.versions[name] != digest}
             bindings = {name: slots for name, slots in sources.items() if name not in changed}
             reports = check_export(names, values, required, window.report_cache, today=self.today, declared=declared,
-                                   record_bindings=bindings, allow_shared=shared, task=task)
+                                   record_bindings=bindings, allow_shared=shared, registry=registry,
+                                   form_validation=form_validation, task=task)
             return versions, changed, reports
 
         try:
@@ -119,6 +128,7 @@ class BatchPreflightDialog(QDialog):
 
     def _optional(self, name):
         required = self.window.store.template_required_fields.get(name, ())
+        required = self.window.field_catalog.required_names(dict.fromkeys(required), self.reports[name].scoped_fields)
         return tuple(field for field in self.reports[name].missing if field not in required)
 
     def _issues(self, name):
@@ -199,7 +209,7 @@ class BatchPreflightDialog(QDialog):
             return ("Chọn nguồn hồ sơ", "sources") if report.record_fields else ("Mở biểu mẫu", "template")
         if issue.category == "source":
             return "Chọn nguồn hồ sơ", "sources"
-        if issue.category in ("data", "required", "optional"):
+        if issue.category in ("data", "required", "optional", "form"):
             if issue.location in report.scoped_fields:
                 return "Sửa trường hồ sơ", "field"
             if issue.category == "required":
@@ -266,7 +276,8 @@ class BatchPreflightDialog(QDialog):
         dialog = MultiRecordDialog(self, reports, window.store.active_validation(), values, window.declared_fields(),
                                    self.today, window.store, current, draft,
                                    window._shared_record_templates(), initial_bindings=self.assignments,
-                                   review_template=name, review_slot=slot)
+                                   review_template=name, review_slot=slot, registry=window.field_catalog,
+                                   form_validation=window._form_validation(reports))
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         updated = {path: {slot: value for slot, value in slots.items() if value}
@@ -286,7 +297,9 @@ class BatchPreflightDialog(QDialog):
         record = profiles.get(profile_id)
         draft = not slot or profile_id == current
         values = window._snapshot()[1] if draft else dict(record["values"])
-        label = f"{profile_label(record)}\n{field}" if record else field
+        field = window.field_catalog.storage_key(values, field)
+        code = profile_codes(profiles.values(), window.field_catalog).get(profile_id)
+        label = f"{profile_label(record, code, window.field_catalog)}\n{field}" if record else field
         value, ok = QInputDialog.getMultiLineText(self, "Sửa trường hồ sơ", label, values.get(field, ""))
         if not ok:
             return
@@ -311,14 +324,17 @@ class BatchPreflightDialog(QDialog):
             try:
                 window._run_task("Đang lưu hồ sơ…", window.store.save_record,
                                  {**record, "values": values}, index, cancellable=False)
-            except OSError as exc:
+            except (OSError, ValueError) as exc:
                 QMessageBox.warning(self, "Không lưu được hồ sơ", file_error_message(exc))
                 return
             window._update_record_list()
+        registry = window.field_catalog
+        identity = registry.identity(field)
         affected = [path for path, report in self.reports.items()
-                    if (draft and field in report.fields) or any(
-                        field in fields and self.assignments[path].get(role) == profile_id and profile_id is not None
-                        for role, fields in report.record_fields)]
+                    if (draft and any(registry.identity(key) == identity for key in report.fields))
+                    or any(profile_id is not None and self.assignments[path].get(role) == profile_id
+                           and any(registry.identity(key) == identity for key in fields)
+                           for role, fields in report.record_fields)]
         self.recheck(affected or [name], cancellable=False)
 
     def accept(self):
@@ -350,6 +366,9 @@ def show_export_results(window, rows, output, notice=""):
 
     tree = QTreeWidget()
     tree.setHeaderLabels(["Biểu mẫu", "Kết quả", "Tệp xuất", "Trường còn thiếu"])
+    for column in (0, 2):
+        tree.setItemDelegateForColumn(column, FileNameDelegate(tree))
+    tree.header().sectionResized.connect(tree.scheduleDelayedItemsLayout)
     tree.setSelectionMode(QTreeWidget.SelectionMode.ExtendedSelection)
     tree.setColumnWidth(0, 235)
     tree.setColumnWidth(1, 95)

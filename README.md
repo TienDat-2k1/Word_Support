@@ -25,6 +25,8 @@ Chuẩn bị trước các wheel trong `requirements.txt` tại `dist/.portable-
 
 Bấm đúp vào **tên tệp** để mở mẫu. Có thể thêm, sửa, đổi tên, di chuyển hoặc xóa DOCX trực tiếp trong cây thư mục `Templates`, rồi nhấn **F5** để cập nhật. Trên bản Portable, thư mục này nằm cạnh EXE. Tên giống nhau ở các thư mục khác nhau được phân biệt theo đường dẫn tương đối. Khi xác nhận **Xóa mẫu…**, ứng dụng chuyển mẫu vào `Backups/Deleted Templates` để có thể lấy lại.
 
+Khi chép tệp Word 97–2003 (`.doc`) vào `Templates`, nhấn **F5** để xem số mẫu chờ chuẩn hóa ở thanh dưới cùng. Chọn **Biểu mẫu → Đồng bộ sang Docx** để chuyển cả lô. Ứng dụng tạo bản DOCX cùng tên trong cùng thư mục, giữ tệp DOC nguồn và bỏ qua mẫu đã có bản DOCX. Máy cần Microsoft Word hoặc LibreOffice để chuyển đổi. Sau khi đồng bộ, kiểm tra định dạng và dùng Template Studio nếu mẫu cần gắn thẻ.
+
 Trong menu **Biểu mẫu**, chọn **Kiểm tra biểu mẫu đang chọn…** hoặc **Kiểm tra toàn bộ biểu mẫu…**. Lọc **Mẫu có lỗi cấu trúc** để tìm mẫu lỗi hoặc tệp không đọc được. Rê chuột lên chấm màu trong cột **Kiểm tra** để xem trạng thái và số lượng. Bấm đúp để xem thẻ, đoạn chứa lỗi, vị trí và đề xuất sửa. Từ hộp thoại, có thể sao chép báo cáo, mở thư mục chứa mẫu, mở tệp bằng Microsoft Word hoặc kiểm tra lại sau khi lưu.
 
 Thẻ có thể nằm trong thân tài liệu, bảng, đầu trang hoặc chân trang. Nếu thẻ nằm trong hộp chữ, chú thích hoặc vùng theo dõi thay đổi, hãy chuyển thẻ vào phần nội dung được hỗ trợ. Mở **Biểu mẫu → Cú pháp và định dạng placeholder…** để xem ví dụ hoặc đọc [cú pháp và bảng chuyển đổi](docs/PLACEHOLDERS.md).
@@ -35,7 +37,7 @@ Chọn **Biểu mẫu → Thêm biểu mẫu… → Chuẩn hóa bằng Template
 
 ## 3. Tạo hồ sơ và xuất tài liệu
 
-1. Bấm **Hồ sơ mới** hoặc `Ctrl+N`. Đặt tên hồ sơ, điền các trường rồi bấm **Lưu hồ sơ**. Dùng `Ctrl+O` để tìm hồ sơ cũ bằng tên có dấu hoặc không dấu.
+1. Bấm **Hồ sơ mới** hoặc `Ctrl+N`. Đặt tên hồ sơ, điền các trường rồi chọn **Hồ sơ → Lưu hồ sơ** hoặc nhấn `Ctrl+S`. Ngày hợp lệ như `25012001` tự hiển thị thành `25/01/2001`. Dùng `Ctrl+O` để tìm hồ sơ cũ bằng tên có dấu hoặc không dấu. Mở **Giao diện → Hiện chi tiết hồ sơ** để xem mã hồ sơ, tiến độ nhập, thứ tự trường và vụ tham gia.
 2. Kiểm tra các mẫu đã tick và bấm **Xuất Word…**. Khi có lỗi mẫu, chọn **Bỏ qua mẫu lỗi** để xuất các mẫu còn lại hoặc **Quay lại chỉnh sửa**. Kiểm tra các trường còn trống, rồi chọn thư mục lưu.
 3. **Kết quả xuất Word** hiển thị tên tệp đã tạo và các trường còn thiếu của từng mẫu. Chọn một dòng để xem đường dẫn đầy đủ và dùng **Mở tệp đã xuất** hoặc **Mở thư mục**.
 
@@ -43,11 +45,17 @@ Nếu một mẫu bị lỗi, sửa mẫu rồi chọn **Thử lại mẫu lỗi
 
 Với mẫu có thẻ như `{{record1.Họ và tên}}` và `{{record2.Họ và tên}}`, bấm **Chọn nguồn và xuất Word…** để gán từng vị trí cho một hồ sơ đã lưu. Xem [hướng dẫn Multi-Record Merge và biểu mẫu mẫu](docs/multi-record/README.md).
 
+### Danh mục trường Word và cấu hình nhập
+
+Mở **Dữ liệu → Danh mục trường** để kiểm tra trạng thái hoặc mở `Templates/Các trường.docx`. Kho cũ chỉ có `Fields.docx` tiếp tục dùng được. Khi có cả hai tệp, ứng dụng đọc `Các trường.docx`. Khai báo mỗi trường trên một dòng, trong danh sách Word hoặc bằng thẻ `{{Tên trường}}`. Dùng Heading để phân nhóm. Word Support tự đọc lại sau khi lưu. Khi đổi tên, dùng **Xem thay đổi** để gắn tên mới với trường cũ và giữ mã định danh. Danh mục dùng chung cho Template Studio, cấu hình trường nhập, kiểm tra biểu mẫu và Excel mẫu. Xem [hướng dẫn Field Registry](docs/FIELD_REGISTRY.md).
+
+Chọn **Hồ sơ → Cấu hình trường nhập…** để mở Form Designer. Tích trường ở bên trái, kéo thả và chỉnh kiểu nhập ở bảng bên phải. Mở bánh răng để chỉnh thuộc tính hoặc dùng **Xem trước** để nhập thử. Bật **Quản lý → Dùng cho phạm vi này** rồi **Lưu cấu hình** để áp dụng vào màn hình hồ sơ. Các bố cục đã lưu đi cùng bản sao lưu. Xem [hướng dẫn Form Designer](docs/FORM_DESIGNER.md).
+
 ### Trường cần hoàn tất
 
 1. Bấm tên tệp trong ngăn **Biểu mẫu Word**, rồi chọn **Biểu mẫu → Trường bắt buộc của mẫu…**. Đánh dấu **Bắt buộc**, chọn điều kiện và nhập tham số nếu có. Ví dụ, chọn **Chỉ chứa chữ số**, nhập `12` cho CCCD rồi bấm **Lưu cấu hình**. Nút **Dùng gợi ý** điền điều kiện gợi ý khi bạn chọn.
 2. Bỏ đánh dấu **Bắt buộc** để tạm tắt kiểm tra và giữ thiết lập. Khi chọn nhiều mẫu, xem lỗi và xung đột ngay dưới ô nhập. Các thông báo ghi tên mẫu liên quan.
-3. Bấm **Trường cần hoàn tất**, chọn một lỗi rồi bấm **Đi tới ô nhập**. Khi xuất một lô có cả mẫu lỗi và mẫu hợp lệ, chọn **Bỏ qua mẫu lỗi** để xuất phần hợp lệ. Có thể lưu hồ sơ đang nhập dở bất cứ lúc nào.
+3. Mở **Hồ sơ → Cần hoàn tất**, chọn một lỗi rồi bấm **Đi tới ô nhập**. Khi xuất một lô có cả mẫu lỗi và mẫu hợp lệ, chọn **Bỏ qua mẫu lỗi** để xuất phần hợp lệ. Có thể lưu hồ sơ đang nhập dở bất cứ lúc nào.
 
 Nếu đã xóa một thẻ khỏi mẫu, mở lại bảng cấu hình để xem và bỏ cấu hình cũ, hoặc thêm lại thẻ vào Word. Thiết lập thuộc về đường dẫn tương đối của từng mẫu và đi cùng bản sao lưu. [Quy tắc kiểm tra và nghiệm thu](docs/VALIDATION_QA.md)
 
@@ -57,7 +65,7 @@ Nếu đã xóa một thẻ khỏi mẫu, mở lại bảng cấu hình để xe
 2. Chọn mẫu trong danh sách và dùng **Lên** hoặc **Xuống** để đặt thứ tự. Ứng dụng xuất từ trên xuống. Bấm **Lưu bộ**.
 3. Lần sau, chọn tên bộ trong danh sách thả xuống của ngăn **Biểu mẫu Word**. Các mẫu được tick tự động. Bấm **Xuất Word…** để xuất theo thứ tự đã lưu.
 
-Dùng **Bộ mẫu → Sửa bộ đang chọn…** để đổi tên, thay mẫu hoặc sắp xếp lại. Khi tạo hoặc sửa bộ, nhập tên mẫu hoặc tên nhóm vào ô tìm kiếm để lọc danh sách mẫu có thể thêm. Có thể gõ tiếng Việt có dấu hoặc không dấu. **Xóa bộ đang chọn…** chỉ xóa cấu hình bộ. Nếu đổi ô tick sau khi chọn một bộ, ứng dụng chuyển sang **Chọn mẫu thủ công** và giữ bộ đã lưu. Nếu tệp trong bộ đã bị xóa, đổi tên hoặc chuyển nhóm, hãy sửa danh sách mẫu của bộ trước khi xuất.
+Dùng **Bộ mẫu → Sửa bộ đang chọn…** để đổi tên, thay mẫu hoặc sắp xếp lại. Khi tạo hoặc sửa bộ, nhập tên mẫu hoặc tên nhóm vào ô tìm kiếm để lọc danh sách mẫu có thể thêm. Có thể gõ tiếng Việt có dấu hoặc không dấu. **Xóa bộ đang chọn…** chỉ xóa cấu hình bộ. **Chọn mẫu thủ công** cho phép tự tích từng tệp Word cần xuất. Nếu đổi ô tick sau khi chọn một bộ, ứng dụng chuyển sang chế độ này và giữ bộ đã lưu. Các mẫu có tên **nhận dạng**, như **Biên bản nhận dạng người**, là các tệp Word có thể chọn riêng hoặc đưa vào bộ.
 
 ### Kiểm tra cả lô trước khi xuất
 

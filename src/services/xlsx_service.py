@@ -158,7 +158,7 @@ def trusted_xlsx_source(store, target, source):
                 and store.xlsx_origin(source["path"], target.revision) == source["revision"])
 
 
-def match_xlsx_columns(headers, fields, aliases=None, remembered=None, *, linked=None, exact=None):
+def match_xlsx_columns(headers, fields, aliases=None, remembered=None, *, linked=None, exact=None, registry=None):
     """Ưu tiên cách ghép đã xác nhận, rồi mới suy ra từ tiêu đề."""
     normalized = {field: norm(field) for field in fields}
     names = [norm(header) for header in headers]
@@ -181,6 +181,10 @@ def match_xlsx_columns(headers, fields, aliases=None, remembered=None, *, linked
             continue
         candidates = ([RECORD_NAME] if header in NAME_HEADERS and RECORD_NAME in normalized else
                       [field for field, label in normalized.items() if label == header])
+        if registry is not None and (definition := registry.resolve(headers[column - 1])):
+            literal = headers[column - 1]
+            candidates = [literal] if literal in normalized else [
+                field for field in normalized if registry.resolve(field) == definition]
         if not candidates:
             group = next((group for group in _FIELD_ALIASES if header in group), ())
             candidates = [field for field, label in normalized.items() if label in group]
@@ -294,7 +298,7 @@ def _append_ranges(sheet, target, row, columns):
     return table_name, extend_filter
 
 
-def prepare_xlsx_target_export(store, target, record, mapping, row=None, *, task=None):
+def prepare_xlsx_target_export(store, target, record, mapping, row=None, *, registry=None, task=None):
     values = xlsx_record_values(record)
     _validate_mapping(target, values, mapping)
     appending = row is None
@@ -326,6 +330,8 @@ def prepare_xlsx_target_export(store, target, record, mapping, row=None, *, task
             identifier = _record_code(target, column, field) or any(
                 key in label for key in LEADING_ZERO_KEYS for label in labels
             )
+            if registry is not None and (definition := registry.resolve(field)):
+                identifier = identifier or definition.effective_type == "identifier"
             style = _format_source(sheet, cell, previous_row)
             old = cell.value
             if old is None and previous_row is not None and style.number_format == "General":

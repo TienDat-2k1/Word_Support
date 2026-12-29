@@ -1,24 +1,20 @@
 ﻿"""Danh sách mẫu đã chọn và thao tác bỏ chọn theo đường dẫn."""
 from PySide6.QtCore import QEvent, QRect, Qt, Signal
-from PySide6.QtWidgets import QListWidget, QStyledItemDelegate, QStyleOptionViewItem
+from PySide6.QtWidgets import QListWidget
 
+from src.ui_pyside.file_name_delegate import FileNameDelegate
 from src.ui_pyside.icons import icon
 
 
-class RemoveTemplateDelegate(QStyledItemDelegate):
+class RemoveTemplateDelegate(FileNameDelegate):
+    reserved_width = 26
+
     @staticmethod
     def _remove_rect(option):
         return QRect(option.rect.right() - 25, option.rect.top(), 26, option.rect.height())
 
-    def sizeHint(self, option, index):
-        content = QStyleOptionViewItem(option)
-        content.rect.adjust(0, 0, -26, 0)
-        return super().sizeHint(content, index)
-
     def paint(self, painter, option, index):
-        content = QStyleOptionViewItem(option)
-        content.rect.adjust(0, 0, -26, 0)
-        super().paint(painter, content, index)
+        super().paint(painter, option, index)
         icon("close", "#64748B").paint(painter, self._remove_rect(option).adjusted(5, 0, -5, 0))
 
     def editorEvent(self, event, model, option, index):

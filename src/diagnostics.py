@@ -308,6 +308,81 @@ def _studio_record_export(work, window):
                 dialog.deleteLater()
 
 
+def _form_designer(work):
+    from PySide6.QtCore import QSettings
+
+    from src.services.field_catalog_service import FIELD_CATALOG_NAME
+    from src.services.field_registry import FieldRegistryRepository
+    from src.services.form_layout import FormRepository
+    from src.ui_pyside.form_designer import FormDesigner
+    from src.ui_pyside.window import MainWindow
+
+    root = work / "form-designer"
+    templates = root / "Templates"
+    templates.mkdir(parents=True)
+    catalog = Document()
+    catalog.add_paragraph("{{Ngày sinh}} {{CCCD}}")
+    catalog.save(templates / FIELD_CATALOG_NAME)
+    registry = FieldRegistryRepository(templates)
+    registry.apply(registry.preview())
+    settings = QSettings(str(root / "settings.ini"), QSettings.Format.IniFormat)
+    store = Store(root / "data.json")
+    windows = []
+    designer = None
+    try:
+        window = MainWindow(settings, store=store, template_root=templates)
+        windows.append(window)
+        designer = FormDesigner(window)
+        group = designer.layout_data.groups[0]
+        entry, cccd = group.fields
+        designer.select(group.group_id, entry.field_id)
+        designer.change_field("label", "Ngày thử")
+        designer.change_field("widget", "date")
+        designer.change_field("required", True)
+        designer.change_field("read_only", True)
+        designer.change_field("pinned", True)
+        properties = designer.field_properties()
+        properties.trial.setText("31/02/2000")
+        invalid = properties.trial.property("validationState") == "error"
+        properties.deleteLater()
+        if not invalid or not designer.save():
+            return False
+        window._load_draft(None)
+        if "CCCD" in window.edits:
+            return False
+        designer.select(group.group_id, cccd.field_id)
+        designer.change_field("pinned", True)
+        if not designer.save():
+            return False
+        editor = window.edits["Ngày sinh"]
+        if editor.isReadOnly() or editor.text():
+            return False
+        window.name.setText("Hồ sơ kiểm thử")
+        editor.setText("01022000")
+        editor.editingFinished.emit()
+        if editor.text() != "01/02/2000" or getattr(editor, "form_picker", None) is not None:
+            return False
+        window.edits["CCCD"].setText("012345678901")
+        if not window.save_record(silent=True):
+            return False
+        reopened = MainWindow(settings, store=Store(store.path), template_root=templates)
+        windows.append(reopened)
+        reopened._load_draft(0)
+        loaded = FormRepository(root).library.applicable()
+        return (len(loaded) == 1 and loaded[0].form_id == designer.layout_data.form_id
+                and reopened.field_labels["Ngày sinh"].text() == "Ngày thử"
+                and reopened.edits["Ngày sinh"].text() == "01/02/2000"
+                and reopened.edits["Ngày sinh"].isReadOnly()
+                and reopened.edits["CCCD"].text() == "012345678901")
+    finally:
+        if designer is not None:
+            designer.deleteLater()
+        for window in windows:
+            window.field_sync.stop()
+            window.executor.shutdown()
+            window.deleteLater()
+
+
 def write_diagnostics(path, window, app, created_templates):
     """Chỉ báo cáo số lượng, trạng thái và kết quả kiểm tra tổng hợp."""
     from src.config import APP_VERSION, BASE_DIR, FROZEN, TEMPLATE_DIR
@@ -321,6 +396,9 @@ def write_diagnostics(path, window, app, created_templates):
         "templates": len(window.reports),
         "readable_templates": sum(report.readable for report in window.reports.values()),
         "template_fields": sum(len(report.fields) for report in window.reports.values()),
+        "registry_fields": len(window.field_catalog.fields),
+        "registry_retired": sum(entry.status == "retired" for entry in window.field_catalog.definitions),
+        "active_forms": len(window.form_repository.library.active),
         "template_errors": sum(len(report.errors) for report in window.reports.values() if report.readable),
         "template_depth": max((name.count("/") for name in window.reports), default=0),
         "records": len(window.store.records),
@@ -339,8 +417,9 @@ def write_diagnostics(path, window, app, created_templates):
         result["template_studio"] = _template_studio(work, window)
         result["studio_record_export"] = _studio_record_export(work, window)
         result["identifier_import"] = _identifier_import(work, window)
+        result["form_designer"] = _form_designer(work)
     with path.open("x", encoding="utf-8") as stream:
         json.dump(result, stream, ensure_ascii=False, indent=2)
     return all(result[key] for key in ("catalog_loaded", "storage", "write_lock", "validation", "word", "xlsx",
                                        "all_records_xlsx", "multi_record", "template_studio", "studio_record_export",
-                                       "identifier_import"))
+                                       "identifier_import", "form_designer"))

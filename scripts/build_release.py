@@ -9,10 +9,16 @@ from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
+# The source ZIP includes a workspace copy and the clean asset used to rebuild it.
+CATALOG_TARGET = "Templates/Các trường.docx"
+CATALOG_SOURCE = "release_assets/Các trường.docx"
 RELEASE_FILES = (
     "CHANGELOG.md",
     "README.md",
     "VERSION",
+    CATALOG_TARGET,
+    CATALOG_SOURCE,
+    "docs/FIELD_REGISTRY.md",
     "docs/multi-record/BAO-CAO.md",
     "docs/multi-record/Bieu-mau-mau.docx",
     "docs/multi-record/Chon-nguon.png",
@@ -33,19 +39,28 @@ RELEASE_FILES = (
     "src/services/data_validation.py",
     "src/services/date_expression.py",
     "src/services/export_service.py",
+    "src/services/field_catalog_service.py",
+    "src/services/field_registry.py",
+    "src/services/form_layout.py",
     "src/services/formatter_registry.py",
     "src/services/import_service.py",
     "src/services/multi_record_service.py",
     "src/services/number_format.py",
     "src/services/placeholder_service.py",
+    "src/services/profile_identity.py",
     "src/services/record_export_service.py",
     "src/services/storage_service.py",
     "src/services/task_service.py",
     "src/services/template_import_service.py",
     "src/services/template_service.py",
+    "src/services/template_studio_document.py",
+    "src/services/template_studio_service.py",
+    "src/services/template_studio_transaction.py",
     "src/services/template_validation_service.py",
     "src/services/validation_session.py",
     "src/services/word_service.py",
+    "src/services/word_input_service.py",
+    "src/services/word_compound_file.py",
     "src/services/xlsx_service.py",
     "src/ui_pyside/__init__.py",
     "src/ui_pyside/appearance.py",
@@ -54,8 +69,16 @@ RELEASE_FILES = (
     "src/ui_pyside/app_icon.svg",
     "src/ui_pyside/progress.py",
     "src/ui_pyside/backup_dialog.py",
+    "src/ui_pyside/cases.py",
     "src/ui_pyside/export_dialog.py",
     "src/ui_pyside/field_order.py",
+    "src/ui_pyside/field_preferences.py",
+    "src/ui_pyside/field_registry.py",
+    "src/ui_pyside/file_name_delegate.py",
+    "src/ui_pyside/form_designer.py",
+    "src/ui_pyside/form_field_properties.py",
+    "src/ui_pyside/form_layout_view.py",
+    "src/ui_pyside/form_renderer.py",
     "src/ui_pyside/icons.py",
     "src/ui_pyside/import_dialog.py",
     "src/ui_pyside/messages.py",
@@ -63,6 +86,7 @@ RELEASE_FILES = (
     "src/ui_pyside/record_model.py",
     "src/ui_pyside/selected_templates.py",
     "src/ui_pyside/templates.py",
+    "src/ui_pyside/template_studio.py",
     "src/ui_pyside/template_sets.py",
     "src/ui_pyside/template_tree.py",
     "src/ui_pyside/required_fields.py",
@@ -74,6 +98,8 @@ RELEASE_FILES = (
     "src/utils/text_utils.py",
     "tests/test_backup.py",
     "tests/test_data_validation.py",
+    "tests/test_field_catalog.py",
+    "tests/test_field_registry.py",
     "tests/test_import.py",
     "tests/test_multi_record.py",
     "tests/test_placeholder_service.py",
@@ -153,7 +179,7 @@ def _write_zip(root, path):
     size = 0
     with ZipFile(path, "w") as archive:
         for name in RELEASE_FILES:
-            file = root / name
+            file = root / (CATALOG_SOURCE if name == CATALOG_TARGET else name)
             if file.resolve() != file or not file.is_file():
                 raise ValueError(f"Cần tệp thông thường trong mã nguồn tại {name}.")
             info = ZipInfo(name)

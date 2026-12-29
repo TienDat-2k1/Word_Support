@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 
 from src.config import BACKUP_DIR
 from src.services.template_service import tpl_folder, tpl_group, tpl_path
+from src.services.task_service import TaskCancelled
 from src.ui_pyside.messages import show_report
 from src.utils.file_utils import file_error_message, reserve_path, safe_filename
 
@@ -52,6 +53,33 @@ def add_templates(window):
         dialog.deleteLater()
     elif choice.clickedButton() is direct:
         _add_direct_templates(window)
+
+
+def sync_legacy_templates(window):
+    from src.services.template_import_service import sync_legacy_templates as convert_batch
+
+    try:
+        result = window._run_task("Đang đồng bộ mẫu Word 97–2003…", convert_batch, stop_after_file=True)
+    except TaskCancelled:
+        window.statusBar().showMessage("Đã hủy đồng bộ biểu mẫu")
+        return
+    except (OSError, ValueError) as exc:
+        QMessageBox.warning(window, "Không đồng bộ được biểu mẫu", file_error_message(exc))
+        return
+    window.refresh_templates()
+    attempted = len(result.added) + len(result.errors) + result.stopped
+    if attempted:
+        summary = f"Đã đồng bộ {len(result.added)}/{attempted} mẫu DOC sang DOCX"
+    else:
+        summary = "Không có mẫu Word 97–2003 chờ đồng bộ"
+    if result.stopped:
+        summary += f" · Còn {result.stopped} mẫu chưa xử lý"
+    window.statusBar().showMessage(summary)
+    details = [summary, *result.errors]
+    if result.warnings:
+        details.extend(("", "Dùng Kiểm tra biểu mẫu để xem chi tiết các mẫu cần xem lại.", *result.warnings))
+    if result.errors or result.warnings:
+        show_report(window, "Kết quả đồng bộ DOC sang DOCX", "\n".join(details))
 
 
 def _add_direct_templates(window):
@@ -175,6 +203,7 @@ def _relocate_template(window, name, renamed):
         if error:
             window.refresh_templates()
             raise error
+    window._rename_form_target("template", name, renamed)
     window.refresh_templates([renamed if item == name else item for item in selected])
 
 
@@ -229,6 +258,9 @@ def _report_text(name, report, required=()):
                       f"{len(report.required_issues)} trường bắt buộc cần hoàn tất"))
         if report.readable and not report.issues:
             lines.append(f"Cú pháp hợp lệ · {len(report.scoped_fields)} trường")
+        systems = tuple(dict.fromkeys(use.raw for use, expression in report.expressions if expression.system))
+        if systems:
+            lines.append("Biến hệ thống · " + ", ".join(systems))
         lines.extend(f"{record.capitalize()} — {', '.join(fields)}" for record, fields in report.record_fields)
     for index, issue in enumerate(report.issues, 1):
         kind = "Lỗi" if issue.error else "Cảnh báo"
@@ -282,13 +314,17 @@ class TemplateDetailsDialog(QDialog):
         self.refresh()
 
     def refresh(self):
+        from src.services.placeholder_service import VariableResolver
         from src.services.template_validation_service import SCOPE, bind_report, check_values
 
         window, name = self.window, self.name
         report = bind_report(window.reports[name], window.declared_fields())
-        required = window.store.active_validation().get(name, {})
+        registry = window.field_catalog
+        required = registry.required_names(window.store.active_validation().get(name, {}), report.scoped_fields)
         if report.checked:
-            report = check_values(report, window._snapshot()[1], required, preview_sources=True)
+            values = window._snapshot()[1]
+            report = check_values(report, values, required, preview_sources=True,
+                                  resolver=VariableResolver(values, declared=window.declared_fields(), registry=registry))
         metadata = window.store.template_metadata.get(name, {})
         title = metadata.get("title") or name
         attributes = "\n".join(f"{label} · {metadata[key]}" for key, label in (
@@ -303,6 +339,7 @@ class TemplateDetailsDialog(QDialog):
         self.issues.clear()
         for issue in (*report.issues, *report.required_issues):
             label = {"unsupported": "Vùng Word đặc biệt", "data": "Dữ liệu hồ sơ", "required": "Trường bắt buộc",
+                     "formatter": "Formatter", "registry": "Danh mục trường",
                      "source": "Nguồn hồ sơ"}.get(issue.category, "Lỗi" if issue.error else "Cảnh báo")
             item = QListWidgetItem(f"{label} · {issue.location} · {issue.message}")
             item.setData(Qt.ItemDataRole.UserRole, issue)
@@ -377,11 +414,11 @@ def check_templates(window, *, all_templates=False):
         show_template_details(window, names[0])
         return
     values = window._snapshot()[1]
-    resolver = VariableResolver(values, declared=window.declared_fields())
+    resolver = VariableResolver(values, declared=window.declared_fields(), registry=window.field_catalog)
     rules = window.store.active_validation()
     lines = [SCOPE]
     for name in names:
-        required = rules.get(name, ())
+        required = window.field_catalog.required_names(rules.get(name, {}), window.reports[name].scoped_fields)
         lines.append(_report_text(name, check_values(window.reports[name], values, required, resolver=resolver,
                                                     preview_sources=True), required))
     message = "\n\n".join(lines)

@@ -17,6 +17,7 @@ from src.services.template_studio_document import rewrite_package
 from src.services.template_studio_service import analyze, create_edits, find_candidates, parse_fields, save_template
 from src.services.word_compound_file import SIGNATURE
 from src.services.word_input_service import inspect_input
+from src.utils import file_utils
 
 
 def legacy_doc(*, encrypted=False, stream_name="WordDocument"):
@@ -83,6 +84,21 @@ class WordInputTests(unittest.TestCase):
         convert.assert_not_called()
         self.assertEqual(native.locations, mislabeled.locations)
         self.assertIn("mang đuôi DOC", mislabeled.conversion)
+
+    def test_snapshot_read_enforces_size_limit_and_detects_growth_and_truncation(self):
+        path = self._file("Mẫu.docx", self.docx)
+        size = len(self.docx)
+        with patch.object(file_utils, "MAX_OFFICE_BYTES", size):
+            self.assertEqual(file_utils.read_office_bytes(path), self.docx)
+        with patch.object(file_utils, "MAX_OFFICE_BYTES", size - 1):
+            with self.assertRaisesRegex(ValueError, "128 MiB"):
+                inspect_input(path)
+        for reported_size in (size - 1, size + 1):
+            with self.subTest(reported_size=reported_size):
+                with patch.object(file_utils.os, "fstat") as stat:
+                    stat.return_value.st_size = reported_size
+                    with self.assertRaisesRegex(ValueError, "thay đổi kích thước"):
+                        file_utils.read_office_bytes(path)
 
     def test_dotx_rewrites_only_content_manifest_and_can_save(self):
         data = self._ooxml("application/vnd.openxmlformats-officedocument.wordprocessingml.template.main+xml")
