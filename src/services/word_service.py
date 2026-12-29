@@ -1,4 +1,4 @@
-"""Đọc thẻ {{...}} và điền dữ liệu vào file Word."""
+"""Đọc thẻ placeholder và điền dữ liệu vào file Word."""
 import re
 from bisect import bisect_right
 from hashlib import sha256

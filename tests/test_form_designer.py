@@ -109,7 +109,7 @@ class FormLayoutTests(unittest.TestCase):
         library = FormLibrary().with_layout(shared, True).with_layout(specific, True)
         validation = FormValidation(library, fields, ["A.docx"], "", {})
         doc = Document()
-        doc.add_paragraph("{{record1.CCCD}} · {{record2.CCCD}} · {{Họ tên | upper}} · {{Ngày sinh}}")
+        doc.add_paragraph("<<record1.CCCD>> · <<record2.CCCD>> · <<Họ tên | upper>> · <<Ngày sinh>>")
         report = inspect_document(doc)
         values = {"Họ và tên": "Nguyễn Văn A", "Ngày sinh": ""}
         records = {
@@ -182,7 +182,7 @@ class FormDesignerTests(unittest.TestCase):
                 window = MainWindow(QSettings(str(root / "settings.ini"), QSettings.Format.IniFormat))
             window.field_catalog = window.store.field_registry = registry()
             doc = Document()
-            doc.add_paragraph("{{Ngày sinh}}")
+            doc.add_paragraph("<<Ngày sinh>>")
             window.reports["Mẫu.docx"] = inspect_document(doc)
             window.store.template_required_fields["Mẫu.docx"] = ["Ngày sinh"]
             window.selected_templates = lambda: ["Mẫu.docx"]
@@ -301,9 +301,9 @@ class FormDesignerTests(unittest.TestCase):
         window = SimpleNamespace(field_catalog=fields, edits={}, _snapshot=lambda: ("Hồ sơ thử", dict(values)),
                                  _field_changed=changed)
         reports = {}
-        for template, expression in (("A.docx", "{{Họ và tên}}"),
-                                     ("B.docx", "{{Họ tên | upper}}"),
-                                     ("C.docx", "{{record2.Họ và tên}}")):
+        for template, expression in (("A.docx", "<<Họ và tên>>"),
+                                     ("B.docx", "<<Họ tên | upper>>"),
+                                     ("C.docx", "<<record2.Họ và tên>>")):
             doc = Document()
             doc.add_paragraph(expression)
             reports[template] = inspect_document(doc)
@@ -390,7 +390,7 @@ class FormDesignerTests(unittest.TestCase):
                 self.assertEqual(len(FormRepository(root).library.active), 1)
                 designer.preview_button.click()
                 doc = Document()
-                doc.add_paragraph("{{record1.CCCD}} — {{record2.CCCD}} — {{record2.Ghi chú cũ}}")
+                doc.add_paragraph("<<record1.CCCD>> — <<record2.CCCD>> — <<record2.Ghi chú cũ>>")
                 designer.origin, designer.origin_report = "Mẫu.docx", inspect_document(doc)
                 designer.load_layout(layout(FormField("cccd"), scope="template", scope_id=designer.origin), False)
                 designer.preview_button.click()

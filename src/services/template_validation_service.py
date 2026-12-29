@@ -9,9 +9,10 @@ from lxml import etree
 
 from src.services.data_validation import REQUIRED, RULES, check_rule
 from src.services.formatter_registry import FORMATTERS
+from src.services.placeholder_legacy import has_document_tag_char, scan_document_tags
 from src.services.placeholder_service import (
     Expression, FieldValueError, PlaceholderError, VariableResolver, is_blank, parse_expression,
-    potential_declarations, scan_tags, source_text, split_record,
+    potential_declarations, source_text, split_record,
 )
 from src.services.word_service import (
     group_text, iter_document_containers, iter_located_paragraphs, open_document,
@@ -110,7 +111,7 @@ def _inspect_group(text, location, excerpt, issues, uses=None):
     offset = excerpt.find(text) if uses is not None else -1
     if offset >= 0 and excerpt.find(text, offset + 1) >= 0:
         offset = -1
-    for start, end, raw, body, message, suggestion in scan_tags(text):
+    for start, end, raw, body, message, suggestion in scan_document_tags(text):
         order = len(issues) + (len(uses) if uses is not None else 0)
         positioned = offset >= 0 and text[start:end] == raw
         first, last = (offset + start, offset + end) if positioned else (None, None)
@@ -139,6 +140,7 @@ def _bind(report, declared):
     record_fields = {}
     ambiguous = set(report.ambiguous)
     issues = list(report.structural_issues)
+    parsed = {}
 
     def add_field(name, uses_date=False):
         record, field = split_record(name)
@@ -151,12 +153,17 @@ def _bind(report, declared):
                 date_fields.setdefault(field, None)
 
     for use in report.uses:
-        try:
-            expression = parse_expression(use.body, declared)
-        except PlaceholderError as exc:
-            issues.append(TemplateIssue(use.location, str(exc), raw=use.raw, excerpt=use.excerpt,
-                                        suggestion=exc.suggestion, order=use.order, start=use.start, end=use.end,
-                                        category=exc.category))
+        if use.body not in parsed:
+            try:
+                parsed[use.body] = parse_expression(use.body, declared)
+            except PlaceholderError as exc:
+                parsed[use.body] = str(exc), exc.suggestion, exc.category
+        expression = parsed[use.body]
+        if not isinstance(expression, Expression):
+            message, suggestion, category = expression
+            issues.append(TemplateIssue(use.location, message, raw=use.raw, excerpt=use.excerpt,
+                                        suggestion=suggestion, order=use.order, start=use.start, end=use.end,
+                                        category=category))
             continue
         expressions.append((use, expression))
         if not expression.system:
@@ -176,15 +183,14 @@ def _bind(report, declared):
                                        for record in sorted(record_fields, key=lambda key: (len(key), key))))
 
 
-def _has_brace(node):
-    value = node.text or ""
-    return "{" in value or "}" in value
+def _has_delimiter_char(node):
+    return has_document_tag_char(node.text or "")
 
 
 def _inspect_unsupported(root, label, covered, locations, issues):
     uncovered = {
         paragraph for node in root.iter(*_TEXT_TAGS)
-        if node not in covered and _has_brace(node)
+        if node not in covered and _has_delimiter_char(node)
         if (paragraph := next(node.iterancestors(*_PARAGRAPHS), None)) is not None
     }
     if not uncovered:
@@ -223,16 +229,14 @@ def inspect_document(doc, *, plans=None, declared=()):
         covered, locations = set(), {}
         for position, paragraph in iter_located_paragraphs(container):
             location = locations[paragraph._p] = f"{label}, {position}"
-            if not any(map(_has_brace, paragraph._p.iter(*_TEXT_TAGS))):
+            if not any(map(_has_delimiter_char, paragraph._p.iter(*_TEXT_TAGS))):
                 continue
             excerpt = paragraph.text
             for nodes in text_groups(paragraph):
                 covered.update(nodes)
-                text = group_text(nodes)
-                if "{" in text or "}" in text:
-                    matches = _inspect_group(text, location, excerpt, issues, uses)
-                    if matches and plans is not None:
-                        plans.append((nodes, matches))
+                matches = _inspect_group(group_text(nodes), location, excerpt, issues, uses)
+                if matches and plans is not None:
+                    plans.append((nodes, matches))
         _inspect_unsupported(container._element, label, covered, locations, issues)
 
     for part in doc.part.package.parts:
@@ -243,7 +247,8 @@ def inspect_document(doc, *, plans=None, declared=()):
 
     if not uses and not issues:
         issues.append(TemplateIssue("Tệp Word", "Mẫu chưa có thẻ điền. Tệp xuất giữ nội dung mẫu.", error=False))
-    ambiguous = frozenset(name for use in uses for name in potential_declarations(source_text(use.body)))
+    ambiguous = frozenset(name for body in {use.body for use in uses}
+                          for name in potential_declarations(source_text(body)))
     report = TemplateReport(uses=tuple(uses), structural_issues=tuple(issues), ambiguous=ambiguous)
     return bind_report(_bind(report, ambiguous.intersection(declared)), declared)
 

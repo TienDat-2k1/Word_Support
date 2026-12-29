@@ -71,7 +71,7 @@ class BackupTests(unittest.TestCase):
         group.mkdir(parents=True)
         template = group / "Mẫu.docx"
         doc = Document()
-        doc.add_paragraph("{{Mã}}")
+        doc.add_paragraph("<<Mã>>")
         doc.save(str(template))
         (group / "~$Mẫu.docx").write_bytes(b"temporary")
         (group / "Mẫu cũ.doc").write_bytes(b"legacy test fixture")

@@ -58,12 +58,12 @@ class PlaceholderTests(unittest.TestCase):
 
     def test_validator_and_required_fields_use_same_expressions(self):
         doc = Document()
-        doc.add_paragraph("{{Họ và tên}} {{Họ và tên | title}} {{Ngày sinh | longday}}")
-        doc.add_paragraph("{{Ngày sinh +1y}} {{today +1}} {{longday}} {{Tên | uppper}}")
+        doc.add_paragraph("<<Họ và tên>> <<Họ và tên | title>> <<Ngày sinh | longday>>")
+        doc.add_paragraph("<<Ngày sinh +1y>> <<today +1>> <<longday>> <<Tên | uppper>>")
         report = inspect_document(doc)
         self.assertEqual(report.fields, ("Họ và tên", "Ngày sinh"))
         self.assertEqual((report.errors[0].location, report.errors[0].suggestion),
-                         ("Nội dung, đoạn 2", "{{Tên | upper}}"))
+                         ("Nội dung, đoạn 2", "<<Tên | upper>>"))
         checked = check_values(report, {"Họ và tên": "An", "Ngày sinh": "2001"}, ["Ngày sinh"])
         self.assertIn("Nội dung, đoạn 2", checked.required_issues[0].message)
         empty = check_values(report, {"Họ và tên": "An"})
@@ -80,8 +80,8 @@ class PlaceholderTests(unittest.TestCase):
             for name in names:
                 doc = Document()
                 para = doc.add_paragraph()
-                para.add_run("{{longday").bold = True
-                para.add_run(" +1}} / {{Mốc -1 | upper}}")
+                para.add_run("<<longday").bold = True
+                para.add_run(" +1>> / <<Mốc -1 | upper>>")
                 doc.save(templates / name)
             values = {"Mốc -1": "dữ liệu"}
             with patch.object(template_service, "TEMPLATE_DIR", templates):

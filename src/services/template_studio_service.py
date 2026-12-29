@@ -17,7 +17,7 @@ from io import BytesIO
 
 from src.services.date_expression import read_date
 from src.services.placeholder_service import (
-    SYSTEM_FIELDS, canonical_formatters, parse_expression, scan_tags, split_record,
+    SYSTEM_FIELDS, canonical_formatters, make_tag, parse_expression, scan_tags, split_record, tag_body,
 )
 from src.services.template_studio_document import (
     Span, check_source, locate_document, open_snapshot, overlaps, rewrite_package,
@@ -104,7 +104,7 @@ class Field:
         if any(char in self.name for char in "{}|") or _NON_TEXT.search(body):
             raise ValueError("Tên trường hoặc formatter chứa ký tự Word không hỗ trợ.")
         expression = parse_expression(body, declared)
-        raw = "{{" + body + "}}"
+        raw = make_tag(body)
         tags = tuple(scan_tags(raw))
         if expression.source != self.source or expression.offset is not None:
             raise ValueError("Dùng tên trường hoặc nguồn hệ thống như day, month, year. "
@@ -139,6 +139,7 @@ def parse_fields(lines, catalog=(), declared=()):
         entries = atoms if not group and all(part.casefold() in SYSTEM_FIELDS for part in atoms) else (line,)
         for entry in entries:
             try:
+                entry = tag_body(entry) or entry
                 name, _, formatter = entry.partition("|")
                 name = " ".join(normalize("NFC", name).split())
                 record, name = split_record(name, strict=True)
@@ -204,7 +205,7 @@ def occurrence_placeholder(field, declared):
     if any(char in field.name for char in "{}|") or _NON_TEXT.search(body):
         raise ValueError("Tên trường hoặc formatter chứa ký tự Word không hỗ trợ.")
     parse_expression(body, declared)
-    raw = "{{" + body + "}}"
+    raw = make_tag(body)
     if not _single_tag(raw):
         raise ValueError("Placeholder có cấu trúc không hợp lệ.")
     return raw
@@ -234,9 +235,9 @@ def existing_occurrences(snapshot, declared):
                     name = body.split("|", 1)[0].strip()
                     if "|" not in body and name.casefold().endswith(" viết hoa") and name not in declared:
                         name = name[:-len(" viết hoa")].rstrip()
-                        proposal = "{{" + name + " | upper}}"
+                        proposal = make_tag(name + " | upper")
                     elif "|" in body:
-                        proposal = "{{" + " | ".join((name, *canonical_formatters(body))) + "}}"
+                        proposal = make_tag(" | ".join((name, *canonical_formatters(body))))
                     if proposal == raw:
                         proposal = ""
             span = Span(index, start, end)

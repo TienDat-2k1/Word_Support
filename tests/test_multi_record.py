@@ -51,9 +51,9 @@ class MultiRecordTests(unittest.TestCase):
         return doc
 
     def test_grammar_fields_and_legacy_collision(self):
-        doc = self.template("{{record1.Họ và tên}} {{record1 . Họ và tên | upper}}",
-                            "{{record03.Ngày sinh +18y | longday}} {{today +1 | longday}}",
-                            "{{Điều tra viên}} {{Mã.hồ sơ}} {{Họ và tên}} {{record12.today}}")
+        doc = self.template("<<record1.Họ và tên>> <<record1 . Họ và tên | upper>>",
+                            "<<record03.Ngày sinh +18y | longday>> <<today +1 | longday>>",
+                            "<<Điều tra viên>> <<Mã.hồ sơ>> <<Họ và tên>> <<record12.today>>")
         report = inspect_document(doc)
         self.assertFalse(report.errors)
         self.assertEqual(report.fields, ("Điều tra viên", "Mã.hồ sơ", NAME))
@@ -66,7 +66,7 @@ class MultiRecordTests(unittest.TestCase):
         for body in malformed:
             with self.subTest(body=body), self.assertRaises(PlaceholderError):
                 parse_expression(body)
-        self.assertEqual(inspect_document(self.template("{{record1.Họ và tên}}")).record_fields,
+        self.assertEqual(inspect_document(self.template("<<record1.Họ và tên>>")).record_fields,
                          (("record1", (NAME,)),))
 
     def test_all_formatters_follow_existing_resolver(self):
@@ -95,7 +95,7 @@ class MultiRecordTests(unittest.TestCase):
 
     def test_required_sources_and_distinct_profile_policy(self):
         name = "Hai người.docx"
-        doc = self.template('{{record1.CCCD}} {{record2.CCCD | default("trống")}}')
+        doc = self.template('<<record1.CCCD>> <<record2.CCCD | default("trống")>>')
         doc.save(self.root / name)
         rules = {"record1.CCCD": {"kind": "digits", "parameters": ["12"]},
                  "record2.CCCD": {"kind": "digits", "parameters": ["12"]}}
@@ -122,8 +122,8 @@ class MultiRecordTests(unittest.TestCase):
     def test_validation_checks_each_expression_once_and_keeps_its_first_location(self):
         from src.services import template_validation_service as validation
 
-        body = "{{record2.Ngày sinh | iso}}"
-        report = inspect_document(self.template(body, body, "{{record1.Ngày sinh | iso}}"))
+        body = "<<record2.Ngày sinh | iso>>"
+        report = inspect_document(self.template(body, body, "<<record1.Ngày sinh | iso>>"))
         invalid = RecordSource.snapshot({"profile_id": "invalid", "name": "Mẫu", "values": {DOB: "31/02/2001"}})
         resolver = VariableResolver({}, TODAY, records={**self.sources, "record2": invalid})
         with patch.object(validation, "expression_issue", wraps=validation.expression_issue) as check:
@@ -134,17 +134,17 @@ class MultiRecordTests(unittest.TestCase):
 
     def test_mixed_batch_runs_tables_header_footer_and_no_data_mutation(self):
         name, legacy = "Hai người.docx", "Mẫu cũ.docx"
-        doc = self.template("{{Điều tra viên}} — {{today +1 | longday}}")
+        doc = self.template("<<Điều tra viên>> — <<today +1 | longday>>")
         paragraph = doc.add_paragraph()
-        run = paragraph.add_run("{{record1.")
+        run = paragraph.add_run("<<record1.")
         run.bold = True
-        paragraph.add_run("CCCD}}")
+        paragraph.add_run("CCCD>>")
         cell = doc.add_table(rows=1, cols=1).cell(0, 0)
-        cell.add_table(rows=1, cols=1).cell(0, 0).text = "{{record2.Ngày sinh | iso}}"
-        doc.sections[0].header.paragraphs[0].text = "{{record2.Họ và tên | upper}}"
-        doc.sections[0].footer.paragraphs[0].text = "{{record1.Giờ | longtime}}"
+        cell.add_table(rows=1, cols=1).cell(0, 0).text = "<<record2.Ngày sinh | iso>>"
+        doc.sections[0].header.paragraphs[0].text = "<<record2.Họ và tên | upper>>"
+        doc.sections[0].footer.paragraphs[0].text = "<<record1.Giờ | longtime>>"
         doc.save(self.root / name)
-        self.template("{{Họ và tên | title}}").save(self.root / legacy)
+        self.template("<<Họ và tên | title>>").save(self.root / legacy)
         before = self.data.read_bytes()
         values = {NAME: "HỒ SƠ CHUNG", "Điều tra viên": "Người lập mẫu"}
         result = export_batch([legacy, name], values, "Thử nghiệm", self.output, None, today=TODAY,
@@ -186,9 +186,9 @@ class MultiRecordTests(unittest.TestCase):
                 record.pop("Nơi thường trú")
             sources[slot] = RecordSource.snapshot({"profile_id": slot, "name": record[NAME], "values": record})
 
-        doc = self.template("{{Họ và tên}} · {{Ngày sinh | longday}}")
+        doc = self.template("<<Họ và tên>> · <<Ngày sinh | longday>>")
         for slot in slots:
-            line = " · ".join("{{" + f"{slot}.{field}" + (" | year" if field == DOB else "") + "}}" for field in fields)
+            line = " · ".join("<<" + f"{slot}.{field}" + (" | year" if field == DOB else "") + ">>" for field in fields)
             for _ in range(30):
                 doc.add_paragraph(line)
         source = self.root / name
@@ -260,7 +260,7 @@ class MultiRecordTests(unittest.TestCase):
 
         app = QApplication.instance() or QApplication([])
         name = "Hai người.docx"
-        self.template("{{record1.Ngày sinh | iso}} · {{record2.Ngày sinh | iso}}").save(self.root / name)
+        self.template("<<record1.Ngày sinh | iso>> · <<record2.Ngày sinh | iso>>").save(self.root / name)
         with patch("src.ui_pyside.window.Store", return_value=self.store):
             window = MainWindow(QSettings(str(self.root / "ui.ini"), QSettings.Format.IniFormat))
         self.addCleanup(window.executor.shutdown)
@@ -320,7 +320,7 @@ class MultiRecordTests(unittest.TestCase):
         app = QApplication.instance() or QApplication([])
         order = ["C.docx", "A.docx", "B.docx"]
         for path in order:
-            self.template("{{record2.Ngày sinh | iso}} / {{record1.Ngày sinh | iso}}").save(self.root / path)
+            self.template("<<record2.Ngày sinh | iso>> / <<record1.Ngày sinh | iso>>").save(self.root / path)
         first, second = (self.sources[slot].profile_id for slot in ("record1", "record2"))
         choices = {"record1": first, "record2": second}
         self.store.save_template_sets({"Bộ thử": order}, "")
@@ -383,7 +383,7 @@ class MultiRecordTests(unittest.TestCase):
                 self.assertEqual(row.template_digest, restored_store.composition_session["templates"][row.name])
 
             restored_store.delete_record(2)
-            self.template("{{record2.Ngày sinh}}").save(restored_dir / "Templates" / "C.docx")
+            self.template("<<record2.Ngày sinh>>").save(restored_dir / "Templates" / "C.docx")
             (restored_dir / "Templates" / "B.docx").unlink()
             with patch("src.ui_pyside.window.show_report") as notice:
                 resumed._open_composition()
@@ -414,10 +414,10 @@ class MultiRecordTests(unittest.TestCase):
         ready = [f"D{i}.docx" for i in range(7)]
         names = [syntax, required, merge, *ready]
         for path in ready:
-            self.template("{{Họ và tên}}").save(self.root / path)
-        self.template("{{Họ và tên}").save(self.root / syntax)
-        self.template("{{Mã kiểm tra}}").save(self.root / required)
-        self.template("{{record1.Ngày sinh | iso}} · {{record2.Ngày sinh | iso}}").save(self.root / merge)
+            self.template("<<Họ và tên>>").save(self.root / path)
+        self.template("<<Họ và tên>").save(self.root / syntax)
+        self.template("<<Mã kiểm tra>>").save(self.root / required)
+        self.template("<<record1.Ngày sinh | iso>> · <<record2.Ngày sinh | iso>>").save(self.root / merge)
         self.store.save_template_validation(required, ["Mã kiểm tra"], {})
         first, second = (self.sources[role].profile_id for role in ("record1", "record2"))
         with patch("src.ui_pyside.window.Store", return_value=self.store):
@@ -429,7 +429,7 @@ class MultiRecordTests(unittest.TestCase):
         def edit_template(dialog, *, issue):
             self.assertEqual(dialog.name, syntax)
             self.assertIn("Họ và tên", issue.raw)
-            self.template("{{Họ và tên}}").save(self.root / syntax)
+            self.template("<<Họ và tên>>").save(self.root / syntax)
 
         def source_choice(profile):
             def select(dialog):
@@ -511,7 +511,7 @@ class MultiRecordTests(unittest.TestCase):
         app = QApplication.instance() or QApplication([])
         self.store.save()
         names = ("Mẫu A.docx", "Mẫu B.docx")
-        sample = inspect_document(self.template("{{record1.Họ và tên}} {{record2.Họ và tên}}"))
+        sample = inspect_document(self.template("<<record1.Họ và tên>> <<record2.Họ và tên>>"))
         dialog = MultiRecordDialog(None, dict.fromkeys(names, sample), {}, {}, (), TODAY, self.store,
                                    None, None, frozenset())
         for slot, source in self.sources.items():
@@ -542,7 +542,7 @@ class MultiRecordTests(unittest.TestCase):
         app = QApplication.instance() or QApplication([])
         name = "Mẫu hai nguồn.docx"
         report = inspect_document(self.template(
-            '{{record1.Địa chỉ | default("Chưa rõ")}} · {{record2.Địa chỉ | default("Chưa rõ")}}'
+            '<<record1.Địa chỉ | default("Chưa rõ")>> · <<record2.Địa chỉ | default("Chưa rõ")>>'
         ))
         dialog = MultiRecordDialog(None, {name: report}, {name: {"record2.Địa chỉ": REQUIRED}},
                                    {}, (), TODAY, self.store, None, None, frozenset())

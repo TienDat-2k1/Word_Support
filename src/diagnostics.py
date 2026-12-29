@@ -38,7 +38,7 @@ def _storage(work):
     restored_store = Store(restored / path.name)
     persisted = restored_store.records == Store(path).records == [record]
     sample = Document()
-    sample.add_paragraph('{{CCCD | default("Chưa có")}}')
+    sample.add_paragraph('<<CCCD | default("Chưa có")>>')
     fields = inspect_document(sample)
     rules = restored_store.active_validation().get("Nhóm/Mẫu.docx", {})
     missing = check_values(fields, {}, rules)
@@ -96,10 +96,10 @@ def _identifier_import(work, window):
 def _documents(work):
     doc = Document()
     paragraph = doc.add_paragraph()
-    run = paragraph.add_run("{{Tên | trim | title}} · {{Ngày | longday}} · {{Tiền | moneytext}}")
+    run = paragraph.add_run("<<Tên | trim | title>> · <<Ngày | longday>> · <<Tiền | moneytext>>")
     run.bold = True
-    doc.sections[0].header.paragraphs[0].text = "{{Tên | trim | title}}"
-    doc.sections[0].footer.paragraphs[0].text = "{{Tên | trim | title}}"
+    doc.sections[0].header.paragraphs[0].text = "<<Tên | trim | title>>"
+    doc.sections[0].footer.paragraphs[0].text = "<<Tên | trim | title>>"
     doc.add_comment(run, "Kiểm tra")
     doc.settings.odd_and_even_pages_header_footer = False
     word = work / "diagnostics.docx"
@@ -144,7 +144,7 @@ def _multi_record(work):
                for index, record in enumerate(store.record_sources(), 1)}
     resolver = VariableResolver({}, records=records)
     doc = Document()
-    doc.add_paragraph("{{record1.Tên | upper}} · {{record2.Tên | upper}}")
+    doc.add_paragraph("<<record1.Tên | upper>> · <<record2.Tên | upper>>")
     path = work / "multi-record.docx"
     fill_document(doc, {}, path, resolver=resolver)
     return Document(path).paragraphs[0].text == "AN · BÌNH"
@@ -192,7 +192,7 @@ def _template_studio(work, window):
         paragraph = Document(output).paragraphs[0]
         return (source.read_bytes() == original and paragraph.text == "Họ tên: NGUYỄN AN"
                 and paragraph.runs[0].bold and Store(store.path).template_settings(target.name) == after
-                and "{{Họ và tên | upper}}" in Document(target).paragraphs[0].text
+                and "<<Họ và tên | upper>>" in Document(target).paragraphs[0].text
                 and len(list(backup.glob("*.zip"))) == 1)
     finally:
         create.deleteLater()
@@ -321,7 +321,7 @@ def _form_designer(work):
     templates = root / "Templates"
     templates.mkdir(parents=True)
     catalog = Document()
-    catalog.add_paragraph("{{Ngày sinh}} {{CCCD}}")
+    catalog.add_paragraph("<<Ngày sinh>> <<CCCD>>")
     catalog.save(templates / FIELD_CATALOG_NAME)
     registry = FieldRegistryRepository(templates)
     registry.apply(registry.preview())

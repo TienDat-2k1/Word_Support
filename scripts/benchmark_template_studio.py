@@ -24,7 +24,7 @@ def main():
         names = [f"Trường {i:03}" for i in range(120)]
         for index in range(2000):
             field = names[index % len(names)]
-            document.add_paragraph(f"{field}: ...." if index % 2 else "{{" + field + "}}")
+            document.add_paragraph(f"{field}: ...." if index % 2 else f"<<{field}>>")
         document.save(source)
         fields, issues = parse_fields("\n".join(f"- {name}" for name in names))
         assert not issues and len(fields) == len(names)

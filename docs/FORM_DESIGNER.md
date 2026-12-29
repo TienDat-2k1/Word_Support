@@ -2,7 +2,7 @@
 
 ## Sử dụng
 
-1. Mở **Hồ sơ → Cấu hình trường nhập…** hoặc **Dữ liệu → Thiết kế giao diện nhập liệu…**. Với một mẫu cụ thể, mở **Biểu mẫu → Thiết kế trường nhập của mẫu…** hoặc bấm **Trường nhập…** trong Template Studio.
+1. Mở **Hồ sơ → Cấu hình trường nhập…**.
 2. Chọn phạm vi **Dùng chung**, **Hồ sơ cá nhân**, **Bộ biểu mẫu** hoặc **Biểu mẫu Word**, rồi chọn **Cấu hình** cần sửa. Với phạm vi bộ hoặc mẫu Word, chọn cả tên bộ hoặc tên mẫu.
 3. Tìm trường theo tên hoặc alias và tích để đưa vào bảng. Có thể tích theo nhóm. **Chọn tất cả** và **Bỏ chọn** áp dụng cho toàn bộ danh mục, kể cả các mục đang bị lọc. Dùng **Gợi ý từ mẫu** để thêm trường từ các biểu mẫu đã đọc.
 4. Kéo thả trường để đổi thứ tự hoặc chuyển nhóm. Dùng **Alt+↑** và **Alt+↓** để di chuyển hàng đang chọn. Menu bánh răng trên hàng nhóm dùng để đổi tên, đổi số cột, di chuyển và xóa nhóm. Khi xóa nhóm có trường, chọn chuyển các trường sang nhóm khác hoặc bỏ khỏi bố cục.

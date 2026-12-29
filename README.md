@@ -19,7 +19,7 @@ Chuẩn bị trước các wheel trong `requirements.txt` tại `dist/.portable-
 
 ## 2. Thêm biểu mẫu Word
 
-1. Chuẩn bị tệp Word với các thẻ đặt ở vị trí muốn điền, ví dụ `{{Họ và tên}}`, `{{Địa chỉ}}` và `{{Ngày sinh}}`. Đặt trọn mỗi thẻ trong cùng một đoạn văn hoặc ô bảng.
+1. Chuẩn bị tệp Word với các thẻ đặt ở vị trí muốn điền, ví dụ `<<Họ và tên>>`, `<<Địa chỉ>>` và `<<Ngày sinh>>`. Đặt trọn mỗi thẻ trong cùng một đoạn văn hoặc ô bảng.
 2. Chọn **Biểu mẫu → Thêm biểu mẫu… → Thêm biểu mẫu trực tiếp**, chọn tệp Word rồi chọn nhóm hoặc nhập đường dẫn như `Nghiệp vụ/Tiếp nhận`. Có thể để trống nhóm để lưu mẫu ở thư mục chính.
 3. Tick các mẫu muốn dùng để hiện trường tương ứng trong **Thông tin hồ sơ**. Tick một thư mục để chọn toàn bộ mẫu bên trong. Dấu chọn một phần cho biết thư mục còn mẫu chưa được chọn.
 
@@ -30,6 +30,8 @@ Khi chép tệp Word 97–2003 (`.doc`) vào `Templates`, nhấn **F5** để xe
 Trong menu **Biểu mẫu**, chọn **Kiểm tra biểu mẫu đang chọn…** hoặc **Kiểm tra toàn bộ biểu mẫu…**. Lọc **Mẫu có lỗi cấu trúc** để tìm mẫu lỗi hoặc tệp không đọc được. Rê chuột lên chấm màu trong cột **Kiểm tra** để xem trạng thái và số lượng. Bấm đúp để xem thẻ, đoạn chứa lỗi, vị trí và đề xuất sửa. Từ hộp thoại, có thể sao chép báo cáo, mở thư mục chứa mẫu, mở tệp bằng Microsoft Word hoặc kiểm tra lại sau khi lưu.
 
 Thẻ có thể nằm trong thân tài liệu, bảng, đầu trang hoặc chân trang. Nếu thẻ nằm trong hộp chữ, chú thích hoặc vùng theo dõi thay đổi, hãy chuyển thẻ vào phần nội dung được hỗ trợ. Mở **Biểu mẫu → Cú pháp và định dạng placeholder…** để xem ví dụ hoặc đọc [cú pháp và bảng chuyển đổi](docs/PLACEHOLDERS.md).
+
+Word Support 2.0 yêu cầu cú pháp `<<Tên trường>>`. Nếu mẫu còn thẻ ngoặc nhọn, mở tài liệu trong Word và sửa dấu mở, dấu đóng theo vị trí báo lỗi. [Hướng dẫn cú pháp](docs/PLACEHOLDERS.md)
 
 ### Tạo biểu mẫu bằng Template Studio
 
@@ -43,11 +45,11 @@ Chọn **Biểu mẫu → Thêm biểu mẫu… → Chuẩn hóa bằng Template
 
 Nếu một mẫu bị lỗi, sửa mẫu rồi chọn **Thử lại mẫu lỗi đã chọn** hoặc **Thử lại tất cả mẫu lỗi**. Nếu đã bấm **Dừng sau tệp hiện tại**, dùng **Tiếp tục mẫu chưa xuất** để hoàn thành phần còn lại. Các lượt này dùng dữ liệu hồ sơ và thư mục xuất của lô hiện tại. Muốn đổi dữ liệu, đóng bảng kết quả và bắt đầu lượt xuất mới.
 
-Với mẫu có thẻ như `{{record1.Họ và tên}}` và `{{record2.Họ và tên}}`, bấm **Chọn nguồn và xuất Word…** để gán từng vị trí cho một hồ sơ đã lưu. Xem [hướng dẫn Multi-Record Merge và biểu mẫu mẫu](docs/multi-record/README.md).
+Với mẫu có thẻ như `<<record1.Họ và tên>>` và `<<record2.Họ và tên>>`, bấm **Chọn nguồn và xuất Word…** để gán từng vị trí cho một hồ sơ đã lưu. Xem [hướng dẫn Multi-Record Merge và biểu mẫu mẫu](docs/multi-record/README.md).
 
 ### Danh mục trường Word và cấu hình nhập
 
-Mở **Dữ liệu → Danh mục trường** để kiểm tra trạng thái hoặc mở `Templates/Các trường.docx`. Kho cũ chỉ có `Fields.docx` tiếp tục dùng được. Khi có cả hai tệp, ứng dụng đọc `Các trường.docx`. Khai báo mỗi trường trên một dòng, trong danh sách Word hoặc bằng thẻ `{{Tên trường}}`. Dùng Heading để phân nhóm. Word Support tự đọc lại sau khi lưu. Khi đổi tên, dùng **Xem thay đổi** để gắn tên mới với trường cũ và giữ mã định danh. Danh mục dùng chung cho Template Studio, cấu hình trường nhập, kiểm tra biểu mẫu và Excel mẫu. Xem [hướng dẫn Field Registry](docs/FIELD_REGISTRY.md).
+Mở **Dữ liệu → Danh mục trường** để kiểm tra trạng thái hoặc mở `Templates/Các trường.docx`. Kho cũ chỉ có `Fields.docx` tiếp tục dùng được. Khi có cả hai tệp, ứng dụng đọc `Các trường.docx`. Khai báo mỗi trường trên một dòng, trong danh sách Word hoặc bằng thẻ `<<Tên trường>>`. Dùng Heading để phân nhóm. Word Support tự đọc lại sau khi lưu. Khi đổi tên, dùng **Xem thay đổi** để gắn tên mới với trường cũ và giữ mã định danh. Danh mục dùng chung cho Template Studio, cấu hình trường nhập, kiểm tra biểu mẫu và Excel mẫu. Xem [hướng dẫn Field Registry](docs/FIELD_REGISTRY.md).
 
 Chọn **Hồ sơ → Cấu hình trường nhập…** để mở Form Designer. Tích trường ở bên trái, kéo thả và chỉnh kiểu nhập ở bảng bên phải. Mở bánh răng để chỉnh thuộc tính hoặc dùng **Xem trước** để nhập thử. Bật **Quản lý → Dùng cho phạm vi này** rồi **Lưu cấu hình** để áp dụng vào màn hình hồ sơ. Các bố cục đã lưu đi cùng bản sao lưu. Xem [hướng dẫn Form Designer](docs/FORM_DESIGNER.md).
 

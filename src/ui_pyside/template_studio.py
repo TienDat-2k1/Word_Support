@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 from src.services.formatter_registry import FORMATTERS
 from src.services.task_service import TaskCancelled, TaskContext
 from src.config import BACKUP_DIR
-from src.services.placeholder_service import PlaceholderError, _split_formatters, parse_expression, split_record
+from src.services.placeholder_service import PlaceholderError, _split_formatters, make_tag, parse_expression, split_record, tag_body
 from src.services.storage_service import with_template_validation
 from src.services.template_service import tpl_folder, tpl_group, tpl_path, tpl_title
 from src.services.template_validation_service import bind_report, registry_report
@@ -663,7 +663,7 @@ class TemplateStudioDialog(QDialog):
         if (entry := registry.resolve(name)) and entry.status == "active":
             self.feedback.setText(f"Trường đã có trong danh mục với tên {entry.canonical_name}.")
             return
-        declaration = "{{" + name + "}}"
+        declaration = make_tag(name)
         show_report(self, "Đề xuất trường mới",
                     f"Thêm khai báo sau vào nhóm phù hợp trong tài liệu danh mục trường, rồi lưu và đồng bộ.\n\n{declaration}",
                     actions=(("Sao chép khai báo", lambda: QApplication.clipboard().setText(declaration)),
@@ -1270,9 +1270,10 @@ class TemplateStudioDialog(QDialog):
             statuses[status] += 1
             label = self.snapshot.locations[span.paragraph].label
             tag = current or occurrence.raw
-            field = tag.removeprefix("{{").removesuffix("}}").partition("|")[0].strip()
+            field, _, formatter = tag_body(tag).partition("|")
+            field = field.strip()
             title = f"{labels[field]} · {tag}" if field in labels else tag
-            registry_status = self._registry_status(field, tag.partition("|")[2].removesuffix("}}").strip())
+            registry_status = self._registry_status(field, formatter.strip())
             item = QListWidgetItem(" · ".join(filter(None, (f"{title}\n{status}", label, registry_status))))
             item.setData(_DATA, span)
             item.setData(_SEARCH, fold(f"{item.text()} {occurrence.raw} {occurrence.message}"))
@@ -1417,7 +1418,7 @@ class TemplateStudioDialog(QDialog):
         span = occurrence.span
         mapping = next((item for item in self.confirmed if item.owner == span), None)
         current = mapping.edits[0].value if mapping else (occurrence.suggestion or occurrence.raw)
-        body = current.removeprefix("{{").removesuffix("}}").strip()
+        body = (tag_body(current) or current).strip()
         name, _, formatter = body.partition("|")
         record, name = split_record(name.strip())
         for widget, value in ((self.field_name, name), (self.source, record or "Thông tin chung"),
@@ -2240,7 +2241,9 @@ class TemplateStudioDialog(QDialog):
 
     def copy_placeholder(self):
         if self.tag.text():
-            QApplication.clipboard().setText(self.tag.text())
+            raw = self.tag.text()
+            body = tag_body(raw)
+            QApplication.clipboard().setText(make_tag(body) if body else raw)
             self.status.setText("Đã sao chép placeholder.")
 
     def manage_aliases(self):

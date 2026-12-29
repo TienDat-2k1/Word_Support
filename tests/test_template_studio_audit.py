@@ -60,7 +60,7 @@ def observe_staging(self, *args):
 
 TemplateSave.begin = observe_staging
 TemplateSave.save = interrupt
-publish_template(snapshot, (Edit(span, "{{Mới}}", True),), (), target, versions,
+publish_template(snapshot, (Edit(span, "<<Mới>>", True),), (), target, versions,
                  original=original, backup_settings=before if original else None,
                  transaction=TemplateSave(store, name, before, after))
 """
@@ -83,7 +83,7 @@ class TemplateStudioAuditTests(unittest.TestCase):
             paragraph.alignment = WD_ALIGN_PARAGRAPH.RIGHT
             paragraph.paragraph_format.space_after = Pt(11)
             paragraph.paragraph_format.line_spacing = 1.4
-            run = paragraph.add_run("{{Tên}}")
+            run = paragraph.add_run("<<Tên>>")
             run.font.name = "Times New Roman"
             run.font.size = Pt(13)
             table = doc.add_table(rows=2, cols=2)
@@ -93,7 +93,7 @@ class TemplateStudioAuditTests(unittest.TestCase):
             doc.save(source)
             snapshot = analyze(source)
             span, = existing_occurrences(snapshot, ())
-            prepared = prepare_template(snapshot, (Edit(span, "{{Tên | upper}}", True),), ())
+            prepared = prepare_template(snapshot, (Edit(span, "<<Tên | upper>>", True),), ())
             self.assertTrue(export_trial(prepared, {"Tên": "Nguyễn An"}, trial, ((), {}, False)))
             with (ZipFile(source) as old, ZipFile(BytesIO(prepared.payload)) as edited, ZipFile(trial) as output):
                 part = "word/document.xml"
@@ -102,7 +102,7 @@ class TemplateStudioAuditTests(unittest.TestCase):
                     if entry != part:
                         self.assertEqual(old.read(entry), edited.read(entry), entry)
                 bodies = []
-                for archive, value in ((old, "{{Tên}}"), (edited, "{{Tên | upper}}"), (output, "NGUYỄN AN")):
+                for archive, value in ((old, "<<Tên>>"), (edited, "<<Tên | upper>>"), (output, "NGUYỄN AN")):
                     node = fromstring(archive.read(part))
                     run, = (text for text in node.iter(qn("w:t")) if text.text == value)
                     run.text = "THAY ĐỔI DỰ KIẾN"
@@ -119,7 +119,7 @@ class TemplateStudioAuditTests(unittest.TestCase):
                 templates.mkdir()
                 source = templates / "Mẫu.docx"
                 document = Document()
-                document.add_paragraph("{{Cũ}}")
+                document.add_paragraph("<<Cũ>>")
                 document.save(source)
                 original = source.read_bytes()
                 data = root / "data.json"
@@ -144,7 +144,7 @@ class TemplateStudioAuditTests(unittest.TestCase):
                     self.assertTrue(recover_pending_template(data, root / "Backups" / "Template Studio"))
                     self.assertFalse(recover_pending_template(data, root / "Backups" / "Template Studio"))
                 if phase == "after":
-                    self.assertEqual(Document(source).paragraphs[0].text, "{{Mới}}")
+                    self.assertEqual(Document(source).paragraphs[0].text, "<<Mới>>")
                     self.assertEqual(Store(data).template_required_fields[source.name], ["Mới"])
                 else:
                     self.assertEqual(source.read_bytes(), original)
@@ -163,8 +163,8 @@ class TemplateStudioAuditTests(unittest.TestCase):
             root = Path(folder)
             source = root / "Mẫu.docx"
             doc = Document()
-            doc.add_paragraph("{{Tên}}")
-            doc.add_paragraph("{{Địa chỉ}}")
+            doc.add_paragraph("<<Tên>>")
+            doc.add_paragraph("<<Địa chỉ>>")
             doc.save(source)
             with patch("src.services.storage_service.DATA_FILE", root / "data.json"):
                 window = MainWindow(QSettings(str(root / "settings.ini"), QSettings.Format.IniFormat))
@@ -186,7 +186,7 @@ class TemplateStudioAuditTests(unittest.TestCase):
                     self.assertEqual(studio.formatter.currentText(), "upper")
                     studio.confirm()
                     self.assertFalse(studio._pending_controls())
-                    self.assertEqual(studio.edits()[0].value, "{{Tên | upper}}")
+                    self.assertEqual(studio.edits()[0].value, "<<Tên | upper>>")
                     def confirm_once(_report):
                         studio.save()
                         return False
@@ -195,7 +195,7 @@ class TemplateStudioAuditTests(unittest.TestCase):
                         studio.save()
                         confirm.assert_called_once()
                     self.assertTrue(studio._unsaved())
-                    self.assertEqual(Document(source).paragraphs[0].text, "{{Tên}}")
+                    self.assertEqual(Document(source).paragraphs[0].text, "<<Tên>>")
 
                     copy = root / "Bản sao.docx"
 
@@ -227,7 +227,7 @@ class TemplateStudioAuditTests(unittest.TestCase):
         with TemporaryDirectory() as folder:
             root = Path(folder)
             original, replacement = root / "Mẫu.docx", root / "Nguồn mới.docx"
-            for path, content in ((original, "{{Tên}}"), (replacement, "{{Địa chỉ}}")):
+            for path, content in ((original, "<<Tên>>"), (replacement, "<<Địa chỉ>>")):
                 doc = Document()
                 doc.add_paragraph(content)
                 doc.save(path)

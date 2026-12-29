@@ -47,7 +47,7 @@ def benchmark(root, record_count, template_count, profile):
     registry.apply(registry.preview())
     sample = Document()
     for field in FIELDS:
-        sample.add_paragraph("{{" + field + "}}")
+        sample.add_paragraph(f"<<{field}>>")
     names = [f"Mẫu {i:04d}.docx" for i in range(template_count)]
     sample.save(templates / names[0])
     for name in names[1:]:

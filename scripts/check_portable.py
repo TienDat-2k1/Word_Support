@@ -202,7 +202,7 @@ def exclusive(path):
 def save_template(path, labels):
     document = Document()
     for label in labels:
-        document.add_paragraph().add_run("{{" + label + "}}").italic = True
+        document.add_paragraph().add_run(f"<<{label}>>").italic = True
     document.save(path)
 
 
@@ -237,7 +237,7 @@ def check_portable(archive, startup_runs=3):
         templates = app / "Templates"
         catalog = templates / catalog.name
         doc = Document(catalog)
-        doc.add_paragraph("{{Trường kiểm thử Portable}}")
+        doc.add_paragraph("<<Trường kiểm thử Portable>>")
         doc.save(catalog)
         after_catalog = catalog.read_bytes()
         diagnostics = diagnose(exe, cwd, "registry-edit", templates=0, registry_fields=len(registry["fields"]) + 1)
@@ -278,10 +278,15 @@ def check_portable(archive, startup_runs=3):
         data.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
         diagnose(exe, cwd, "added", templates=2, readable_templates=1, template_fields=1,
                  template_errors=0, template_depth=10, records=1)
+        legacy_syntax = Document()
+        legacy_syntax.add_paragraph("{{Cú pháp cũ}} và <<Tên>>")
+        legacy_syntax.save(sample)
+        diagnose(exe, cwd, "legacy-placeholder", templates=2, readable_templates=1, template_fields=1,
+                 template_errors=1, template_depth=10, records=1)
         broken = Document()
         paragraph = broken.add_table(rows=1, cols=1).cell(0, 0).paragraphs[0]
-        paragraph.add_run("{{Thời ").bold = True
-        paragraph.add_run("gian}")
+        paragraph.add_run("<<Thời ").bold = True
+        paragraph.add_run("gian>")
         broken.save(sample)
         diagnose(exe, cwd, "invalid", templates=2, readable_templates=1, template_fields=0,
                  template_errors=1, template_depth=10, records=1)

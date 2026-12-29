@@ -12,7 +12,7 @@ from docx import Document
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 
-from src.services.placeholder_service import scan_tags
+from src.services.placeholder_legacy import scan_document_tags
 from src.services.word_service import iter_document_containers, iter_located_paragraphs
 from src.utils.file_utils import file_digest
 from src.utils.text_utils import fold
@@ -248,7 +248,7 @@ def locate_document(doc, task=None):
             first_heading = heading
             for line in re.finditer(r"[^\n]+", value):
                 offset = line.start()
-                tags.extend((offset + start, offset + end, *tag) for start, end, *tag in scan_tags(line[0]))
+                tags.extend((offset + start, offset + end, *tag) for start, end, *tag in scan_document_tags(line[0]))
                 source = _source_heading(line[0].strip()) if label == "Nội dung" else None
                 if source is not None and source != heading:
                     changes.append((offset, source))

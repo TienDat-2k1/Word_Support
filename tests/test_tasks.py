@@ -76,7 +76,7 @@ class TaskTests(unittest.TestCase):
         names = ["a.docx", "b.docx", "c.docx"]
         for name in names:
             document = Document()
-            document.add_paragraph("{{Tên}}")
+            document.add_paragraph("<<Tên>>")
             document.save(str(templates / name))
         task = TaskContext()
         fill = export_service.fill_document

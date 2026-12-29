@@ -38,7 +38,7 @@ class WordExportTests(unittest.TestCase):
 
     def test_lowerfirst_changes_only_first_letter_in_word_output(self):
         name = "Mẫu.docx"
-        self.make_doc(name, "{{Nội dung | lowerfirst}} / {{Ghi chú | lowerfirst}} / {{Mã | lowerfirst}}")
+        self.make_doc(name, "<<Nội dung | lowerfirst>> / <<Ghi chú | lowerfirst>> / <<Mã | lowerfirst>>")
         values = {"Nội dung": "  1. Đã gửi UBND.  ", "Ghi chú": "đã gửi UBND", "Mã": "2026-123"}
         result, = export_batch([name], values, "A", self.out, {})
         self.assertIsNone(result.error)
@@ -48,8 +48,8 @@ class WordExportTests(unittest.TestCase):
     def test_batch_freezes_system_time_for_global_and_record_templates(self):
         from src.services.multi_record_service import RecordSource
 
-        self.make_doc("A.docx", "{{day}}")
-        self.make_doc("B.docx", "{{day}} {{record1.Tên}}")
+        self.make_doc("A.docx", "<<day>>")
+        self.make_doc("B.docx", "<<day>> <<record1.Tên>>")
         bindings = {"B.docx": {"record1": RecordSource("p1", "Hồ sơ thử", {"Tên": "An"})}}
 
         class Clock(datetime):
@@ -68,7 +68,7 @@ class WordExportTests(unittest.TestCase):
     def test_sync_doc_preserves_originals_skips_existing_docx_and_can_be_retried(self):
         from src.services.template_import_service import sync_legacy_templates
 
-        existing = self.make_doc("Nhóm/Đã xử lý.DOCX", "{{Giữ bản đã sửa}}")
+        existing = self.make_doc("Nhóm/Đã xử lý.DOCX", "<<Giữ bản đã sửa>>")
         existing_bytes = existing.read_bytes()
         group = existing.parent
         good, bad, old = (group / name for name in ("Mẫu mới.DOC", "Mẫu lỗi.doc", "Đã xử lý.doc"))
@@ -85,7 +85,7 @@ class WordExportTests(unittest.TestCase):
             stage = self.root / "converted"
             stage.mkdir()
             doc = Document()
-            doc.add_paragraph("{{Họ và tên}}")
+            doc.add_paragraph("<<Họ và tên>>")
             target = stage / "Tạm.docx"
             doc.save(target)
             return str(target)
@@ -109,7 +109,7 @@ class WordExportTests(unittest.TestCase):
             folders = "/".join(f"Cấp {i}" for i in range(1, depth + 1))
             names.append(f"{folders}/Mẫu.docx")
         for number, name in enumerate(names):
-            self.make_doc(name, "{{Mã %d}}" % number)
+            self.make_doc(name, "<<Mã %d>>" % number)
         deep = names[-1]
         root = self.templates / "Cấp 1"
         (root / "Trống").mkdir()
@@ -135,11 +135,11 @@ class WordExportTests(unittest.TestCase):
             _, cached, _, _ = template_service.load_template_catalog(cache)
             self.assertEqual(cached, reports)
             scan.assert_not_called()
-            self.make_doc(deep, "{{Mới}} {{Thêm}}")
+            self.make_doc(deep, "<<Mới>> <<Thêm>>")
             (self.templates / names[0]).unlink()
             moved = "Cấp 1/Trống/Đổi tên.docx"
             (self.templates / names[1]).rename(self.templates / moved)
-            self.make_doc("Thêm.docx", "{{Thêm}}")
+            self.make_doc("Thêm.docx", "<<Thêm>>")
             reports, cache, _ = template_service.scan_template_reports(cache)
             self.assertEqual({call.args[0] for call in scan.call_args_list},
                              {self.templates / name for name in (deep, moved, "Thêm.docx")})
@@ -158,23 +158,23 @@ class WordExportTests(unittest.TestCase):
     def test_reports_each_malformed_tag_with_coordinates_and_suggestion(self):
         doc = Document()
         paragraph = doc.add_paragraph("Biểu mẫu: ")
-        paragraph.add_run("{{Họ và").bold = True
-        paragraph.add_run(" tên}} {{Họ và tên}}; {{}}; {{{Thừa}}; {Thiếu mở}}")
-        doc.add_paragraph("Thời gian {{thời gian")
-        doc.add_paragraph("Ghi chú: thời gian}}")
-        doc.add_paragraph("{{Ngoài {{Trong}} ở đây}} / {{Ngày|xyz}} / {ghi chú}")
+        paragraph.add_run("<<Họ và").bold = True
+        paragraph.add_run(" tên>> <<Họ và tên>>; <<>>; <<<Thừa>>; <Thiếu mở>>")
+        doc.add_paragraph("Thời gian <<thời gian")
+        doc.add_paragraph("Ghi chú: thời gian>>")
+        doc.add_paragraph("<<Ngoài <<Trong>> ở đây>> / <<Ngày|xyz>> / {ghi chú}")
         doc.add_table(rows=1, cols=1)
         table = doc.add_table(rows=3, cols=3)
-        table.cell(2, 0).merge(table.cell(2, 1)).text = "{{Họ và tên}"
+        table.cell(2, 0).merge(table.cell(2, 1)).text = "<<Họ và tên>"
         nested = table.cell(2, 2).add_table(rows=1, cols=1)
-        nested.cell(0, 0).text = "{{Mã|}}"
-        doc.sections[0].header.paragraphs[0].text = "{{Tiêu đề}"
-        doc.sections[0].footer.paragraphs[0].text = "{{Chân trang}}"
+        nested.cell(0, 0).text = "<<Mã|>>"
+        doc.sections[0].header.paragraphs[0].text = "<<Tiêu đề>"
+        doc.sections[0].footer.paragraphs[0].text = "<<Chân trang>>"
         host = doc.add_paragraph()
         drawing = OxmlElement("w:drawing")
         box = OxmlElement("w:txbxContent")
         box_paragraph = OxmlElement("w:p")
-        for content in ("{{Hộp", " chữ}}"):
+        for content in ("<<Hộp", " chữ>>"):
             run = OxmlElement("w:r")
             text = OxmlElement("w:t")
             text.text = content
@@ -191,25 +191,25 @@ class WordExportTests(unittest.TestCase):
         errors = {issue.raw: issue for issue in report.errors}
         self.assertEqual(len(report.errors), 11)
         for raw, suggestion, place in (
-            ("{{}}", "{{tên trường}}", "Nội dung, đoạn 1"),
-            ("{{{Thừa}}", "{{Thừa}}", "Nội dung, đoạn 1"),
-            ("{Thiếu mở}}", "{{Thiếu mở}}", "Nội dung, đoạn 1"),
-            ("{{thời gian", "{{thời gian}}", "Nội dung, đoạn 2"),
-            ("thời gian}}", "{{thời gian}}", "Nội dung, đoạn 3"),
-            ("{{Ngoài {{Trong}} ở đây}}", "{{Trong}}", "Nội dung, đoạn 4"),
-            ("{{Ngày|xyz}}", "{{Ngày}}", "Nội dung, đoạn 4"),
-            ("{{Họ và tên}", "{{Họ và tên}}", "Nội dung, Bảng 2, hàng 3, cột 1, đoạn 1"),
-            ("{{Mã|}}", "{{Mã}}", "Nội dung, Bảng 2, hàng 3, cột 3, bảng 1, hàng 1, cột 1, đoạn 1"),
-            ("{{Tiêu đề}", "{{Tiêu đề}}", "Đầu trang, phần 1, đoạn 1"),
+            ("<<>>", "<<tên trường>>", "Nội dung, đoạn 1"),
+            ("<<<Thừa>>", "<<Thừa>>", "Nội dung, đoạn 1"),
+            ("<Thiếu mở>>", "<<Thiếu mở>>", "Nội dung, đoạn 1"),
+            ("<<thời gian", "<<thời gian>>", "Nội dung, đoạn 2"),
+            ("thời gian>>", "<<thời gian>>", "Nội dung, đoạn 3"),
+            ("<<Ngoài <<Trong>> ở đây>>", "<<Trong>>", "Nội dung, đoạn 4"),
+            ("<<Ngày|xyz>>", "<<Ngày>>", "Nội dung, đoạn 4"),
+            ("<<Họ và tên>", "<<Họ và tên>>", "Nội dung, Bảng 2, hàng 3, cột 1, đoạn 1"),
+            ("<<Mã|>>", "<<Mã>>", "Nội dung, Bảng 2, hàng 3, cột 3, bảng 1, hàng 1, cột 1, đoạn 1"),
+            ("<<Tiêu đề>", "<<Tiêu đề>>", "Đầu trang, phần 1, đoạn 1"),
         ):
             issue = errors[raw]
             self.assertEqual((issue.suggestion, issue.location), (suggestion, place))
             self.assertIn(raw, issue.excerpt)
-        self.assertIn("Nội dung, đoạn 5, hộp chữ", errors["{{Hộp chữ}}"].location)
-        self.assertIn("chưa hỗ trợ", errors["{{Hộp chữ}}"].message)
+        self.assertIn("Nội dung, đoạn 5, hộp chữ", errors["<<Hộp chữ>>"].location)
+        self.assertIn("chưa hỗ trợ", errors["<<Hộp chữ>>"].message)
 
     def test_required_fields_block_export_even_when_empty_fields_are_approved(self):
-        path = self.make_doc("Mẫu.docx", "{{Mã}} {{Ngày sinh|năm}} {{Ghi chú}}")
+        path = self.make_doc("Mẫu.docx", "<<Mã>> <<Ngày sinh|năm>> <<Ghi chú>>")
         rules = {path.name: ["Mã", "Ngày sinh"]}
         values = {"Mã": "  ", "Ngày sinh": "31/02/2000"}
         report = check_export([path.name], values, rules)[path.name]
@@ -224,11 +224,11 @@ class WordExportTests(unittest.TestCase):
         self.assertEqual(Document(result.path).paragraphs[0].text.strip(), "007 2000")
 
     def test_removed_required_tag_is_detected_at_write_time(self):
-        path = self.make_doc("Mẫu.docx", "{{Mã}}")
+        path = self.make_doc("Mẫu.docx", "<<Mã>>")
         rules = {path.name: ["Mã"]}
         values = {"Mã": "007"}
         self.assertFalse(check_export([path.name], values, rules)[path.name].required_issues)
-        self.make_doc(path.name, "{{Tên}}")
+        self.make_doc(path.name, "<<Tên>>")
         result, = export_batch([path.name], values, "A", self.out, {path.name: ("Tên",)}, rules)
         self.assertIn("Thẻ không còn trong mẫu", result.error)
         self.assertIsNone(result.path)
@@ -236,22 +236,22 @@ class WordExportTests(unittest.TestCase):
     def test_supported_parts_keep_formatting_and_date_variants(self):
         doc = Document()
         paragraph = doc.add_paragraph()
-        paragraph.add_run("{{Họ ").bold = True
-        paragraph.add_run("và tên}}")
+        paragraph.add_run("<<Họ ").bold = True
+        paragraph.add_run("và tên>>")
         link = OxmlElement("w:hyperlink")
         link.set(qn("w:anchor"), "anchor")
         run = OxmlElement("w:r")
         text = OxmlElement("w:t")
-        text.text = "{{Liên kết}}"
+        text.text = "<<Liên kết>>"
         run.append(text)
         link.append(run)
         paragraph._p.append(link)
         table = doc.add_table(rows=1, cols=2)
-        table.cell(0, 0).merge(table.cell(0, 1)).text = "{{Ngày sinh|day}}/{{Ngày sinh|tháng}}/{{Ngày sinh|year}}"
+        table.cell(0, 0).merge(table.cell(0, 1)).text = "<<Ngày sinh|day>>/<<Ngày sinh|tháng>>/<<Ngày sinh|year>>"
         static = doc.add_paragraph("Giữ nguyên\tđoạn này. ")
         static.add_run("Chữ nghiêng").italic = True
-        doc.sections[0].header.paragraphs[0].text = "{{Tiêu đề}}"
-        doc.sections[0].footer.paragraphs[0].text = "{{today|năm}}"
+        doc.sections[0].header.paragraphs[0].text = "<<Tiêu đề>>"
+        doc.sections[0].footer.paragraphs[0].text = "<<today|năm>>"
         path = self.templates / "chuẩn.docx"
         doc.save(path)
         original = path.read_bytes()
@@ -274,22 +274,22 @@ class WordExportTests(unittest.TestCase):
         self.assertRegex(output.sections[0].footer.paragraphs[0].text, r"^\d{4}$")
 
     def test_invalid_tags_and_dates_have_diagnostics(self):
-        path = self.make_doc("sai.docx", "{{Tên|uppercase}} {{|day}} {{{Thừa}}} {{day|ngày}}")
+        path = self.make_doc("sai.docx", "<<Tên|uppercase>> <<|day>> <<<Thừa>>> <<day|ngày>>")
         report = inspect_template(path)
         self.assertTrue(report.readable)
         messages = " ".join(issue.message for issue in report.errors)
-        for detail in ("không hợp lệ", "thiếu tên", "ngoặc", "{{today|ngay}}"):
+        for detail in ("không hợp lệ", "không được để trống", "ngoặc", "<<today|ngay>>"):
             self.assertIn(detail, messages)
         self.assertEqual(report.errors[0].location, "Nội dung, đoạn 1")
-        date_template = self.make_doc("ngày.docx", "{{Ngày sinh|d}}")
+        date_template = self.make_doc("ngày.docx", "<<Ngày sinh|d>>")
         invalid = check_values(inspect_template(date_template), {"Ngày sinh": "29/2/2001"})
         self.assertEqual(invalid.errors[0].location, "Ngày sinh")
 
     def test_placeholder_crosses_word_pagination_marker(self):
         doc = Document()
         paragraph = doc.add_paragraph("Đương sự: ")
-        paragraph.add_run("{{Họ ").bold = True
-        continuation = paragraph.add_run("và tên}}")
+        paragraph.add_run("<<Họ ").bold = True
+        continuation = paragraph.add_run("và tên>>")
         continuation._r.find(qn("w:t")).addprevious(OxmlElement("w:lastRenderedPageBreak"))
         path = self.templates / "Mẫu.docx"
         doc.save(path)
@@ -306,21 +306,21 @@ class WordExportTests(unittest.TestCase):
 
     def test_detects_unhandled_control_comment_and_interrupted_tag(self):
         doc = Document()
-        paragraph = doc.add_paragraph("{{Tên")
+        paragraph = doc.add_paragraph("<<Tên")
         paragraph.runs[0].add_break()
-        paragraph.add_run(" hồ sơ}}")
+        paragraph.add_run(" hồ sơ>>")
         control = OxmlElement("w:sdt")
         content = OxmlElement("w:sdtContent")
         block = OxmlElement("w:p")
         run = OxmlElement("w:r")
         text = OxmlElement("w:t")
-        text.text = "{{Trong khối}}"
+        text.text = "<<Trong khối>>"
         run.append(text)
         block.append(run)
         content.append(block)
         control.append(content)
         doc.element.body.insert(0, control)
-        doc.add_comment(paragraph.runs[0], text="{{Trong bình luận}}")
+        doc.add_comment(paragraph.runs[0], text="<<Trong bình luận>>")
         path = self.templates / "đặc biệt.docx"
         doc.save(path)
         report = inspect_template(path)
@@ -330,10 +330,10 @@ class WordExportTests(unittest.TestCase):
         self.assertTrue(any(issue.location == "Bình luận" for issue in report.errors))
 
     def test_recheck_at_write_rejects_new_missing_fields_until_accepted(self):
-        path = self.make_doc("mẫu.docx", "{{Tên}}")
+        path = self.make_doc("mẫu.docx", "<<Tên>>")
         preview = check_export([path.name], {"Tên": "A"})
         self.assertEqual(preview[path.name].missing, ())
-        self.make_doc(path.name, "{{Tên}} {{CCCD}}")
+        self.make_doc(path.name, "<<Tên>> <<CCCD>>")
         errors = export_batch([path.name], {"Tên": "A"}, "A", self.out, {path.name: ()})
         self.assertIn("CCCD", errors[0].error)
         self.assertEqual(errors[0].missing, ("CCCD",))
@@ -343,20 +343,20 @@ class WordExportTests(unittest.TestCase):
         self.assertEqual(Document(allowed[0].path).paragraphs[0].text, "A ")
 
     def test_preflight_reuses_matching_catalog_and_rechecks_replaced_template(self):
-        path = self.make_doc("mẫu.docx", "{{Tên}}")
+        path = self.make_doc("mẫu.docx", "<<Tên>>")
         _, cache, _ = template_service.scan_template_reports({})
         with patch("src.services.template_validation_service.inspect_template", wraps=inspect_template) as scan:
             report = check_export([path.name], {}, cache=cache)[path.name]
             self.assertEqual(report.missing, ("Tên",))
             scan.assert_not_called()
-            changed = self.make_doc("thay-the.docx", "{{Mã hồ sơ}}")
+            changed = self.make_doc("thay-the.docx", "<<Mã hồ sơ>>")
             changed.replace(path)
             report = check_export([path.name], {}, cache=cache)[path.name]
             self.assertEqual(report.missing, ("Mã hồ sơ",))
             scan.assert_called_once_with(path)
 
     def test_partial_batch_can_retry_failed_template_without_touching_success(self):
-        good = self.make_doc("tốt.docx", "{{Tên}}")
+        good = self.make_doc("tốt.docx", "<<Tên>>")
         corrupt = self.templates / "lỗi.docx"
         corrupt.write_bytes(b"bad zip")
         existing = self.out / "tốt - A.docx"
@@ -367,7 +367,7 @@ class WordExportTests(unittest.TestCase):
         self.assertIsNotNone(rows[1].error)
         success = Path(rows[0].path)
         before = success.read_bytes()
-        self.make_doc(corrupt.name, "{{Tên}}")
+        self.make_doc(corrupt.name, "<<Tên>>")
         retry = export_batch([row.name for row in rows if row.error], {"Tên": "A"}, "A", self.out, {})
         self.assertEqual([row.name for row in retry], [corrupt.name])
         self.assertIsNone(retry[0].error)
@@ -376,7 +376,7 @@ class WordExportTests(unittest.TestCase):
         self.assertEqual(len(list(self.out.iterdir())), 3)
 
     def test_export_logs_exclude_record_template_and_exception_details(self):
-        path = self.make_doc("Mẫu riêng.docx", "{{Nội dung}}")
+        path = self.make_doc("Mẫu riêng.docx", "<<Nội dung>>")
         with (
             patch("src.services.export_service.fill_document", side_effect=OSError("Đường dẫn riêng")),
             self.assertLogs("src.services.export_service", level="INFO") as logs,
@@ -388,7 +388,7 @@ class WordExportTests(unittest.TestCase):
     def test_export_distinguishes_unreadable_template_from_output_write_error(self):
         missing, = export_batch(["Thiếu.docx"], {}, "Hồ sơ", self.out, {})
         self.assertIn("Không đọc được mẫu", missing.error)
-        path = self.make_doc("Có mẫu.docx", "{{Tên}}")
+        path = self.make_doc("Có mẫu.docx", "<<Tên>>")
         with patch("src.services.export_service.fill_document", side_effect=OSError(ENOSPC, "Chi tiết")):
             failure, = export_batch([path.name], {"Tên": "A"}, "Hồ sơ", self.out, {})
         self.assertIn("không đủ dung lượng", failure.error)
@@ -418,7 +418,7 @@ class WordExportTests(unittest.TestCase):
                 self.assertIn("-NonInteractive", command)
                 self.assertEqual(Path(options["env"]["DOC_SRC"]), source)
                 doc = Document()
-                doc.add_paragraph("{{Tên}}")
+                doc.add_paragraph("<<Tên>>")
                 doc.save(options["env"]["DOC_DST"])
 
         with (
@@ -444,7 +444,7 @@ class WordExportTests(unittest.TestCase):
         def convert(command, **options):
             self.assertEqual(command[0], "soffice")
             doc = Document()
-            doc.add_paragraph("{{Tên}}")
+            doc.add_paragraph("<<Tên>>")
             doc.save(stage / "sample.docx")
 
         with (

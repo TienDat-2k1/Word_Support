@@ -38,7 +38,7 @@ Khi phân giải giá trị, khóa chính xác trong hồ sơ được ưu tiên
 ## Cách bổ sung trường trong Word
 
 1. Mở **Dữ liệu → Danh mục trường → Mở tài liệu Word**.
-2. Nhập mỗi trường trên một dòng, trong danh sách Bullet/Numbering hoặc dạng `{{Tên trường}}`. Có thể dùng `{{Ngày sinh | longday}}` hoặc `{{record2.Họ và tên}}`. Hai ví dụ lần lượt khai báo `Ngày sinh` và `Họ và tên`.
+2. Nhập mỗi trường trên một dòng, trong danh sách Bullet/Numbering hoặc dạng `<<Tên trường>>`. Có thể dùng `<<Ngày sinh | longday>>` hoặc `<<record2.Họ và tên>>`. Hai ví dụ lần lượt khai báo `Ngày sinh` và `Họ và tên`.
 3. Dùng style Heading của Word, dòng `Nhóm: Thông tin cá nhân` hoặc dòng `[Thông tin cá nhân]` để bắt đầu nhóm. Tên viết hoa như `CCCD` vẫn là tên trường khi đặt trên một dòng thông thường. Bảng khai báo có tiêu đề `Tên trường`, và có thể thêm cột `Nhóm`, `Kiểu dữ liệu`.
 4. Lưu DOCX. Khi đổi tên, đối chiếu trường cũ với tên mới trong bản xem trước rồi xác nhận. Với trường cũ ngoài danh mục, chọn **Thuộc tính / ánh xạ** để gắn làm alias hoặc khai báo tên đó trong Word.
 5. Dùng **Thuộc tính / ánh xạ** để cấu hình kiểu, điều kiện, danh sách lựa chọn và mô tả. Ví dụ, chọn kiểu mã định danh và quy tắc chữ số với tham số `12` cho CCCD. Kiểu và quy tắc có thể được cấu hình theo nhu cầu, danh mục không tự đặt tất cả các trường là bắt buộc.

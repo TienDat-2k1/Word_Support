@@ -22,10 +22,10 @@ class FieldCatalogTests(unittest.TestCase):
     def catalog(self):
         document = Document()
         paragraph = document.add_paragraph()
-        paragraph.add_run("{{Địa chỉ")
-        paragraph.add_run(" liên hệ}}")
-        document.add_paragraph("{{Ngày sinh}} · {{Ngày sinh | ngày}} · {{today}}")
-        document.add_table(rows=1, cols=1).cell(0, 0).text = "{{Mã nội bộ}}"
+        paragraph.add_run("<<Địa chỉ")
+        paragraph.add_run(" liên hệ>>")
+        document.add_paragraph("<<Ngày sinh>> · <<Ngày sinh | ngày>> · <<today>>")
+        document.add_table(rows=1, cols=1).cell(0, 0).text = "<<Mã nội bộ>>"
         document.save(self.templates / FIELD_CATALOG_NAME)
 
     def test_uses_word_fields_as_catalog_and_excludes_only_root_document(self):
@@ -61,7 +61,7 @@ class FieldCatalogTests(unittest.TestCase):
         source.rename(legacy)
         self.assertEqual(read_field_catalog(self.templates, legacy=False).filename, legacy.name)
         document = Document()
-        document.add_paragraph("{{Trường mới}}")
+        document.add_paragraph("<<Trường mới>>")
         document.save(source)
         with patch.object(template_service, "TEMPLATE_DIR", self.templates):
             _, reports, _, _, catalog = template_service.load_workspace_templates({})

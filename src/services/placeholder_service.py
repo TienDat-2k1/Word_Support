@@ -15,14 +15,20 @@ from src.utils.text_utils import fold
 _SYSTEM = {"today": "date", "longday": "longday", "day": "day", "month": "month", "year": "year",
            "longtime": "longtime"}
 SYSTEM_FIELDS = frozenset(_SYSTEM)
+PLACEHOLDER_OPEN = "<<"
+PLACEHOLDER_CLOSE = ">>"
+_OPEN_CHAR, _CLOSE_CHAR = PLACEHOLDER_OPEN[0], PLACEHOLDER_CLOSE[0]
+_DELIMITER_CHARS = _OPEN_CHAR + _CLOSE_CHAR
+_TAG_WIDTH = len(PLACEHOLDER_OPEN)
 _QUOTED = r'"(?:[^"\\]|\\.)*"'
-_BRACES = re.compile(r'\(\s*@?\s*' + _QUOTED + r'|\{+|\}+')
-_BRACE_RUN = re.compile(r"\{+|\}+")
+_DELIMITER_RUN = re.compile("|".join(
+    re.escape(mark) + re.escape(mark[0]) + "*" for mark in (PLACEHOLDER_OPEN, PLACEHOLDER_CLOSE)
+))
+_TOKENS = re.compile(r'\(\s*@?\s*' + _QUOTED + "|" + _DELIMITER_RUN.pattern)
 _PIPE = re.compile(_QUOTED + r"|\|")
 _CALL = re.compile(r"([^()]+)\((.*)\)", re.DOTALL)
 _INVALID_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
 _TEXT_BOUNDARY = re.compile(r"[:;!?…\n\t]|\.(?=\s)")
-_INNER_TAG = re.compile(r"\{\{([^{}]+)\}\}")
 _OFFSET = re.compile(r"([0-9]+)\s*([a-zA-Z]*)")
 _BAD_OFFSET = re.compile(r"\+|\s-\s*|-\s*(?:[0-9]|$)")
 _SYSTEM_PREFIX = re.compile(r"(today|longday|day|month|year|longtime)\s*[+-]", re.IGNORECASE)
@@ -190,7 +196,9 @@ def parse_expression(body, declared=()):
 def _parse_expression(body, literal, declared_base):
     source, *names = _split_formatters(body)
     if not source:
-        raise PlaceholderError("Placeholder thiếu tên trường.", _suggest(""))
+        raise PlaceholderError("Tên trường không được để trống.", _suggest(""))
+    if _INVALID_XML.search(source) or any(char in source for char in "{}\r\n"):
+        raise PlaceholderError("Tên trường chứa ký tự không hợp lệ.")
     record, source = split_record(source, strict=True)
     offset, unit = None, "d"
     if not literal:
@@ -236,7 +244,8 @@ def _parse_expression(body, literal, declared_base):
             raise PlaceholderError(f"Tham số của {key}: {exc}",
                                    _suggest(" | ".join([source_text(body), *fixed])), category="formatter") from None
         if formatter.date_parts and system in ("day", "month", "year") and offset is None:
-            raise PlaceholderError(f"Dùng {{{{today|{fold(name)}}}}} hoặc {{{{{system}}}}}.", _suggest(system))
+            alternative = make_tag("today|" + fold(name))
+            raise PlaceholderError(f"Dùng {alternative} hoặc {make_tag(system)}.", _suggest(system))
         typed = formatter.date_parts or formatter.value_type != "text"
         if typed:
             date_source = (system and system != "longtime") or offset is not None
@@ -366,40 +375,59 @@ class VariableResolver:
         return "" if is_blank(value) else str(value)
 
 
-def _brace_pairs(tokens):
+def _delimiter_pairs(tokens):
     """Ghép các cụm ngoặc, giữ ngoặc đóng chung của các thẻ lồng nhau."""
     openings, pairs = [], {}
     for index, token in enumerate(tokens):
-        if token[0][0] == "{":
+        if token[0][0] == _OPEN_CHAR:
             openings.append(index)
             continue
         start, end = token.span()
         while openings and start < end:
             opening = openings.pop()
-            width = min(2, len(tokens[opening][0]))
-            stop = min(start + width, end) if openings else end
+            stop = min(start + _TAG_WIDTH, end) if openings else end
             pairs[opening] = (index, start, stop)
             start = stop
     return pairs
 
 
-def _brace_tokens(text):
+def _delimiter_tokens(text):
+    if '"' not in text:
+        yield from _DELIMITER_RUN.finditer(text)
+        return
     depth = 0
-    for token in _BRACES.finditer(text):
-        if token[0][0] in "{}":
+    for token in _TOKENS.finditer(text):
+        if token[0][0] in _DELIMITER_CHARS:
             candidates = (token,)
         elif depth == 0:
-            candidates = _BRACE_RUN.finditer(text, token.start(), token.end())
+            candidates = _DELIMITER_RUN.finditer(text, token.start(), token.end())
         else:
             continue
         for candidate in candidates:
-            depth = depth + 1 if candidate[0][0] == "{" else max(0, depth - 1)
+            depth = depth + 1 if candidate[0][0] == _OPEN_CHAR else max(0, depth - 1)
             yield candidate
 
 
+def has_tag_char(text):
+    """Kiểm tra nhanh cả ký tự đứng riêng ở ranh giới giữa các Word run."""
+    return _OPEN_CHAR in text or _CLOSE_CHAR in text
+
+
+def has_tag_delimiter(text):
+    return PLACEHOLDER_OPEN in text or PLACEHOLDER_CLOSE in text
+
+
+def make_tag(body):
+    return PLACEHOLDER_OPEN + body + PLACEHOLDER_CLOSE
+
+
+def tag_body(raw):
+    tag = next(scan_tags(raw), None)
+    return tag[3] if tag and tag[:2] == (0, len(raw)) and not tag[4] else ""
+
+
 def _suggest(body):
-    field = body.strip()
-    return "{{" + field + "}}" if field else "{{tên trường}}"
+    return make_tag(body.strip() or "tên trường")
 
 
 def _correct_source(body, source):
@@ -409,49 +437,50 @@ def _correct_source(body, source):
 
 def scan_tags(text):
     """Trả về nội dung, tên thẻ thô hoặc lỗi và đề xuất theo thứ tự trong đoạn."""
-    tokens = list(_brace_tokens(text))
-    pairs = _brace_pairs(tokens)
+    if not has_tag_delimiter(text):
+        return
+    tokens = list(_delimiter_tokens(text))
+    pairs = _delimiter_pairs(tokens)
     index = boundary = 0
     while index < len(tokens):
         token = tokens[index]
         start, end = token.span()
-        width = end - start
         pair = pairs.get(index)
         if pair is not None:
             close_index, close_start, close_end = pair
-            close_width = close_end - close_start
             body = text[end:close_start]
             raw = text[start:close_end]
-            if width == close_width == 1:
-                index += 1
-                continue
-            nested = close_index > index + 1
-            if nested:
-                inner = _INNER_TAG.search(body)
-                suggestion = _suggest(inner[1] if inner else body.replace("{", "").replace("}", ""))
+            if close_index > index + 1:
+                inner = next((text[tokens[i].end():pairs[i][1]]
+                              for i in range(index + 1, close_index)
+                              if i in pairs and pairs[i][0] == i + 1
+                              and tokens[i][0] == PLACEHOLDER_OPEN
+                              and pairs[i][2] - pairs[i][1] == _TAG_WIDTH), "")
+                suggestion = _suggest(inner) if inner.strip() else ""
                 yield start, close_end, raw, "", "Placeholder lồng nhau sai cú pháp.", suggestion
-            elif width > 2 or close_width > 2:
+            elif end - start > _TAG_WIDTH or close_end - close_start > _TAG_WIDTH:
                 yield start, close_end, raw, "", "Thừa dấu ngoặc.", _suggest(body)
-            elif width == 1 or close_width == 1:
-                side = "mở" if width == 1 else "đóng"
-                yield start, close_end, raw, "", f"Thiếu một dấu ngoặc {side}.", _suggest(body)
             elif not body.strip():
-                yield start, close_end, raw, "", "Placeholder rỗng, thiếu tên trường.", _suggest("")
+                yield start, close_end, raw, "", "Tên trường không được để trống.", _suggest("")
             else:
                 yield start, close_end, raw, body, "", ""
             index = close_index + 1
             boundary = close_end
             continue
-        if width >= 2:
-            if token[0][0] == "{":
-                stop = tokens[index + 1].start() if index + 1 < len(tokens) else len(text)
-                body = text[end:stop].rstrip()
-                yield start, end + len(body), text[start:end] + body, "", "Thiếu dấu đóng }} hoặc thẻ bị ngắt.", _suggest(body)
-                boundary = stop
-            else:
-                body = _TEXT_BOUNDARY.split(text[boundary:start])[-1].strip()
-                yield start - len(body), end, body + token[0], "", "Thiếu dấu mở {{ hoặc thẻ bị ngắt.", _suggest(body)
-                boundary = end
+        if token[0][0] == _OPEN_CHAR:
+            stop = tokens[index + 1].start() if index + 1 < len(tokens) else len(text)
+            body = text[end:stop].rstrip()
+            yield (start, end + len(body), text[start:end] + body, "",
+                   f"Thiếu ký hiệu đóng {PLACEHOLDER_CLOSE} tại vị trí {start + 1}. Thẻ có thể bị ngắt.",
+                   _suggest(body.removesuffix(_CLOSE_CHAR)))
+            boundary = stop
+        else:
+            body = _TEXT_BOUNDARY.split(text[boundary:start])[-1].lstrip()
+            first = start - len(body)
+            yield (first, end, text[first:end], "",
+                   f"Thiếu ký hiệu mở {PLACEHOLDER_OPEN} tại vị trí {start + 1}. Thẻ có thể bị ngắt.",
+                   _suggest(body.removeprefix(_OPEN_CHAR)))
+            boundary = end
         index += 1
 
 

@@ -4,7 +4,7 @@
 
 [Kiểm toán Edit Mode, kiểm thử gián đoạn và kết quả gói QA](KIEM-TOAN-EDIT-MODE.md)
 
-Template Studio chuẩn hóa DOCX trên máy. Ứng dụng đọc vùng điền trong văn bản Word, dùng cú pháp placeholder và formatter của Word Support, rồi lưu một mẫu mới để dùng với **Xuất Word**.
+Template Studio chuẩn hóa DOCX trên máy. Ứng dụng đọc vùng điền trong văn bản Word, chèn thẻ như `<<Họ và tên | upper>>` và lưu tệp để dùng với **Xuất Word**. Khi chỉnh sửa hoặc sao chép thẻ, Studio dùng cú pháp `<< >>`. [Hướng dẫn cú pháp](../PLACEHOLDERS.md)
 
 ![Tìm trường và tìm trong tài liệu Template Studio](Studio-cap-nhat.png)
 

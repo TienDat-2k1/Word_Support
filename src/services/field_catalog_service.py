@@ -8,7 +8,8 @@ from io import BytesIO
 from pathlib import Path
 
 from src.services.formatter_registry import FORMATTERS
-from src.services.placeholder_service import PlaceholderError, parse_expression, scan_tags, split_record
+from src.services.placeholder_legacy import has_document_delimiter, scan_document_tags
+from src.services.placeholder_service import PlaceholderError, parse_expression, split_record
 from src.utils.date_utils import is_date_field
 from src.utils.file_utils import read_office_bytes, validate_office_archive
 from src.utils.text_utils import fold
@@ -78,7 +79,7 @@ def _table_lines(table, group):
                     continue
                 seen.add(cell._tc)
                 for paragraph in cell.paragraphs:
-                    if "{{" in paragraph.text or "}}" in paragraph.text:
+                    if has_document_delimiter(paragraph.text):
                         yield paragraph.text, group, ""
 
 
@@ -120,8 +121,8 @@ def parse_catalog(document, filename=FIELD_CATALOG_NAME):
             issues.append(f"Kiểu dữ liệu chưa hỗ trợ cho {raw}: {kind}")
             fatal = True
         candidates = []
-        if "{" in raw or "}" in raw:
-            for _, _, tag, body, error, _ in scan_tags(raw):
+        if has_document_delimiter(raw):
+            for _, _, tag, body, error, _ in scan_document_tags(raw):
                 try:
                     if error:
                         raise PlaceholderError(error)

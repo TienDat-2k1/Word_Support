@@ -181,7 +181,7 @@ class ImportTests(unittest.TestCase):
         raw = build_records(read_table(path), ["Mã hồ sơ", "Ghi chú"])
         self.assertEqual(raw.records[0]["values"]["Mã hồ sơ"], "7")
         document = Document()
-        document.add_paragraph("{{Mã hồ sơ}} {{Ghi chú}}")
+        document.add_paragraph("<<Mã hồ sơ>> <<Ghi chú>>")
         document.save(self.root / "Mẫu.docx")
         with (patch("src.ui_pyside.window.Store", return_value=store),
               patch("src.services.template_service.TEMPLATE_DIR", self.root)):

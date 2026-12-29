@@ -64,6 +64,21 @@ def _check_cancel(window, app):
         raise AssertionError("Yêu cầu hủy phải kết thúc tác vụ chuẩn bị.")
 
 
+def _check_configuration_menu(window):
+    menu_actions = {action.text(): action.menu().actions() for action in window.menuBar().actions()}
+    designer_labels = {"Cấu hình trường nhập…", "Thiết kế trường nhập của mẫu…",
+                       "Thiết kế giao diện nhập liệu…"}
+    matches = [(menu, action) for menu, actions in menu_actions.items()
+               for action in actions if action.text() in designer_labels]
+    (menu, designer), = matches
+    assert menu == "Hồ sơ" and designer.text() == "Cấu hình trường nhập…"
+    assert not any("Chuyển đổi cú pháp placeholder" in action.text() for action in menu_actions["Biểu mẫu"])
+    with patch("src.ui_pyside.form_designer.FormDesigner") as dialog:
+        designer.trigger()
+        dialog.assert_called_once_with(window, "", None)
+        dialog.return_value.exec.assert_called_once_with()
+
+
 def _check_doc_conversion_progress(window, app, work, doc):
     from src.services.template_import_service import add_template_batch
     from src.ui_pyside.progress import ProgressDialog
@@ -404,7 +419,7 @@ def _check_nested_template_validation(window, app, templates, doc, output):
     (templates / branch).mkdir(parents=True)
     doc.save(templates / deep)
     broken = Document()
-    broken.add_paragraph("Mốc: {{thời gian}")
+    broken.add_paragraph("Mốc: <<thời gian>")
     broken.save(templates / bad)
     with patch("src.ui_pyside.window.validate_templates", side_effect=TaskCancelled):
         window.refresh_templates()
@@ -434,8 +449,8 @@ def _check_nested_template_validation(window, app, templates, doc, output):
 
     def inspect_details(dialog):
         opened_dialogs.append(dialog)
-        assert bad in dialog.message and "{{thời gian}" in dialog.message and "Mốc:" in dialog.message
-        assert "Nội dung, đoạn 1" in dialog.message and "{{thời gian}}" in dialog.message
+        assert bad in dialog.message and "<<thời gian>" in dialog.message and "Mốc:" in dialog.message
+        assert "Nội dung, đoạn 1" in dialog.message and "<<thời gian>>" in dialog.message
         buttons = {button.text(): button for button in dialog.findChildren(QPushButton)}
         buttons["Sao chép"].click()
         assert app.clipboard().text() == dialog.message
@@ -583,12 +598,12 @@ def _check_field_order(window, app, templates):
     first = "Thứ tự 1.docx"
     second = "Thứ tự 2.docx"
     doc = Document()
-    doc.add_paragraph("{{Ghi chú}} {{Mã Z}}")
-    doc.add_table(rows=1, cols=1).cell(0, 0).text = "{{Ngày sinh}} {{Giờ}} {{Phút}}"
-    doc.add_paragraph("{{Mã A}} {{Ngày sinh}}")
+    doc.add_paragraph("<<Ghi chú>> <<Mã Z>>")
+    doc.add_table(rows=1, cols=1).cell(0, 0).text = "<<Ngày sinh>> <<Giờ>> <<Phút>>"
+    doc.add_paragraph("<<Mã A>> <<Ngày sinh>>")
     doc.save(templates / first)
     doc = Document()
-    doc.add_paragraph("{{Mã A}} {{Số hồ sơ}} {{Mã mới rất dài cần toàn bộ chiều rộng của cột nhập liệu}}")
+    doc.add_paragraph("<<Mã A>> <<Số hồ sơ>> <<Mã mới rất dài cần toàn bộ chiều rộng của cột nhập liệu>>")
     doc.save(templates / second)
     old_selection = window.selected_templates()
     draft = dict(window.draft_values)
@@ -1092,7 +1107,7 @@ def _check_field_catalog(window, templates):
 
     first, second = "Z trường danh mục", "A trường sau"
     catalog = Document()
-    catalog.add_paragraph(f"{{{{{first}}}}} {{{{{second}}}}} {{{{today}}}}")
+    catalog.add_paragraph(f"<<{first}>> <<{second}>> <<today>>")
     catalog.save(templates / FIELD_CATALOG_NAME)
     window.refresh_templates()
     assert FIELD_CATALOG_NAME not in window.template_items
@@ -1335,8 +1350,8 @@ def main():
         original = json.dumps(data, ensure_ascii=False).encode("utf-8")
         legacy.write_bytes(original)
         doc = Document()
-        doc.add_paragraph("Họ và tên {{Họ và tên}}")
-        doc.add_paragraph("Mã {{Mã riêng}}")
+        doc.add_paragraph("Họ và tên <<Họ và tên>>")
+        doc.add_paragraph("Mã <<Mã riêng>>")
         doc.save(str(templates / "Mẫu.docx"))
         with patch.dict(os.environ, WORD_SUPPORT_HOME=str(work)):
             from src.services.storage_service import Store
@@ -1369,6 +1384,7 @@ def main():
             assert not resets
             window.show()
             window.refresh_templates()
+            _check_configuration_menu(window)
             preflight_patch = patch.object(BatchPreflightDialog, "exec", accept_preflight)
             preflight_patch.start()
             try:

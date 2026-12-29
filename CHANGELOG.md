@@ -1,5 +1,16 @@
 # Ghi chú phát hành Word Support
 
+## 2.0.1
+
+- Bỏ công cụ chuyển đổi cú pháp placeholder. Kiểm tra biểu mẫu tiếp tục báo vị trí thẻ cũ để người dùng sửa.
+- Gộp các mục mở Form Designer trên thanh menu vào **Hồ sơ → Cấu hình trường nhập…**.
+
+## 2.0.0
+
+- Dùng `<<Tên trường | formatter>>` trong Field Registry, Template Studio, kiểm tra biểu mẫu và xuất Word. Thẻ ngoặc nhọn trong mẫu được báo tại vị trí cần chuyển đổi.
+- Chọn **Biểu mẫu → Chuyển đổi cú pháp placeholder…** để xem trước, sao lưu và chuyển các thẻ hợp lệ trong DOCX. Bản cập nhật ứng dụng dùng chung đường dẫn kho hiện có qua `--workspace`.
+- Giữ mã trường, alias, cấu hình Form Designer và kết quả formatter khi chuyển đổi. Gói cài mới có danh mục trường dạng DOCX ở ngoài EXE.
+
 ## 1.9.2
 
 - Dùng `Templates/Các trường.docx` làm danh mục chuẩn. Kho chỉ có `Fields.docx` vẫn đồng bộ được. Đồng bộ bỏ qua các dòng trống trong bảng khai báo và giữ bản đang dùng khi tệp nguồn tạm thời bị lỗi.

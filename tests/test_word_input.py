@@ -119,7 +119,7 @@ class WordInputTests(unittest.TestCase):
         output = self.root / "saved.docx"
         report = save_template(snapshot, create_edits(field, candidate), (), output)
         self.assertEqual(report.fields, ("Họ và tên",))
-        self.assertEqual(Document(output).paragraphs[0].text, "Họ tên: {{Họ và tên | upper}}")
+        self.assertEqual(Document(output).paragraphs[0].text, "Họ tên: <<Họ và tên | upper>>")
         return output
 
     def test_doc_and_rtf_use_verified_copy_once_and_discard_intermediate(self):

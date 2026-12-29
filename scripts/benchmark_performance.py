@@ -62,10 +62,10 @@ def benchmark_word_merge():
         multi = "record_bindings" in signature(export_batch).parameters
         cases = ("single", "flat", "multi") if multi else ("single", "flat")
         texts = {
-            "single": "{{Họ và tên | upper}} · {{Ngày sinh | longday}}",
-            "flat": "{{Người A | upper}} · {{Sinh A | longday}} · {{Người B | upper}} · {{Sinh B | longday}}",
-            "multi": ("{{record1.Họ và tên | upper}} · {{record1.Ngày sinh | longday}} · "
-                      "{{record2.Họ và tên | upper}} · {{record2.Ngày sinh | longday}}"),
+            "single": "<<Họ và tên | upper>> · <<Ngày sinh | longday>>",
+            "flat": "<<Người A | upper>> · <<Sinh A | longday>> · <<Người B | upper>> · <<Sinh B | longday>>",
+            "multi": ("<<record1.Họ và tên | upper>> · <<record1.Ngày sinh | longday>> · "
+                      "<<record2.Họ và tên | upper>> · <<record2.Ngày sinh | longday>>"),
         }
         values = {"Họ và tên": "Nguyễn Minh An", "Ngày sinh": "05/03/2001", "Người A": "Nguyễn Minh An",
                   "Sinh A": "05/03/2001", "Người B": "Trần Mai Bình", "Sinh B": "15/08/1998"}
@@ -120,7 +120,7 @@ def benchmark_studio_dense():
         source = tpl_path(name)
         source.parent.mkdir()
         document = Document()
-        document.add_paragraph(" | ".join(["{{record1.CCCD}} Vùng thử"] * 2000))
+        document.add_paragraph(" | ".join(["<<record1.CCCD>> Vùng thử"] * 2000))
         document.save(source)
         snapshot = analyze(source)
         index = WordSearchIndex(snapshot)
@@ -218,7 +218,7 @@ def main():
             doc.add_paragraph(f"Đoạn tổng hợp số {index}.")
         cells = doc.add_table(rows=12, cols=4)
         for cell in cells.column_cells(0):
-            cell.text = "{{Trường 0}}"
+            cell.text = "<<Trường 0>>"
         names = [f"Mẫu {i:02d}.docx" for i in range(38)]
         doc.save(templates / names[0])
         for name in names[1:]:

@@ -494,7 +494,7 @@ class MainWindow(QMainWindow):
         export_button.setIcon(icon("word", "#FFFFFF"))
         records.addAction(self.completion_action)
         records.addAction(self._action("Xóa hồ sơ", self.delete_record))
-        records.addAction(self._action("Cấu hình trường nhập…", self._configure_profile_fields))
+        records.addAction(self._action("Cấu hình trường nhập…", self._open_form_designer))
         records.addAction(self._action("Tạo tệp Excel mẫu…", self._make_sample))
         update_excel = self._action("Xuất cập nhật Excel…", self._export_xlsx, glyph="excel", color="#15803D")
         records.addAction(update_excel)
@@ -517,7 +517,6 @@ class MainWindow(QMainWindow):
             ("Chuyển nhóm…", lambda: template_actions.move_template(self, self._current_template())),
             ("Kiểm tra biểu mẫu đang chọn…", lambda: template_actions.check_templates(self)),
             ("Kiểm tra toàn bộ biểu mẫu…", lambda: template_actions.check_templates(self, all_templates=True)),
-            ("Thiết kế trường nhập của mẫu…", self._configure_template_form),
             ("Cú pháp và định dạng placeholder…", self._show_formatter_help),
             ("Mở thư mục chứa mẫu", lambda: template_actions.open_template_folder(self, self._current_template())),
             ("Mở thư mục biểu mẫu", lambda: template_actions.open_template_folder(self)),
@@ -547,7 +546,6 @@ class MainWindow(QMainWindow):
         data.addAction(self._action("Tạo bản sao lưu…", self._save_backup))
         data.addAction(self._action("Khôi phục từ bản sao…", self._restore_backup))
         data.addAction(self._action("Danh mục trường…", self._show_field_registry))
-        data.addAction(self._action("Thiết kế giao diện nhập liệu…", self._configure_profile_fields))
 
         appearance = self.menuBar().addMenu("Giao diện")
         self.profile_details_action = QAction("Hiện chi tiết hồ sơ", self, checkable=True)
@@ -590,13 +588,14 @@ class MainWindow(QMainWindow):
 
     def _show_formatter_help(self):
         from src.services.formatter_registry import FORMATTERS
+        from src.services.placeholder_service import make_tag
 
         groups = ("Ngày tháng", "Số và tiền", "Thời gian", "Văn bản")
-        lines = ["{{Trường [phép tính] | định dạng 1 | định dạng 2}}",
-                 "{{today +7d | longday | capitalize}}",
-                 "{{Ngày tiếp nhận +1m | longday}}",
-                 "{{Họ và tên | trim | title}}",
-                 "Đơn vị d, w, m, y dùng cho ngày, tuần, tháng, năm. Mặc định là d."]
+        lines = [make_tag(body) for body in ("Trường [phép tính] | định dạng 1 | định dạng 2",
+                                            "today +7d | longday | capitalize",
+                                            "Ngày tiếp nhận +1m | longday",
+                                            "Họ và tên | trim | title")]
+        lines.append("Đơn vị d, w, m, y dùng cho ngày, tuần, tháng, năm. Mặc định là d.")
         for kind, group in zip(("date", "number", "time", "text"), groups, strict=True):
             lines.extend(("", group))
             lines.extend(f"{name}    →    {formatter.example}"
@@ -959,15 +958,6 @@ class MainWindow(QMainWindow):
         self._render_fields()
         self._update_template_statuses(self.template_completion)
         self.field_registry_changed.emit()
-
-    def _configure_profile_fields(self):
-        self._open_form_designer()
-
-    def _configure_template_form(self):
-        if name := self._current_template():
-            self._open_form_designer(name)
-        else:
-            QMessageBox.information(self, "Cấu hình trường nhập", "Chọn một biểu mẫu Word trong danh sách.")
 
     def _open_form_designer(self, template_name="", report=None, parent=None):
         from src.ui_pyside.form_designer import FormDesigner

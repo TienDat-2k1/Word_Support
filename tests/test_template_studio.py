@@ -70,7 +70,7 @@ def demo_document(path, *, existing=True):
     table.cell(1, 0).text = "Nơi tạm trú"
     table.cell(1, 2).text = "Địa chỉ để trống"
     doc.add_paragraph("Nghề nghiệp: đã xác minh")
-    doc.add_paragraph("Mã biểu mẫu: {{Mã mẫu | upper}}" if existing else "Mã biểu mẫu: MINH HỌA")
+    doc.add_paragraph("Mã biểu mẫu: <<Mã mẫu | upper>>" if existing else "Mã biểu mẫu: MINH HỌA")
     doc.add_paragraph("[record1] – Người thứ nhất", style="Heading 2")
     doc.add_paragraph("Họ và tên:     ")
     doc.add_paragraph("[record2] – Người thứ hai", style="Heading 2")
@@ -259,7 +259,7 @@ class TemplateStudioTests(unittest.TestCase):
 
         doc = Document()
         section = doc.sections[0]
-        section.header.paragraphs[0].text = "Tiêu đề {{Mẫu | upper}}"
+        section.header.paragraphs[0].text = "Tiêu đề <<Mẫu | upper>>"
         section.footer.paragraphs[0].text = "Chân trang"
         paragraph = doc.add_paragraph()
         paragraph.alignment = WD_ALIGN_PARAGRAPH.RIGHT
@@ -272,7 +272,7 @@ class TemplateStudioTests(unittest.TestCase):
         paragraph.add_run("Văn A, giữ nguyên").underline = True
         table = doc.add_table(rows=1, cols=2)
         cell = table.cell(0, 0).merge(table.cell(0, 1))
-        cell.text = "Nguyễn\tVăn A + {{Nguyễn Văn A | upper}}"
+        cell.text = "Nguyễn\tVăn A + <<Nguyễn Văn A | upper>>"
         doc.add_page_break()
         doc.add_picture(BytesIO(b64decode(
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jKScAAAAASUVORK5CYII="
@@ -303,7 +303,7 @@ class TemplateStudioTests(unittest.TestCase):
         self.assertEqual(self.source.read_bytes(), payload)
         with patch.object(template_studio_document, "_set_text", wraps=write_text) as write:
             prepared = prepare_template(snapshot, edits, ())
-        tag = "{{record1.Họ và tên | upper}}"
+        tag = "<<record1.Họ và tên | upper>>"
         combined = f"🌿 {tag} — Nguyễn Văn A — {tag} / "
         writes_to_first_run = [call.args[1] for call in write.call_args_list if call.args[1].startswith("🌿 ")]
         self.assertEqual(writes_to_first_run, [combined])
@@ -313,7 +313,7 @@ class TemplateStudioTests(unittest.TestCase):
         for prior_run, current_run in zip(before.paragraphs[0].runs, actual.paragraphs[0].runs):
             self.assertEqual(prior_run._r.rPr.xml, current_run._r.rPr.xml)
         self.assertEqual(actual.paragraphs[0].alignment, WD_ALIGN_PARAGRAPH.RIGHT)
-        self.assertEqual(actual.tables[0].cell(0, 0).text, "{{X}} + {{Nguyễn Văn A | upper}}")
+        self.assertEqual(actual.tables[0].cell(0, 0).text, "<<X>> + <<Nguyễn Văn A | upper>>")
         for prior, current in zip(before.paragraphs[1:], actual.paragraphs[1:]):
             self.assertEqual(prior._p.xml, current._p.xml)
         self.assertEqual(set(prepared.report.scoped_fields),
@@ -332,7 +332,7 @@ class TemplateStudioTests(unittest.TestCase):
         self.assertEqual([field.source for field in fields],
                          ["Họ và tên", "Ngày sinh", "record2.CCCD", "record2.Phí", "record2.Số tiền"])
         self.assertEqual(len(issues), 3)
-        self.assertEqual(fields[3].placeholder(), '{{record2.Phí | default("chưa | rõ")}}')
+        self.assertEqual(fields[3].placeholder(), '<<record2.Phí | default("chưa | rõ")>>')
         self.assertTrue(parse_fields("[record0]")[1])
 
     def test_quality_boundaries_ranges_and_empty_content(self):
@@ -377,18 +377,18 @@ class TemplateStudioTests(unittest.TestCase):
                              ["word/document.xml"])
         doc = Document(self.target)
         paragraph = doc.paragraphs[2]
-        self.assertEqual(paragraph.text, "Họ tên: {{Họ và tên | upper}} Giới tính: {{Giới tính}}")
+        self.assertEqual(paragraph.text, "Họ tên: <<Họ và tên | upper>> Giới tính: <<Giới tính>>")
         self.assertTrue(paragraph.runs[0].bold)
         self.assertEqual(paragraph.runs[2].style.name, "Vùng nhập")
         self.assertTrue(paragraph.runs[2].italic)
         self.assertEqual(paragraph.runs[2].font.color.rgb, RGBColor(18, 90, 130))
         self.assertTrue(paragraph.runs[3].underline)
-        self.assertEqual(doc.paragraphs[3].text, "Sinh {{Ngày sinh | longday}}")
+        self.assertEqual(doc.paragraphs[3].text, "Sinh <<Ngày sinh | longday>>")
         self.assertEqual(doc.paragraphs[4].paragraph_format.tab_stops[0].leader, WD_TAB_LEADER.DOTS)
         self.assertEqual(doc.tables[0].cell(0, 0).text, "Nơi thường trú")
-        self.assertEqual(doc.tables[0].cell(0, 2).text, "{{Nơi thường trú}}")
+        self.assertEqual(doc.tables[0].cell(0, 2).text, "<<Nơi thường trú>>")
         self.assertEqual(doc.tables[0].cell(1, 1).text, "")
-        self.assertEqual(doc.paragraphs[6].text, "Mã biểu mẫu: {{Mã mẫu | upper}}")
+        self.assertEqual(doc.paragraphs[6].text, "Mã biểu mẫu: <<Mã mẫu | upper>>")
         self.assertEqual(len(doc.sections), 2)
         values = {"Họ và tên": "Nguyễn Minh An", "Ngày sinh": "05/03/2001", "Giới tính": "Nam",
                   "CCCD": "000000000001", "Nơi thường trú": "Địa chỉ minh họa", "Mã mẫu": "demo"}
@@ -469,23 +469,23 @@ class TemplateStudioTests(unittest.TestCase):
         save_template(snapshot, edits, (), self.target)
         saved = Document(self.target).paragraphs[0]
         self.assertTrue(saved.runs[1].bold)
-        self.assertEqual(saved.runs[1].text, "{{record1.Họ và tên}}")
+        self.assertEqual(saved.runs[1].text, "<<record1.Họ và tên>>")
         self.assertTrue(saved.runs[2].italic)
         self.assertEqual([item.get(qn("w:type")) for item in saved._p.iter(qn("w:br"))],
                          [None, "page", None, None])
         self.assertEqual(len(list(saved._p.iter(qn("w:cr")))), 1)
-        self.assertIn("{{record2.Ngày sinh | longday}}", saved.text)
+        self.assertIn("<<record2.Ngày sinh | longday>>", saved.text)
         ambiguous = self._simple("Họ và tên: ....")
         suggestions = find_candidates(ambiguous, fields)
         self.assertEqual([suggestions[field][0].confidence for field in (fields[0], fields[2], fields[4], fields[5])],
                          [1, 1, 1, 1])
-        old = self._simple("{{Thiếu dấu\n{{record2.Họ và tên}}")
-        intact, = (item for item in existing_occurrences(old, ()).values() if item.raw == "{{record2.Họ và tên}}")
+        old = self._simple("<<Thiếu dấu\n<<record2.Họ và tên>>")
+        intact, = (item for item in existing_occurrences(old, ()).values() if item.raw == "<<record2.Họ và tên>>")
         self.assertTrue(intact.editable)
         self.assertFalse(intact.message)
 
     def test_manual_existing_and_split_date(self):
-        snapshot = self._simple("Sinh ngày .... tháng .... năm ........", "ABC {{Tên | lower}}")
+        snapshot = self._simple("Sinh ngày .... tháng .... năm ........", "ABC <<Tên | lower>>")
         field, = self._parse("- Ngày sinh")
         candidate, = find_candidates(snapshot, (field,))[field]
         edits = create_edits(field, candidate, split_date=True)
@@ -494,8 +494,8 @@ class TemplateStudioTests(unittest.TestCase):
         save_template(snapshot, edits, (), self.target)
         document = Document(self.target)
         self.assertEqual(document.paragraphs[0].text,
-                         "Sinh ngày {{Ngày sinh | day}} tháng {{Ngày sinh | month}} năm {{Ngày sinh | year}}")
-        self.assertEqual(document.paragraphs[1].text, "ABC {{Tên | upper}}")
+                         "Sinh ngày <<Ngày sinh | day>> tháng <<Ngày sinh | month>> năm <<Ngày sinh | year>>")
+        self.assertEqual(document.paragraphs[1].text, "ABC <<Tên | upper>>")
 
     def test_inline_filled_values_roles_and_system_date_are_reviewable(self):
         snapshot = self._simple(
@@ -516,9 +516,9 @@ class TemplateStudioTests(unittest.TestCase):
             span, = candidate.spans
             self.assertEqual(snapshot.locations[span.paragraph].text[span.start:span.end], text)
         year, = matches[fields[5]]
-        self.assertEqual(create_edits(fields[5], year)[0].value, "{{Ngày sinh | year}}")
+        self.assertEqual(create_edits(fields[5], year)[0].value, "<<Ngày sinh | year>>")
         cccd, = matches[fields[-1]]
-        self.assertEqual(create_edits(fields[-1], cccd)[0].value, "{{CCCD}}")
+        self.assertEqual(create_edits(fields[-1], cccd)[0].value, "<<CCCD>>")
         match, = search_word(snapshot, "noi   thuong tru")
         self.assertEqual(snapshot.locations[match.paragraph].text[match.start:match.end], "nơi thường trú")
 
@@ -543,14 +543,14 @@ class TemplateStudioTests(unittest.TestCase):
             dialog.field_input.setPlainText("- Họ và tên")
             dialog.analyze_fields()
             dialog.confirm()
-            self.assertIn("{{Họ và tên}}", dialog.preview.toPlainText())
+            self.assertIn("<<Họ và tên>>", dialog.preview.toPlainText())
             dialog.search.setText("noi thuong tru")
             self.assertIsNone(dialog.selected_field())
             dialog.field_input.setPlainText("- Nơi thường trú\n- Họ và tên\n- Lỗi | no_such_formatter")
             dialog.analyze_fields()
             self.assertEqual(len(dialog.issues), 1)
             self.assertEqual(dialog.selected_field().name, "Nơi thường trú")
-            self.assertIn("{{Họ và tên}}", dialog.preview.toPlainText())
+            self.assertIn("<<Họ và tên>>", dialog.preview.toPlainText())
             dialog.field_input.setPlainText("- Nơi thường trú\n- Họ và tên | upper\nmonth, year")
             dialog.analyze_fields(reload=True)
             self.assertFalse(dialog.issues)
@@ -568,9 +568,9 @@ class TemplateStudioTests(unittest.TestCase):
             dialog.results.setCurrentRow(1)
             self.assertEqual(dialog.formatter.currentText(), "upper")
             dialog.confirm()
-            self.assertIn("{{Họ và tên | upper}}", [edit.value for edit in dialog.edits()])
+            self.assertIn("<<Họ và tên | upper>>", [edit.value for edit in dialog.edits()])
             dialog.undo()
-            self.assertIn("{{Họ và tên}}", [edit.value for edit in dialog.edits()])
+            self.assertIn("<<Họ và tên>>", [edit.value for edit in dialog.edits()])
             app.processEvents()
 
     def test_record_fields_create_edit_and_export_with_shared_word_coordinates(self):
@@ -613,7 +613,7 @@ class TemplateStudioTests(unittest.TestCase):
             studio.manual_button.click()
             self.assertEqual(studio.positions.currentData().spans, (span,))
             studio.source.setCurrentText("record2")
-            self.assertEqual(studio.tag.text(), "{{record2.Họ và tên}}")
+            self.assertEqual(studio.tag.text(), "<<record2.Họ và tên>>")
             self.assertEqual(studio.positions.currentData().spans, (span,))
             studio.source.setCurrentText("record1")
             studio.confirm()
@@ -628,9 +628,9 @@ class TemplateStudioTests(unittest.TestCase):
             studio.manual_button.click()
             self.assertEqual(studio.confirm_button.text(), "Ánh xạ 3 vị trí")
             studio.confirm()
-            self.assertEqual(studio.preview.toPlainText().count("{{record2.Họ và tên}}"), 3)
+            self.assertEqual(studio.preview.toPlainText().count("<<record2.Họ và tên>>"), 3)
             studio.undo()
-            self.assertNotIn("{{record2.Họ và tên}}", studio.preview.toPlainText())
+            self.assertNotIn("<<record2.Họ và tên>>", studio.preview.toPlainText())
             studio.redo()
             studio.save()
             self.assertEqual(self.source.read_bytes(), before)
@@ -646,9 +646,9 @@ class TemplateStudioTests(unittest.TestCase):
             editor._choose_hits("all")
             editor.manual_button.click()
             editor.confirm()
-            self.assertEqual(editor.preview.toPlainText().count("{{record2.CCCD}}"), 2)
+            self.assertEqual(editor.preview.toPlainText().count("<<record2.CCCD>>"), 2)
             editor.undo()
-            self.assertNotIn("{{record2.CCCD}}", editor.preview.toPlainText())
+            self.assertNotIn("<<record2.CCCD>>", editor.preview.toPlainText())
             editor.redo()
             editor.save()
             reopened = analyze(self.target)
@@ -694,7 +694,7 @@ class TemplateStudioTests(unittest.TestCase):
             doc.add_paragraph("Nguyễn Văn A")
         table = doc.add_table(rows=1, cols=2)
         table.cell(0, 0).merge(table.cell(0, 1)).text = "Nguyễn Văn A"
-        doc.add_paragraph("{{Cán bộ}}")
+        doc.add_paragraph("<<Cán bộ>>")
         doc.add_paragraph("Thử thủ công")
         doc.save(self.source)
         original = self.source.read_bytes()
@@ -726,7 +726,7 @@ class TemplateStudioTests(unittest.TestCase):
             studio.confirm_button.click()
             self.assertEqual(len(studio.edits()), 10)
             self.assertEqual(len(studio.history), 1)
-            self.assertEqual(studio.preview.toPlainText().count("{{Cán bộ}}"), 11)
+            self.assertEqual(studio.preview.toPlainText().count("<<Cán bộ>>"), 11)
             studio.undo()
             self.assertFalse(studio.edits())
             self.assertEqual(studio.preview.toPlainText().count("Nguyễn Văn A"), 10)
@@ -751,7 +751,7 @@ class TemplateStudioTests(unittest.TestCase):
             studio.manual_button.click()
             studio.confirm_button.click()
             self.assertEqual(len(studio.edits()), 5)
-            self.assertEqual({edit.value for edit in studio.edits()}, {"{{Cán bộ}}"})
+            self.assertEqual({edit.value for edit in studio.edits()}, {"<<Cán bộ>>"})
             self.assertFalse(studio.redo_history)
 
             studio.results.setCurrentRow(1)
@@ -760,7 +760,7 @@ class TemplateStudioTests(unittest.TestCase):
             studio.manual_button.click()
             self.assertEqual(studio.confirm_button.text(), "Ánh xạ 1 vị trí")
             studio.confirm_button.click()
-            self.assertEqual(studio.edits()[-1].value, "{{Ghi chú}}")
+            self.assertEqual(studio.edits()[-1].value, "<<Ghi chú>>")
             both_groups = studio.edits()
             studio.undo()
             self.assertEqual(studio.edits(), both_groups[:-1])
@@ -774,10 +774,10 @@ class TemplateStudioTests(unittest.TestCase):
             self.assertEqual(studio.saved_name, self.target.name)
             self.assertEqual(self.source.read_bytes(), original)
             saved = Document(self.target)
-            self.assertEqual(saved.paragraphs[0].text, "🌿 {{Cán bộ}} / Nguyễn Văn A")
+            self.assertEqual(saved.paragraphs[0].text, "🌿 <<Cán bộ>> / Nguyễn Văn A")
             self.assertTrue(saved.paragraphs[0].runs[1].bold)
             self.assertTrue(saved.paragraphs[0].runs[-1].italic)
-            self.assertEqual(saved.tables[0].cell(0, 1).text, "{{Cán bộ}}")
+            self.assertEqual(saved.tables[0].cell(0, 1).text, "<<Cán bộ>>")
             self.assertEqual(saved.sections[0].header.paragraphs[0].text, "Tiêu đề giữ nguyên")
             studio.reject()
 
@@ -807,7 +807,7 @@ class TemplateStudioTests(unittest.TestCase):
             self.assertIn("Nguyễn Văn A", Document(self.target).paragraphs[0].text)
             editor.save()
             self.assertEqual(editor.saved_name, self.target.name)
-            self.assertEqual(Document(self.target).paragraphs[0].text, "🌿 {{Cán bộ}} / {{Cán bộ}}")
+            self.assertEqual(Document(self.target).paragraphs[0].text, "🌿 <<Cán bộ>> / <<Cán bộ>>")
             editor.reject()
             app.processEvents()
 
@@ -818,7 +818,7 @@ class TemplateStudioTests(unittest.TestCase):
         from src.ui_pyside.template_studio import TemplateStudioDialog
         from src.ui_pyside.window import MainWindow
 
-        self._simple("AAAAA / AAA", "{{AAA}}", "AAA")
+        self._simple("AAAAA / AAA", "<<AAA>>", "AAA")
         original = self.source.read_bytes()
         app = QApplication.instance() or QApplication([])
         with (patch("src.services.storage_service.DATA_FILE", self.root / "records.json"),
@@ -841,7 +841,7 @@ class TemplateStudioTests(unittest.TestCase):
             self.assertFalse(studio.edits())
             summary = review.call_args.args[2]
             self.assertIn("chồng lên một kết quả", summary)
-            self.assertIn("chồng lên thẻ {{AAA}}", summary)
+            self.assertIn("chồng lên thẻ <<AAA>>", summary)
             review.return_value = True
             replace = _WordParagraph.replace
             attempts = []
@@ -863,8 +863,8 @@ class TemplateStudioTests(unittest.TestCase):
             self.assertFalse(studio.history)
             self.assertEqual(self.source.read_bytes(), original)
             studio.confirm_button.click()
-            self.assertEqual(studio.preview.toPlainText().count("{{Cán bộ}}"), 3)
-            self.assertIn("{{AAA}}", studio.preview.toPlainText())
+            self.assertEqual(studio.preview.toPlainText().count("<<Cán bộ>>"), 3)
+            self.assertIn("<<AAA>>", studio.preview.toPlainText())
             studio.undo()
             studio._choose_hits("all")
             studio.manual_button.click()
@@ -917,18 +917,18 @@ class TemplateStudioTests(unittest.TestCase):
             studio.redo()
             studio.redo()
             studio.analyze_fields()
-            self.assertEqual(studio.preview.toPlainText().count("{{record1.Họ và tên}}"), 5)
-            self.assertEqual(studio.preview.toPlainText().count("{{record2.Họ và tên}}"), 5)
+            self.assertEqual(studio.preview.toPlainText().count("<<record1.Họ và tên>>"), 5)
+            self.assertEqual(studio.preview.toPlainText().count("<<record2.Họ và tên>>"), 5)
 
             studio.refresh_fields(("record1", "họ và tên"))
             studio.source.setCurrentText("record2")
             studio.confirm()
             studio.undo()
-            self.assertEqual(studio.preview.toPlainText().count("{{record1.Họ và tên}}"), 5)
+            self.assertEqual(studio.preview.toPlainText().count("<<record1.Họ và tên>>"), 5)
             studio.field_input.setPlainText("[record2]\nHọ và tên")
             studio.analyze_fields()
             studio.redo()
-            self.assertEqual(studio.preview.toPlainText().count("{{record2.Họ và tên}}"), 10)
+            self.assertEqual(studio.preview.toPlainText().count("<<record2.Họ và tên>>"), 10)
 
             self._simple("Người thứ nhất", *["Mẫu trùng"] * 10)
             self.assertTrue(studio.load_source(self.source))
@@ -940,7 +940,7 @@ class TemplateStudioTests(unittest.TestCase):
             studio._choose_hits("all")
             studio.manual_button.click()
             studio.confirm()
-            self.assertEqual(studio.preview.toPlainText().count("{{record1.Họ và tên}}"), 10)
+            self.assertEqual(studio.preview.toPlainText().count("<<record1.Họ và tên>>"), 10)
             studio.done(0)
             app.processEvents()
 
@@ -950,7 +950,7 @@ class TemplateStudioTests(unittest.TestCase):
         from src.ui_pyside.template_studio import TemplateStudioDialog
         from src.ui_pyside.window import MainWindow
 
-        self._simple("{{Cán bộ}} · {{record1.Họ và tên | upper}} · {{record2.Họ và tên}}")
+        self._simple("<<Cán bộ>> · <<record1.Họ và tên | upper>> · <<record2.Họ và tên>>")
         output = self.root / "trial.docx"
         before = self.source.read_bytes()
         app = QApplication.instance() or QApplication([])
@@ -993,8 +993,8 @@ class TemplateStudioTests(unittest.TestCase):
         self.assertIn("<!--ghi chú XML-->", Document(self.target).paragraphs[0]._p.xml)
 
     def test_placeholder_guard_preserves_all_overlap_boundaries(self):
-        snapshot = self._simple("A {{record1.CCCD}} B {{record2.CCCD}} C {{Thiếu dấu\n"
-                                "D record3.CCCD}} E {{record4.CCCD}}")
+        snapshot = self._simple("A <<record1.CCCD>> B <<record2.CCCD>> C <<Thiếu dấu\n"
+                                "D record3.CCCD>> E <<record4.CCCD>>")
         location = snapshot.locations[0]
         for start in range(len(location.text) + 1):
             for end in range(start, len(location.text) + 1):
@@ -1104,9 +1104,9 @@ class TemplateStudioTests(unittest.TestCase):
             dialog.field_input.setPlainText("- Họ và tên\n- Nghề nghiệp")
             dialog.analyze_fields()
             dialog.confirm()
-            self.assertIn("{{Họ và tên}}", dialog.preview.toPlainText())
+            self.assertIn("<<Họ và tên>>", dialog.preview.toPlainText())
             dialog.undo()
-            self.assertNotIn("{{Họ và tên}}", dialog.preview.toPlainText())
+            self.assertNotIn("<<Họ và tên>>", dialog.preview.toPlainText())
             dialog.confirm()
             dialog.results.setCurrentRow(1)
             dialog.view_mode.setCurrentIndex(0)
@@ -1119,7 +1119,7 @@ class TemplateStudioTests(unittest.TestCase):
             dialog.formatter.setCurrentText('default("Minh họa")')
             dialog.confirm()
             dialog.view_mode.setCurrentIndex(1)
-            self.assertIn('{{Nghề nghiệp | default("Minh họa")}}', dialog.preview.toPlainText())
+            self.assertIn('<<Nghề nghiệp | default("Minh họa")>>', dialog.preview.toPlainText())
             app.processEvents()
             dialog.validation = ["Họ và tên"], {}, False
             with (patch("src.ui_pyside.template_studio._group", return_value=""),
@@ -1133,13 +1133,13 @@ class TemplateStudioTests(unittest.TestCase):
             self.assertEqual(list(window.field_catalog.required_names(
                 dict.fromkeys(required[self.target.name]), ("Họ và tên",))), ["Họ và tên"])
             self.assertEqual(Document(self.source).paragraphs[0].text, "Họ tên: ....")
-            self.assertEqual(Document(self.target).paragraphs[0].text, "Họ tên: {{Họ và tên}}")
+            self.assertEqual(Document(self.target).paragraphs[0].text, "Họ tên: <<Họ và tên>>")
 
     def test_edit_repair_delete_backup_conflict_and_rollback(self):
-        snapshot = self._simple("{{record2.Ngày sinh | longdays}} / {{Ghi chú}}", "Ngày: {{Ngày làm việc")
+        snapshot = self._simple("<<record2.Ngày sinh | longdays>> / <<Ghi chú>>", "Ngày: <<Ngày làm việc")
         original = self.source.read_bytes()
         occurrences = tuple(existing_occurrences(snapshot, ()).values())
-        self.assertEqual(occurrences[0].suggestion, "{{record2.Ngày sinh | longday}}")
+        self.assertEqual(occurrences[0].suggestion, "<<record2.Ngày sinh | longday>>")
         issues = snapshot.report.errors
         self.assertEqual((issues[0].start, issues[0].end), (0, len(occurrences[0].raw)))
         edits = (Edit(occurrences[0].span, occurrences[0].suggestion, True),
@@ -1160,7 +1160,7 @@ class TemplateStudioTests(unittest.TestCase):
         report = publish_template(snapshot, edits, (), self.source, backup)
         self.assertFalse(report.errors)
         self.assertEqual(report.scoped_fields, ("Ngày làm việc", "record2.Ngày sinh"))
-        self.assertEqual(Document(self.source).paragraphs[0].text, "{{record2.Ngày sinh | longday}} / ")
+        self.assertEqual(Document(self.source).paragraphs[0].text, "<<record2.Ngày sinh | longday>> / ")
         with ZipFile(BytesIO(original)) as before, ZipFile(self.source) as after:
             for entry in before.namelist():
                 if entry != "word/document.xml":
@@ -1172,7 +1172,7 @@ class TemplateStudioTests(unittest.TestCase):
             publish_template(snapshot, edits, (), self.source, backup)
         publish_template(snapshot, edits, (), self.target, allow_stale_copy=True)
         self.assertEqual(self.source.read_bytes(), current)
-        self.assertEqual(Document(self.target).paragraphs[1].text, "Ngày: {{Ngày làm việc}}")
+        self.assertEqual(Document(self.target).paragraphs[1].text, "Ngày: <<Ngày làm việc>>")
 
     def test_details_edits_exact_path_and_refreshes_same_dialog(self):
         from PySide6.QtCore import Qt, QSettings
@@ -1182,7 +1182,7 @@ class TemplateStudioTests(unittest.TestCase):
         from src.ui_pyside.window import MainWindow
 
         app = QApplication.instance() or QApplication([])
-        self._simple("{{Họ và tên}} và {{Họ và tên | uppper}}")
+        self._simple("<<Họ và tên>> và <<Họ và tên | uppper>>")
         for group in ("A", "B"):
             (self.root / group).mkdir()
             copyfile(self.source, self.root / group / "Mẫu.docx")
@@ -1204,7 +1204,7 @@ class TemplateStudioTests(unittest.TestCase):
 
             def apply_fix(studio):
                 self.assertEqual(studio.template_name, name)
-                self.assertEqual(studio.preview.textCursor().selectedText(), "{{Họ và tên | uppper}}")
+                self.assertEqual(studio.preview.textCursor().selectedText(), "<<Họ và tên | uppper>>")
                 self.assertEqual(studio.validation[0], ("Họ và tên",))
                 studio.confirm()
                 studio.undo()
@@ -1234,12 +1234,12 @@ class TemplateStudioTests(unittest.TestCase):
         from src.ui_pyside.window import MainWindow
 
         app = QApplication.instance() or QApplication([])
-        self._simple("{{record1.Họ và tên}}", "{{Ghi chú}}")
+        self._simple("<<record1.Họ và tên>>", "<<Ghi chú>>")
         before = self.source.read_bytes()
         replacement = self.root / "replacement.docx"
         doc = Document()
-        doc.add_paragraph("{{record1.Họ và tên}}").runs[0].bold = True
-        doc.add_paragraph('{{Nghề nghiệp | default("Chưa rõ")}}')
+        doc.add_paragraph("<<record1.Họ và tên>>").runs[0].bold = True
+        doc.add_paragraph('<<Nghề nghiệp | default("Chưa rõ")>>')
         doc.add_table(rows=1, cols=2).cell(0, 0).text = "Giữ bảng"
         doc.save(replacement)
         name = self.source.name
@@ -1267,7 +1267,7 @@ class TemplateStudioTests(unittest.TestCase):
                 self.assertFalse(studio.load_source(replacement, replacement=True))
             self.assertEqual(studio.snapshot.source, self.source)
             self.assertTrue(studio.load_source(replacement, replacement=True))
-            self.assertIn("{{record1.Họ và tên | upper}}", studio.preview.toPlainText())
+            self.assertIn("<<record1.Họ và tên | upper>>", studio.preview.toPlainText())
             self.assertTrue(studio._unsaved())
             with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Discard):
                 studio.reject()
@@ -1318,14 +1318,14 @@ class TemplateStudioTests(unittest.TestCase):
     def test_version_commit_rolls_back_and_recovers_corrupt_docx(self):
         from src.services.storage_service import Store
 
-        original = self._simple("{{Tên}}")
+        original = self._simple("<<Tên>>")
         store = Store(self.root / "records.json")
         name = self.source.name
         store.save_template_validation(name, ["Tên"], {})
         settings = store.template_settings(name)
         backup = self.root / "versions"
         doc = Document()
-        doc.add_paragraph("{{Tên | upper}}")
+        doc.add_paragraph("<<Tên | upper>>")
         doc.save(self.target)
         candidate = analyze(self.target)
         prepared = prepare_template(candidate, (), ())
@@ -1358,10 +1358,10 @@ class TemplateStudioTests(unittest.TestCase):
         import ctypes
         from ctypes import wintypes
 
-        snapshot = self._simple("{{Trường}}")
+        snapshot = self._simple("<<Trường>>")
         original = self.source.read_bytes()
         occurrence, = existing_occurrences(snapshot, ()).values()
-        edits = (Edit(occurrence.span, "{{Trường | upper}}", True),)
+        edits = (Edit(occurrence.span, "<<Trường | upper>>", True),)
         kernel = ctypes.WinDLL("kernel32", use_last_error=True)
         create = kernel.CreateFileW
         create.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
@@ -1378,7 +1378,7 @@ class TemplateStudioTests(unittest.TestCase):
         finally:
             close(handle)
         publish_template(snapshot, edits, (), self.source, self.root / "Backups")
-        self.assertEqual(Document(self.source).paragraphs[0].text, "{{Trường | upper}}")
+        self.assertEqual(Document(self.source).paragraphs[0].text, "<<Trường | upper>>")
 
 
 if __name__ == "__main__":

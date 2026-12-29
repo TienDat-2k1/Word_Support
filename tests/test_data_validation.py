@@ -76,7 +76,7 @@ class NewFormatterTests(unittest.TestCase):
         with self.assertRaises(PlaceholderError):
             parse_expression('Trường | age("2026")')
         doc = Document()
-        doc.add_paragraph('{{Ngày sinh | age(@"Ngày xảy ra") | default("Không rõ")}}')
+        doc.add_paragraph('<<Ngày sinh | age(@"Ngày xảy ra") | default("Không rõ")>>')
         check = check_values(inspect_document(doc), {"Ngày sinh": "29/02/2008"})
         self.assertEqual(check.missing, ("Ngày xảy ra",))
         self.assertEqual(check.value_issues[0].location, "Ngày xảy ra")
@@ -93,7 +93,7 @@ class NewFormatterTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.evaluate(spec, "31/02/2026")
         doc = Document()
-        doc.add_paragraph(' ( "{{Tên}}" ) {{Trường | default("Chưa rõ | {{x}}")}}')
+        doc.add_paragraph(' ( "<<Tên>>" ) <<Trường | default("Chưa rõ | {{x}}")>>')
         report = inspect_document(doc)
         self.assertEqual(report.fields, ("Tên", "Trường"))
         self.assertFalse(report.errors)
@@ -136,7 +136,7 @@ class ValidationTests(unittest.TestCase):
 
     def test_conflict_and_dependent_field_update(self):
         doc = Document()
-        doc.add_paragraph('{{CCCD}} {{Ngày sinh | age(@"Ngày xảy ra")}}')
+        doc.add_paragraph('<<CCCD>> <<Ngày sinh | age(@"Ngày xảy ra")>>')
         report = inspect_document(doc)
         self.assertEqual(report.fields, ("CCCD", "Ngày sinh", "Ngày xảy ra"))
         rules = {"a": {"CCCD": compile_rule("digits", ("12",))}, "b": {"CCCD": compile_rule("digits", ("9",))}}
@@ -186,11 +186,11 @@ class ValidationTests(unittest.TestCase):
             picture = b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aC9sAAAAASUVORK5CYII=")
             for name in files:
                 doc = Document()
-                doc.sections[0].header.paragraphs[0].text = '{{CCCD | default("Chưa xác định")}}'
+                doc.sections[0].header.paragraphs[0].text = '<<CCCD | default("Chưa xác định")>>'
                 paragraph = doc.add_table(rows=1, cols=1).cell(0, 0).paragraphs[0]
-                paragraph.add_run("{{Số tiền | money").bold = True
-                paragraph.add_run("text}}")
-                doc.sections[0].footer.paragraphs[0].text = '{{Ngày sinh | age(@"Ngày xảy ra")}}'
+                paragraph.add_run("<<Số tiền | money").bold = True
+                paragraph.add_run("text>>")
+                doc.sections[0].footer.paragraphs[0].text = '<<Ngày sinh | age(@"Ngày xảy ra")>>'
                 doc.add_picture(BytesIO(picture))
                 doc.save(templates / name)
             source = (templates / files[0]).read_bytes()

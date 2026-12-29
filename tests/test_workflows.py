@@ -190,12 +190,12 @@ class WorkflowTests(unittest.TestCase):
         source, output = self.root / "source.docx", self.root / "output.docx"
         doc = Document()
         p = doc.add_paragraph()
-        r = p.add_run("Trước {{Họ")
+        r = p.add_run("Trước <<Họ")
         r.bold = True
         mark = OxmlElement("w:proofErr")
         mark.set(qn("w:type"), "spellStart")
         p._p.append(mark)
-        p.add_run(" và tên}} sau")
+        p.add_run(" và tên>> sau")
         mark_end = OxmlElement("w:proofErr")
         mark_end.set(qn("w:type"), "spellEnd")
         p._p.append(mark_end)
@@ -204,13 +204,13 @@ class WorkflowTests(unittest.TestCase):
         link.set(qn("w:anchor"), "anchor")
         run = OxmlElement("w:r")
         text = OxmlElement("w:t")
-        text.text = "{{Liên kết}}"
+        text.text = "<<Liên kết>>"
         run.append(text)
         link.append(run)
         p._p.append(link)
         table = doc.add_table(rows=1, cols=2)
-        table.cell(0, 0).merge(table.cell(0, 1)).text = "{{Ô}}"
-        doc.sections[0].header.paragraphs[0].text = "{{Đầu trang}}"
+        table.cell(0, 0).merge(table.cell(0, 1)).text = "<<Ô>>"
+        doc.sections[0].header.paragraphs[0].text = "<<Đầu trang>>"
         doc.save(str(source))
         self.assertEqual(template_fields(source), ["Họ và tên", "Liên kết", "Ô", "Đầu trang"])
         fill_template(source, {"Họ và tên": "A\nB", "Liên kết": "Góc", "Ô": "{{Ô}}!",
@@ -232,7 +232,7 @@ class WorkflowTests(unittest.TestCase):
         bad = templates / "Bad.docx"
         bad.write_text("invalid", encoding="utf-8")
         doc = Document()
-        doc.add_paragraph("{{Họ và tên}}")
+        doc.add_paragraph("<<Họ và tên>>")
         doc.save(str(templates / "Mẫu.docx"))
         existing = out / "Mẫu - A_B.docx"
         existing.write_bytes(b"existing")

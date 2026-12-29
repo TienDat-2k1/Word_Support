@@ -53,6 +53,6 @@ def prepare_workspace():
 
 # Trường nào có tên chứa một trong các từ khóa này sẽ được coi là TRƯỜNG NGÀY:
 #   - tự chuẩn hóa 11/2/2026 -> 11/02/2026
-#   - tách được {{Tên trường|ngày}}  {{Tên trường|tháng}}  {{Tên trường|năm}}
+#   - tách được <<Tên trường|ngày>>  <<Tên trường|tháng>>  <<Tên trường|năm>>
 # Viết KHÔNG DẤU, CHỮ THƯỜNG. Muốn thêm trường như "Sinh nhật", "Hạn thẻ" thì thêm vào đây.
 DATE_KEYWORDS = ("ngay",)

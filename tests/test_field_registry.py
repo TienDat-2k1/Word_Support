@@ -46,9 +46,9 @@ class RegistryTests(unittest.TestCase):
         doc.add_paragraph("Ho\u0323 và tên", style="List Bullet")
         doc.add_paragraph("Quốc tịch", style="List Number")
         line = doc.add_paragraph()
-        line.add_run("{{record2.Ngày")
-        line.add_run(" sinh | longday}} {{today +1}} {{longday}}")
-        doc.add_paragraph("{{Họ và tên | upper}}")
+        line.add_run("<<record2.Ngày")
+        line.add_run(" sinh | longday>> <<today +1>> <<longday>>")
+        doc.add_paragraph("<<Họ và tên | upper>>")
         table = doc.add_table(rows=2, cols=3)
         for row, values in zip(table.rows, (("Tên trường", "Nhóm", "Kiểu dữ liệu"), ("Số tiền", "Vụ việc", "Số"))):
             for cell, value in zip(row.cells, values):
@@ -135,8 +135,8 @@ class RegistryTests(unittest.TestCase):
         nested.mkdir(parents=True)
         sample = nested / FIELD_CATALOG_NAME
         doc = Document()
-        doc.add_paragraph("{{Họ và tên | upper}} · {{Ngày sinh | longday}} · {{record2.CCCD}} · {{today +1}}")
-        doc.add_paragraph('{{Ngoài danh mục | default("chưa nhập")}}')
+        doc.add_paragraph("<<Họ và tên | upper>> · <<Ngày sinh | longday>> · <<record2.CCCD>> · <<today +1>>")
+        doc.add_paragraph('<<Ngoài danh mục | default("chưa nhập")>>')
         doc.save(sample)
         path = sample.relative_to(self.templates).as_posix()
         values = {"Họ và tên": "Nguyễn A", "Ngày sinh": "02/01/2000"}
