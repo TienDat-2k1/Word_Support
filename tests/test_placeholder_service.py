@@ -10,6 +10,7 @@ from src.services import template_service
 from src.services.export_service import check_export, export_batch
 from src.services.placeholder_service import PlaceholderError, VariableResolver, parse_expression
 from src.services.template_validation_service import check_values, inspect_document
+from src.services.word_service import fill_document
 
 
 class PlaceholderTests(unittest.TestCase):
@@ -68,6 +69,21 @@ class PlaceholderTests(unittest.TestCase):
         self.assertIn("Nội dung, đoạn 2", checked.required_issues[0].message)
         empty = check_values(report, {"Họ và tên": "An"})
         self.assertEqual(empty.missing, ("Ngày sinh",))
+
+    def test_given_name_formats_word_output(self):
+        expression = parse_expression("Họ và tên | given_name")
+        for name, expected in (("Nguyễn Văn An", "An"), ("  Nguyễn  Thị\tÁnh  ", "Ánh"),
+                               ("An", "An"), ("   ", "")):
+            with self.subTest(name=name):
+                self.assertEqual(VariableResolver({"Họ và tên": name}).evaluate(expression), expected)
+        doc = Document()
+        doc.add_paragraph("Tên <<Họ và tên | given_name>> / <<Họ và tên | given_name | upper>>")
+        values = {"Họ và tên": "Nguyễn Văn An"}
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "output.docx"
+            fill_document(doc, values, output)
+            self.assertEqual(Document(output).paragraphs[0].text, "Tên An / AN")
+        self.assertEqual(values["Họ và tên"], "Nguyễn Văn An")
 
     def test_batch_freezes_clock_and_rebinds_exact_declared_field(self):
         with tempfile.TemporaryDirectory() as temp:

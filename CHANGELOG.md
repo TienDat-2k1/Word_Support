@@ -1,5 +1,9 @@
 # Ghi chú phát hành Word Support
 
+## 2.0.2
+
+- Thêm formatter `given_name` để lấy từ cuối của họ tên. Ví dụ `Nguyễn Văn An` hiển thị thành `An`.
+
 ## 2.0.1
 
 - Bỏ công cụ chuyển đổi cú pháp placeholder. Kiểm tra biểu mẫu tiếp tục báo vị trí thẻ cũ để người dùng sửa.

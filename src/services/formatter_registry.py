@@ -28,6 +28,11 @@ def title(text):
     return _WORD.sub(lambda word: capitalize(word[0].lower()), unicodedata.normalize("NFC", text))
 
 
+def given_name(text):
+    parts = text.rsplit(maxsplit=1)
+    return parts[-1] if parts else ""
+
+
 def longday(value):
     parts = [f"năm {value.year:04d}"]
     if value.month is not None:
@@ -63,6 +68,7 @@ FORMATTERS = {
     "title": Formatter(title, "Nguyễn Văn An"),
     "capitalize": Formatter(capitalize, "Tôi đã gặp anh Nguyễn."),
     "lowerfirst": Formatter(lambda text: _change_first_letter(text, str.lower), "tôi đã gửi UBND."),
+    "given_name": Formatter(given_name, "Nguyễn Văn An → An"),
     "trim": Formatter(str.strip, "Bỏ khoảng trắng ở hai đầu"),
     "normalize_space": Formatter(lambda text: _SPACE.sub(" ", text), "Gộp khoảng trắng, giữ xuống dòng"),
     "number": Formatter(number, "1.250,50", value_type="number", argument="precision", syntax="number(2)"),
